@@ -161,12 +161,13 @@ GUI：`视频管理 → 选择视频发布 → 下一步 → 第三方属性`，
 ## 相关测试
 
 ```bash
-yarn test:sph-video-drama        # 短剧：能力表 / 校验 / CLI / HTTP / MCP 参数 / 路由
-yarn test:sph-video-series       # 剧集：同上
-yarn test:sph-video-product      # 商品路径不回归
-yarn test:sph-entity-options     # 短剧/剧集列表接口：归一化 / 分页合并 / 防死循环
-yarn test:publish-draft-args     # 链接参数、转存草稿语义
-yarn test:sph-creative-statement # 视频标注 + 链接能力表快照
+node scripts/run-tests.js \
+  sph-video-drama        `# 短剧：能力表 / 校验 / CLI / HTTP / MCP 参数 / 路由` \
+  sph-video-series       `# 剧集：同上` \
+  sph-video-product      `# 商品路径不回归` \
+  sph-entity-options     `# 短剧/剧集列表接口：归一化 / 分页合并 / 防死循环` \
+  publish-draft-args     `# 链接参数、转存草稿语义` \
+  sph-creative-statement `# 视频标注 + 链接能力表快照`
 ```
 
 以上测试只保证「参数 → 选项 → 路由 → 回执」链路；选择器是否命中取决于平台页面，需用真实账号验证一次。

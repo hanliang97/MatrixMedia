@@ -23,43 +23,32 @@ jobs:
       - name: Run unit tests
         run: |
           set -e
-          # 发布回执 / 退出码语义（含 #42 草稿校验）
-          yarn test:publish-abnormal
-          yarn test:publish-failure-queue
-          yarn test:publish-draft-args
-          yarn test:publish-article-args
-
-          # 内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）
-          yarn test:server-request-guard
-          # 登记与历史
-          yarn test:pushdata-dedupe
-          yarn test:history-status
-          yarn test:history-args
-          yarn test:publish-history-csv
-          # 平台适配逻辑
-          yarn test:cover-compat
-          yarn test:blbl-cover
-          yarn test:ks-description
-          yarn test:ks-no-download
-          yarn test:dy-description
-          yarn test:video-metadata-tags
-          yarn test:sph-video-product
-          yarn test:sph-video-drama
-          yarn test:sph-video-series
-          yarn test:sph-entity-options
-          # 抖快商品挂载（#31）与视频管理「获取状态」回写（#71）
-          yarn test:dy-link-options
-          yarn test:dy-ks-link-options
-          yarn test:dy-product-link
-          yarn test:dy-product-input
-          yarn test:ks-product-link
-          yarn test:product-publish-gates
-          yarn test:get-status-publish-status
-          # 截图与取消
-          yarn test:fail-screenshot
-          yarn test:fail-screenshot-timeout
-          yarn test:puppeteer-cancel
-          # 数据统计（头条作品列表一次拉全 + 评论数累加）
-          yarn test:toutiao-stats
-          # 数据趋势日视图：缺日补齐（前一日数值 + 空心点标记）
-          yarn test:stats-trend
+          # 测试清单的唯一声明处是 scripts/tests.json；此处按名挑选 CI 要跑的子集：
+          #   发布回执 / 退出码语义（含 #42 草稿校验）：
+          #     publish-abnormal publish-failure-queue publish-draft-args publish-article-args
+          #   内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）：
+          #     server-request-guard
+          #   登记与历史：
+          #     pushdata-dedupe history-status history-args publish-history-csv
+          #   平台适配逻辑：
+          #     cover-compat blbl-cover ks-description ks-no-download dy-description
+          #     video-metadata-tags sph-video-product sph-video-drama sph-video-series sph-entity-options
+          #   抖快商品挂载（#31）与视频管理「获取状态」回写（#71）：
+          #     dy-link-options dy-ks-link-options dy-product-link dy-product-input
+          #     ks-product-link product-publish-gates get-status-publish-status
+          #   截图与取消：
+          #     fail-screenshot fail-screenshot-timeout puppeteer-cancel
+          #   数据统计（头条作品列表一次拉全 + 评论数累加）：
+          #     toutiao-stats
+          #   数据趋势日视图：缺日补齐（前一日数值 + 空心点标记）：
+          #     stats-trend
+          node scripts/run-tests.js \
+            publish-abnormal publish-failure-queue publish-draft-args publish-article-args \
+            server-request-guard \
+            pushdata-dedupe history-status history-args publish-history-csv \
+            cover-compat blbl-cover ks-description ks-no-download dy-description \
+            video-metadata-tags sph-video-product sph-video-drama sph-video-series sph-entity-options \
+            dy-link-options dy-ks-link-options dy-product-link dy-product-input \
+            ks-product-link product-publish-gates get-status-publish-status \
+            fail-screenshot fail-screenshot-timeout puppeteer-cancel \
+            toutiao-stats stats-trend

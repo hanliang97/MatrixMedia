@@ -12,7 +12,7 @@
 AI 开发发布相关功能时，**不允许只跑单测就交差**——必须走以下闭环，用真实平台的运行证据收敛：
 
 ```
-改代码 → 单测（yarn test:*）→ e2e 真实平台验证 → 读证据 → 修 → 重跑 → 直至 PASS
+改代码 → 单测（node scripts/run-tests.js）→ e2e 真实平台验证 → 读证据 → 修 → 重跑 → 直至 PASS
 ```
 
 ### 第 1 步：实现 + 单测
@@ -45,7 +45,7 @@ node e2e/run.js -p <受影响平台代码> --yes
 
 - 退出码 0，目标平台全部 `draftVerified=true`（或明确跳过原因）
 - 无 `NEEDS_ATTENTION` / `LEGACY_SUCCESS`（后者说明产物没含新逻辑，先重新构建）
-- 信号文案变化时同步 `scripts/test-publish-abnormal.js` 用例（回归：`yarn test:publish-abnormal`）
+- 信号文案变化时同步 `scripts/test-publish-abnormal.js` 用例（回归：`node scripts/run-tests.js publish-abnormal`）
 
 ### 红线（ Issue #42 的教训）
 

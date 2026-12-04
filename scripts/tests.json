@@ -1,0 +1,311 @@
+{
+  "说明": "本文件是全部测试脚本的唯一声明处。package.json 不再逐条登记 test:*；运行方式：node scripts/run-tests.js [名称...]（不传名称跑全部，--list 列出全部）",
+  "tests": [
+    {
+      "name": "account-group-migration",
+      "file": "scripts/test-account-group-migration.js",
+      "description": "账号迁移 + 检索（新分组模型）端到端冒烟："
+    },
+    {
+      "name": "account-identity",
+      "file": "scripts/test-account-identity.js",
+      "description": "账号身份（新分组模型）纯函数回归："
+    },
+    {
+      "name": "account-login-window-manager",
+      "file": "scripts/test-account-login-window-manager.js"
+    },
+    {
+      "name": "account-partition",
+      "file": "scripts/test-account-partition.js",
+      "description": "纯 ESM 共享模块：Node 24 原生 require(ESM) 可直接加载"
+    },
+    {
+      "name": "account-proxy-list",
+      "file": "scripts/test-account-proxy-list.js",
+      "description": "凭据里畸形的百分号编码：应返回 { ok: false, error }，而不是抛 URIError（#44）"
+    },
+    {
+      "name": "ai-content",
+      "file": "scripts/test-ai-content.js",
+      "description": "AI 生成纯逻辑：配置校验、Key 打码、提示词构造、模型输出解析"
+    },
+    {
+      "name": "ai-content-ipc",
+      "file": "scripts/test-ai-content-ipc.js",
+      "description": "AI IPC 端到端：来源校验 + 真实 axios 请求本地 OpenAI 兼容模拟服务（生成、测试连接、错误打码）"
+    },
+    {
+      "name": "ai-key-store",
+      "file": "scripts/test-ai-key-store.js",
+      "description": "AI Key 本地存储：加密落盘、打码返回、编辑留空沿用原 Key、删除与默认配置"
+    },
+    {
+      "name": "article-republish",
+      "file": "scripts/test-article-republish.js"
+    },
+    {
+      "name": "bilibili-stats",
+      "file": "scripts/test-bilibili-stats.js",
+      "description": "哔哩哔哩创作中心（member.bilibili.com）数据接口验证脚本"
+    },
+    {
+      "name": "bjh-stats",
+      "file": "scripts/test-bjh-stats.js",
+      "description": "百家号（baijiahao.baidu.com）数据接口验证脚本"
+    },
+    {
+      "name": "blbl-cover",
+      "file": "scripts/test-blbl-cover.js"
+    },
+    {
+      "name": "change-data-path",
+      "file": "scripts/test-change-data-path.js",
+      "description": "业务数据读写（POST /changeData → server/utils.changeData）入参校验回归测试"
+    },
+    {
+      "name": "cli-login",
+      "file": "scripts/test-cli-login.js",
+      "description": "抖音 CLI 登录相关单测（无 Jest：esbuild 打 CJS 后 assert）"
+    },
+    {
+      "name": "cover-compat",
+      "file": "scripts/test-cover-compat.js",
+      "description": "coverCompat 单测：3:4 居中裁切数学 + 归一/回退行为"
+    },
+    {
+      "name": "data-stats",
+      "file": "scripts/test-data-stats.js",
+      "description": "数据采集层单元测试（不依赖 Electron 运行环境）："
+    },
+    {
+      "name": "dev-download-server",
+      "file": "scripts/test-dev-download-server.js"
+    },
+    {
+      "name": "devtools-endpoint",
+      "file": "scripts/test-devtools-endpoint.js",
+      "description": "DevTools 端点读取回归测试（P2-6 protocolTimeout 支撑）"
+    },
+    {
+      "name": "douyin-stats",
+      "file": "scripts/test-douyin-stats.js",
+      "description": "抖音数据中心「总览看板」接口验证脚本（正式采集层的可行性探针）"
+    },
+    {
+      "name": "dy-description",
+      "file": "scripts/test-dy-description.js",
+      "description": "验证抖音简介填写逻辑（2026-11-01 用户反馈：Windows 下简介无限叠加）："
+    },
+    {
+      "name": "dy-ks-link-options",
+      "file": "scripts/test-dy-ks-link-options.js"
+    },
+    {
+      "name": "dy-link-options",
+      "file": "scripts/test-dy-link-options.js"
+    },
+    {
+      "name": "dy-product-input",
+      "file": "scripts/test-product-link-input.js"
+    },
+    {
+      "name": "dy-product-link",
+      "file": "scripts/test-dy-product-link.js",
+      "description": "小型 DOM 测试桩执行真实 evaluate 函数。另载入客户原始 HTML 保留真实嵌套/属性；"
+    },
+    {
+      "name": "fail-screenshot",
+      "file": "scripts/test-fail-screenshot.js",
+      "description": "验证「发布失败截图」："
+    },
+    {
+      "name": "fail-screenshot-timeout",
+      "file": "scripts/test-fail-screenshot-timeout.js"
+    },
+    {
+      "name": "fans-history",
+      "file": "scripts/test-fans-history.js",
+      "description": "粉丝趋势裁剪回归测试（2026-10-31 视频号「一年假平线」）"
+    },
+    {
+      "name": "get-status-publish-status",
+      "file": "scripts/test-get-status-sets-publish-status.js",
+      "description": "验证视频管理「获取状态」命中后回写 publishStatus（#71）："
+    },
+    {
+      "name": "history-args",
+      "file": "scripts/test-history-args.js",
+      "description": "验证 `cli history` 参数解析的输入契约（#41）："
+    },
+    {
+      "name": "history-screenshot-click",
+      "file": "scripts/test-history-screenshot-click.js"
+    },
+    {
+      "name": "history-status",
+      "file": "scripts/test-history-status.js",
+      "description": "cli history 运行层回归（#47 / #49）："
+    },
+    {
+      "name": "ks-description",
+      "file": "scripts/test-ks-description.js",
+      "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："
+    },
+    {
+      "name": "ks-no-download",
+      "file": "scripts/test-ks-no-download.js",
+      "description": "快手禁下载参数单元测试（不依赖 Electron / 平台页面）："
+    },
+    {
+      "name": "ks-product-link",
+      "file": "scripts/test-ks-product-link.js",
+      "description": "只验证离线控制流与发布门禁，不是快手真实 DOM、账号权限或实际发布验收"
+    },
+    {
+      "name": "login-state",
+      "file": "scripts/test-login-state.js"
+    },
+    {
+      "name": "main-process-log-file",
+      "file": "scripts/test-main-process-log-file.js"
+    },
+    {
+      "name": "pick-release-installer",
+      "file": "scripts/test-pick-release-installer.js"
+    },
+    {
+      "name": "product-publish-gates",
+      "file": "scripts/test-product-publish-gates.js",
+      "description": "原样执行平台 handler、链接解析、回执与结果归类；仅替换浏览器边界依赖"
+    },
+    {
+      "name": "publish-abnormal",
+      "file": "scripts/test-publish-abnormal.js",
+      "description": "验证「点击发布后 5 秒页面地址未变化 → 发布异常」的判定与结果映射："
+    },
+    {
+      "name": "publish-article-args",
+      "file": "scripts/test-publish-article-args.js"
+    },
+    {
+      "name": "publish-draft-args",
+      "file": "scripts/test-publish-draft-args.js",
+      "description": "基础有效 argv（不含 --draft）"
+    },
+    {
+      "name": "publish-failure-queue",
+      "file": "scripts/test-publish-failure-queue.js"
+    },
+    {
+      "name": "publish-history-csv",
+      "file": "scripts/test-publish-history-csv.js"
+    },
+    {
+      "name": "publish-history-export",
+      "file": "scripts/test-publish-history-export.js"
+    },
+    {
+      "name": "puppeteer-cancel",
+      "file": "scripts/test-puppeteer-cancel.js"
+    },
+    {
+      "name": "puppeteer-nologin-pairing",
+      "file": "scripts/test-puppeteer-nologin-pairing.js",
+      "description": "验证「登录失效」分支同时回执 puppeteer-noLogin 与 puppeteerFile-done"
+    },
+    {
+      "name": "pushdata-dedupe",
+      "file": "scripts/test-pushdata-dedupe.js",
+      "description": "pushData 登记去重合并（changeData add + isSamePushDataRecord）回归测试："
+    },
+    {
+      "name": "resolve-publish-file",
+      "file": "scripts/test-resolve-publish-file.js",
+      "description": "远程发布文件（CLI / HTTP API 的 `file: http(s)://...`）下载边界回归测试"
+    },
+    {
+      "name": "scheduled-dedupe",
+      "file": "scripts/test-scheduled-dedupe.js",
+      "description": "定时任务去重判据回归测试（2026-10-30 查篇双发风险）"
+    },
+    {
+      "name": "server-request-guard",
+      "file": "scripts/test-server-request-guard.js",
+      "description": "内置 HTTP 服务（127.0.0.1:30088）访问守卫回归测试"
+    },
+    {
+      "name": "socks-bridge",
+      "file": "scripts/test-socks-bridge.js",
+      "description": "---------- 参考实现：带 Basic 认证的 HTTP 代理 ----------"
+    },
+    {
+      "name": "sph-chrome-login",
+      "file": "scripts/test-sph-chrome-login.js"
+    },
+    {
+      "name": "sph-cookie-session",
+      "file": "scripts/test-sph-cookie-session.js"
+    },
+    {
+      "name": "sph-entity-options",
+      "file": "scripts/test-sph-entity-options.js",
+      "description": "data.list 标准形态：名称 + 小程序名副标题"
+    },
+    {
+      "name": "sph-login-backup",
+      "file": "scripts/test-sph-login-backup.js"
+    },
+    {
+      "name": "sph-stats",
+      "file": "scripts/test-sph-stats.js",
+      "description": "视频号助手（channels.weixin.qq.com）数据接口验证脚本"
+    },
+    {
+      "name": "sph-video-drama",
+      "file": "scripts/test-sph-video-drama.js"
+    },
+    {
+      "name": "sph-video-product",
+      "file": "scripts/test-sph-video-product.js"
+    },
+    {
+      "name": "sph-video-series",
+      "file": "scripts/test-sph-video-series.js",
+      "description": "---- 共享能力表：视频号剧集已开放，且与小程序短剧区分 ----"
+    },
+    {
+      "name": "stats-trend",
+      "file": "scripts/test-stats-trend.js",
+      "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
+    },
+    {
+      "name": "telemetry-preference",
+      "file": "scripts/test-telemetry-preference.js"
+    },
+    {
+      "name": "telemetry-preference-ipc",
+      "file": "scripts/test-telemetry-preference-ipc.js"
+    },
+    {
+      "name": "text-readback",
+      "file": "scripts/test-text-readback.js",
+      "description": "写入回读判据回归测试（2026-10-31 review 反馈）"
+    },
+    {
+      "name": "toutiao-stats",
+      "file": "scripts/test-toutiao-stats.js",
+      "description": "验证头条作品列表采集行为（dataStats/adapters.js → ADAPTERS.头条.collectScript）："
+    },
+    {
+      "name": "video-metadata-tags",
+      "file": "scripts/test-video-metadata-tags.js",
+      "description": "验证视频元数据文本拼接的话题上限处理："
+    },
+    {
+      "name": "window-navigation-guard",
+      "file": "scripts/test-window-navigation-guard.js",
+      "description": "主窗口导航守卫回归测试（Issue #35「安全审计 · Electron 安全配置」）"
+    }
+  ]
+}

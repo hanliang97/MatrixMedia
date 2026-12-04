@@ -234,7 +234,7 @@ export default {
 ### 11.1 抖音接口实测结论（2026-10-06 验证）
 
 接口：`POST https://creator.douyin.com/janus/douyin/creator/data/overview/dashboard`
-验证脚本：`yarn test:douyin-stats`（`scripts/test-douyin-stats.js`，凭证从 `.mm-douyin-cookie.txt` 读，不随仓库提交）
+验证脚本：`node scripts/run-tests.js douyin-stats`（`scripts/test-douyin-stats.js`，凭证从 `.mm-douyin-cookie.txt` 读，不随仓库提交）
 
 | 验证项 | 结果 |
 | --- | --- |
@@ -254,7 +254,7 @@ export default {
 
 ### 11.2 视频号接口实测结论（2026-10-06 验证）
 
-验证脚本：`yarn test:sph-stats`（`scripts/test-sph-stats.js`，凭证从 `.mm-sph-cookie.txt` 读）
+验证脚本：`node scripts/run-tests.js sph-stats`（`scripts/test-sph-stats.js`，凭证从 `.mm-sph-cookie.txt` 读）
 
 **接口 A：视频列表** `POST /micro/content/cgi-bin/mmfinderassistant-bin/post/post_list`
 
@@ -281,7 +281,7 @@ export default {
 
 ### 11.3 哔哩哔哩接口实测结论（2026-10-06 验证）
 
-验证脚本：`yarn test:bilibili-stats`（`scripts/test-bilibili-stats.js`，凭证 `.mm-bilibili-cookie.txt` 第一行 Cookie）
+验证脚本：`node scripts/run-tests.js bilibili-stats`（`scripts/test-bilibili-stats.js`，凭证 `.mm-bilibili-cookie.txt` 第一行 Cookie）
 
 **接口 A：账号总览** `GET /x/web/data/index/stat`
 
