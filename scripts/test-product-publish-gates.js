@@ -204,7 +204,9 @@ async function main() {
           assert.equal(getPublishAttemptLimit(data), 1, `${label}：不可自动重传`);
         } else {
           if (scenario.attached) assert.deepEqual(state.calls, ["attach", "submit"], `${label}：先挂载后提交`);
-          const expectedStatus = scenario.urlUnchanged ? "abnormal" : scenario.draft ? "draft" : "success";
+          // 抖音/快手网页端无草稿箱，草稿落 draft_unverified（未核验）；其余平台有草稿箱可核验
+          const draftStatus = ["抖音", "快手"].includes(platform) ? "draft_unverified" : "draft";
+          const expectedStatus = scenario.urlUnchanged ? "abnormal" : scenario.draft ? draftStatus : "success";
           assert.equal(completion.recordStatus, expectedStatus, label);
           assert.equal(completion.exitCode, scenario.urlUnchanged ? 4 : 0, label);
           if (scenario.urlUnchanged) {
