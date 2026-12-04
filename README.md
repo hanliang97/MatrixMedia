@@ -484,6 +484,8 @@ curl -X POST http://127.0.0.1:30088/publish \
 - **集成协作**：[OpenClaw](https://github.com/openclaw/openclaw)、[Hermes](https://github.com/NousResearch/hermes-agent) 等智能体 / 编排生态 — 本仓库顶部以 `openclaw-integrable` 注释示例地显式声明 CLI 入口；`cli login` / `cli publish` / `cli accounts` / `cli history` 的参数与退出码约定面向所有「外部命令型」AI 工具设计，任何遵循同样契约的平台（含自研调度器）都可直接接入，欢迎围绕 CLI 契约反馈与共建。
 - **AI 协作声明**：部分 CLI 子命令（`cli accounts` / `cli history`）、skills 文档（`.cursor/skills/matrixmedia-cli-publish/`）以及 README 的 CLI 章节由 Anthropic Claude（通过 [Claude Code](https://claude.com/claude-code)）、OpenAI Codex（Codex CLI / Codex Cloud）、WorkBuddy、DeepSeek、GPT 等 AI 办公与编程工具辅助设计、实现与撰写；人类维护者负责需求决策、代码评审与合入。所有产出遵循本仓库的 [GPL-2.0-only](./LICENSE) 授权条款，不因 AI 参与而改变许可。
 
+- **能力参考声明**：本项目的「内容采集 / 链接下载 / 文案提取」等能力规划，功能思路与架构范式参考了 [CreatorHub](https://github.com/3441293738/creatorhub)（多平台内容监控·采集·搬运工作台）。相关功能均为本项目基于 Electron/Node 的独立实现，未使用 CreatorHub 的任何代码、文档与视觉资源；其源码采用 Source-Available 自定义协议，版权归原作者所有。发布结果校验、四链路（GUI/CLI/HTTP/MCP）接入、中文平台商业化发布参数为本项目自研。
+
 欢迎通过 Issue / PR 参与共建。
 
 ## 使用声明
