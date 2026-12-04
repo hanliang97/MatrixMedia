@@ -1,0 +1,109 @@
+/**
+ * MatrixMedia 设计 token（任务书 docs/roadmap-capability-ui.md B.3）
+ *
+ * - 双主题：:root[data-theme="dark"] / :root[data-theme="light"]，
+ *   由 src/renderer/utils/theme.js 与 index.ejs 首屏内联脚本写入；
+ * - 色板为自创青碧 accent，刻意避开 creatorhub 的洋红/径向光晕/多层软阴影等视觉指纹；
+ * - 卡片无阴影用 1px 边框区分层次，仅浮层使用单层阴影；
+ * - 密度（data-density）与动效（data-motion）偏好同样落在 html data-* 上。
+ */
+
+:root[data-theme="dark"] {
+  --bg: #0b1020;
+  --bg-soft: #111832;
+  --card: #151d38;
+  --line: #26304d;
+  --text: #e8ecf5;
+  --text-2: #8b95ad;
+  --acc: #2dd4bf;
+  --acc-soft: rgba(45, 212, 191, 0.14);
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --info: #60a5fa;
+
+  /* element-ui 主色对接（覆盖其默认蓝，供覆盖层与少量 scss 变量外的场景使用） */
+  --el-primary: #2dd4bf;
+}
+
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --bg-soft: #ffffff;
+  --card: #ffffff;
+  --line: #e3e6eb;
+  --text: #1d2433;
+  --text-2: #5a6478;
+  --acc: #0d9488;
+  --acc-soft: rgba(13, 148, 136, 0.1);
+  --ok: #059669;
+  --warn: #d97706;
+  --err: #dc2626;
+  --info: #2563eb;
+
+  --el-primary: #0d9488;
+}
+
+:root {
+  /* 圆角：控件 / 卡片 / 弹窗 三级，克制使用 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* 仅浮层使用的单层阴影；卡片一律无阴影（用边框分层） */
+  --shadow-pop: 0 8px 24px -12px rgba(0, 0, 0, 0.5);
+
+  /* 字体：系统原生中文栈，无 WebFont 加载成本；等宽用于日志/ID/耗时 */
+  --font-ui: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    sans-serif;
+  --font-mono: "Sarasa Mono SC", ui-monospace, "JetBrains Mono", monospace;
+
+  /* 基础字号与行高 */
+  --font-size-base: 14px;
+  --line-height-base: 1.6;
+}
+
+/* 密度偏好：compact 收紧数据密集页的纵向节奏（P0 仅落地变量，页面级改造在 P1） */
+:root[data-density="comfortable"] {
+  --row-pad-y: 12px;
+  --control-height: 32px;
+}
+
+:root[data-density="compact"] {
+  --row-pad-y: 8px;
+  --control-height: 28px;
+}
+
+/* 动效偏好：reduced 时全局关闭过渡/动画（尊重 prefers-reduced-motion） */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+/* 应用背景与主文本随主题切换（优先级高于旧 dark-mode.scss 的 media query） */
+:root[data-theme] body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-base);
+}
+
+/* 通用状态色工具类：状态徽章/tag 文案色与 token 对齐 */
+.mm-text-ok {
+  color: var(--ok) !important;
+}
+.mm-text-warn {
+  color: var(--warn) !important;
+}
+.mm-text-err {
+  color: var(--err) !important;
+}
+.mm-text-info {
+  color: var(--info) !important;
+}
+.mm-text-2 {
+  color: var(--text-2) !important;
+}

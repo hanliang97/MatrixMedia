@@ -18,6 +18,7 @@ import { resolveAccountPublishMode } from "./accountPublishSettingsResolver.js";
 import { resolveTaskPartition } from "./accountLookup.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
+import { emitActivityEvent } from "./activityEvents.js";
 
 /** 读取全部 pushData 记录（跨日期平铺），用于定时任务查重 */
 function listPushDataRecords() {
@@ -328,6 +329,17 @@ async function runSingleFilePublishInner(
           );
         if (found) recordId = found.id;
       }
+      // 活动中心：定时任务创建即入列（不经过 puppeteer 队列，需单独上报）
+      emitActivityEvent({
+        kind: "done",
+        recordId,
+        taskId,
+        pt: v.platform,
+        title: metadata.title || bookName,
+        phone: derivePhoneForRecord(v),
+        status: "scheduled",
+        message: `定时发布任务已创建（${scheduledRecord.scheduledPublishAtText}）`,
+      });
       return {
         exitCode: 0,
         status: "scheduled",
@@ -368,7 +380,32 @@ async function runSingleFilePublishInner(
     console.error("MatrixMedia: 写入 pushData 初始记录失败:", e && e.message);
   }
 
+  // 活动中心埋点（仅事件上报）：recordId 透传给 puppeteer 任务，
+  // 让主链路回执事件与发布历史记录对齐去重。
+  taskPayload.recordId = recordId;
+  emitActivityEvent({
+    kind: "started",
+    recordId,
+    taskId,
+    pt: v.platform,
+    title: metadata.title || bookName,
+    phone: derivePhoneForRecord(v),
+    status: effectivePublishMode.publishToDraft ? "drafting" : "publishing",
+    message: recordItem.lastPublishMessage,
+  });
+
   const updateRecord = (status, message) => {
+    // 活动中心：记录状态迁移同步上报（与 puppeteerFile 的终态事件按 recordId 去重）
+    emitActivityEvent({
+      kind: "done",
+      recordId,
+      taskId,
+      pt: v.platform,
+      title: metadata.title || bookName,
+      phone: derivePhoneForRecord(v),
+      status,
+      message: message || "",
+    });
     if (!recordId) return;
     try {
       changeData({

@@ -45,6 +45,11 @@
       "file": "scripts/test-article-republish.js"
     },
     {
+      "name": "activity-center",
+      "file": "scripts/test-activity-center.js",
+      "description": "活动中心纯逻辑：分组排序（需人工处理 > 执行中 > 已完成）、计数徽章、同 recordId/taskId 去重更新、完成事件迁移分组"
+    },
+    {
       "name": "bilibili-stats",
       "file": "scripts/test-bilibili-stats.js",
       "description": "哔哩哔哩创作中心（member.bilibili.com）数据接口验证脚本"
@@ -291,6 +296,11 @@
       "name": "text-readback",
       "file": "scripts/test-text-readback.js",
       "description": "写入回读判据回归测试（2026-10-31 review 反馈）"
+    },
+    {
+      "name": "theme-tokens",
+      "file": "scripts/test-theme-tokens.js",
+      "description": "主题 token 纯函数：resolveTheme（system 跟随/手动覆盖/非法值回退 dark）、外观偏好归一化与默认值、mm-appearance 存储读写、三态循环"
     },
     {
       "name": "toutiao-stats",
