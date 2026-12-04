@@ -1,5 +1,11 @@
 # Claude Rules
 
+## PR 评审与合并规则
+
+- **不允许直接修复别人的 PR，只能评论**。发现的问题（bug、合并冲突、与 main 的重复定义、测试结构缺陷等）一律以 PR 评论形式交回作者处理，由作者自己 rebase / 修复。
+- 不把自己的修复提交推到作者分支，也不以「本地修好冲突再合并」的方式变相代修；合并只接受干净可合的 PR。
+- 本地可以搭建临时集成分支做验证（如跑 e2e 取证），但验证结果以评论反馈，集成分支本身不推送、不并入 main。
+
 ## AI 自动 e2e 开发模式（v0.14.0 起）
 
 - **发布主链路改动**（`src/main/services/upLoad/`、`publishOutcome.js`、`publishVideo.js`、`cli/index.js` 的 publish 段）：单测通过后**必须**跑 e2e 真实平台验证：`node e2e/run.js -p <平台> --yes`（默认本地开发模式，自动构建免打包），直到目标平台 `draftVerified=true` / 退出码 0
