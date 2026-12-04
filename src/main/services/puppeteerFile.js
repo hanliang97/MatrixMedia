@@ -25,6 +25,65 @@ import {
 import { canonicalAccountPartition } from "../../shared/accountPartition.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { capturePublishFailureScreenshot } from "./upLoad/failureScreenshot.js";
+import { resolvePublishCompletion } from "../../shared/publishResult.js";
+import { emitActivityEvent } from "./activityEvents.js";
+
+/**
+ * 活动中心埋点（仅事件上报，不改变任务行为/回执/退出码）：
+ * 登录态巡检等内部任务（pt 带「状态/登录」后缀）不进活动中心。
+ */
+function shouldReportActivity(data) {
+  const pt = String((data && data.pt) || "");
+  if (!pt) return false;
+  return !pt.includes("状态") && !pt.includes("登录");
+}
+
+function activityBaseOf(data) {
+  const d = (data && data.data) || {};
+  return {
+    recordId: data && data.recordId != null ? data.recordId : null,
+    taskId: data && data.taskId != null ? data.taskId : null,
+    pt: String((data && data.pt) || ""),
+    title: String(
+      d.title || (data && (data.title || data.bookName || data.textOtherName)) || ""
+    ),
+    phone: String((data && data.phone) || ""),
+  };
+}
+
+/** 包装 transport：终态回执（done/noLogin）透传前同步上报活动中心 */
+function wrapActivityTransport(data, transport) {
+  if (!shouldReportActivity(data)) return transport;
+  if (!transport || typeof transport.reply !== "function") return transport;
+  return {
+    reply(channel, ...args) {
+      try {
+        if (channel === "puppeteerFile-done") {
+          const payload = args[0] || {};
+          const status = payload.skipped
+            ? "skipped"
+            : resolvePublishCompletion(payload).recordStatus;
+          emitActivityEvent({
+            kind: "done",
+            ...activityBaseOf(data),
+            status,
+            message: String(payload.message || ""),
+          });
+        } else if (channel === "puppeteer-noLogin") {
+          emitActivityEvent({
+            kind: "done",
+            ...activityBaseOf(data),
+            status: "login_required",
+            message: String((args[0] && args[0].message) || "登录态异常或未登录"),
+          });
+        }
+      } catch (e) {
+        console.warn("[activity] 完成事件上报失败:", e && e.message);
+      }
+      return transport.reply(channel, ...args);
+    },
+  };
+}
 
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 
@@ -168,12 +227,25 @@ export function createPuppeteerTaskRuntime({ runTask }) {
 
 const puppeteerTaskRuntime = createPuppeteerTaskRuntime({
   runTask(task, queueDone) {
+    // 活动中心：任务真正开始执行时上报（排队期间不上报，避免虚假「执行中」）
+    if (shouldReportActivity(task.data)) {
+      emitActivityEvent({
+        kind: "started",
+        ...activityBaseOf(task.data),
+        status: "running",
+        message: "发布任务开始执行",
+      });
+    }
     doUpload(task.data, task.transport, queueDone, task);
   },
 });
 
 function enqueueTask(data, transport, userOnFinish) {
-  puppeteerTaskRuntime.enqueueTask(data, transport, userOnFinish);
+  puppeteerTaskRuntime.enqueueTask(
+    data,
+    wrapActivityTransport(data, transport),
+    userOnFinish
+  );
 }
 
 export function cancelPuppeteerTasks(reason) {

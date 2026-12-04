@@ -14,7 +14,13 @@ import "./error";
 import "./icons";
 import "@/styles/index.scss";
 import "@/styles/dark-mode.scss";
+// 设计 token（双主题变量）与 element-ui 深色覆盖层，需在 element 样式之后引入
+import "@/styles/tokens.css";
+import "@/styles/element-dark-overrides.css";
 import "windi.css";
+
+import { initTheme } from "@/utils/theme";
+import { useActivityStore } from "@/store/activity";
 
 const pinia = createPinia();
 
@@ -47,9 +53,16 @@ if (!process.env.IS_WEB) {
 
 Vue.config.productionTip = false;
 
+// 外观主题：应用 localStorage 偏好并监听系统主题切换（首屏 data-theme 已由 index.ejs 内联脚本写入）
+initTheme();
+
 new Vue({
   components: { App },
   router,
   pinia,
   template: "<App/>",
+  created() {
+    // 活动中心：订阅主进程发布任务事件（幂等）
+    useActivityStore().bindIpc();
+  },
 }).$mount("#app");

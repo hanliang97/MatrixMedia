@@ -4,6 +4,30 @@
 <head>
   <meta charset="utf-8">
   <title>matrix-video</title>
+  <script>
+    // 首屏前同步应用外观偏好，避免主题闪烁（与 src/renderer/utils/theme.js 逻辑保持一致）
+    (function () {
+      try {
+        var raw = null;
+        try { raw = JSON.parse(localStorage.getItem("mm-appearance") || "null"); } catch (e) { raw = null; }
+        var pref = raw && typeof raw === "object" ? raw : {};
+        var theme = ["dark", "light", "system"].indexOf(pref.theme) >= 0 ? pref.theme : "system";
+        var density = ["comfortable", "compact"].indexOf(pref.density) >= 0 ? pref.density : "comfortable";
+        var motion = ["system", "reduced"].indexOf(pref.motion) >= 0 ? pref.motion : "system";
+        var resolved = theme;
+        if (theme === "system") {
+          resolved = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (["dark", "light"].indexOf(resolved) < 0) resolved = "dark";
+        var el = document.documentElement;
+        el.setAttribute("data-theme", resolved);
+        el.setAttribute("data-density", density);
+        el.setAttribute("data-motion", motion);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
   <% if (htmlWebpackPlugin.options.nodeModules) { %>
     <!-- Add `node_modules/` to global paths so `require` works properly in development -->
     <script>

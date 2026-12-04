@@ -8,6 +8,10 @@ import setIpc from "./ipcMain";
 import { winURL, loadingURL } from "../config/StaticPath";
 import baseMenu from "../config/menu";
 import { loadUrlWithGuard } from "./windowNavigationGuard";
+import {
+  setActivityTargetWindow,
+  registerActivityIpc,
+} from "./activityEvents";
 
 
 let loadWindow = null;
@@ -74,6 +78,9 @@ function createMainWindow(fn) {
     },
   });
   fn(mainWindow);
+  // 活动中心：绑定主窗口为事件推送目标，并注册 recent 拉取通道（幂等）
+  setActivityTargetWindow(mainWindow);
+  registerActivityIpc();
   // 获取登录状态
   getCookie();
   // 这里设置只有开发环境才注入显示开发者模式
@@ -139,6 +146,7 @@ function createMainWindow(fn) {
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
+    setActivityTargetWindow(null);
   });
 }
 
