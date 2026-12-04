@@ -113,10 +113,36 @@ export function createPuppeteerTaskRuntime({ runTask }) {
     runTask(runtimeTask, queueDone);
   };
 
+  const partitionOfTaskData = (data) =>
+    data && data.partition
+      ? canonicalAccountPartition(
+          data.partition,
+          String(data.pt || "").replace(/状态$/, "")
+        )
+      : "";
+
   return {
     enqueueTask(data, transport, userOnFinish) {
       taskQueue.push({ data, transport, userOnFinish });
       processNextTask();
+    },
+    /**
+     * 只读查询：某 partition 是否有排队中 / 执行中的任务。
+     * 供登录态巡检避开发布中的账号，不改变任何任务行为。
+     */
+    hasTaskForPartition(partition) {
+      const target = String(partition || "");
+      if (!target) return false;
+      if (
+        activeTask &&
+        taskBusy &&
+        partitionOfTaskData(activeTask.data) === target
+      ) {
+        return true;
+      }
+      return taskQueue.some(
+        (item) => partitionOfTaskData(item && item.data) === target
+      );
     },
     cancelPuppeteerTasks(reason = "上传任务已主动中断") {
       const queued = taskQueue.length;
@@ -167,6 +193,15 @@ export function hasActivePublishTasks() {
     puppeteerTaskRuntime.getQueueSize() > 0 ||
     openPublishWindows.size > 0
   );
+}
+
+/**
+ * 只读查询：某账号分区是否有排队中 / 执行中的发布任务。
+ * 供登录态巡检（loginHealthCheck）避开发布中的账号；不触碰任务行为。
+ * 传入的 partition 需为标准形态（账号树经 buildAccountPartitionOf 产出即为标准形态）。
+ */
+export function isPublishTaskActiveForPartition(partition) {
+  return puppeteerTaskRuntime.hasTaskForPartition(partition);
 }
 
 function isExpectedPublishUrl(data, currentUrl) {

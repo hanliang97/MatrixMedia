@@ -83,7 +83,12 @@ function spawnAccountsCliJson(outFile) {
   });
 }
 
-async function fetchFreshLoginRows() {
+/**
+ * 起子进程读磁盘真实登录态（同批去重，见文件头注释）。
+ * 除 getCookie 回复外，登录态巡检（loginHealthCheck）也复用本函数做整批探测。
+ * @returns {Promise<Array|null>} 账号登录态行；子进程失败返回 null（调用方自行回退）
+ */
+export async function fetchFreshLoginRows() {
   if (!freshRowsPromise) {
     const outFile = path.join(
       app.getPath("temp"),

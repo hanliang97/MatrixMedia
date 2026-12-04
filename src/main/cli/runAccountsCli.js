@@ -49,7 +49,11 @@ function readAccounts() {
   });
 }
 
-async function probeLogin(account) {
+/**
+ * 单账号登录态探测：cookie 判定 + 视频号真实探测（含会话备份保守恢复）。
+ * 除 cli accounts 外，登录态巡检（loginHealthCheck）的回退路径也复用本函数。
+ */
+export async function probeLogin(account) {
   // partition 优先取记录存量值；缺失时按新分组模型 accountKey（回退历史 phone 前缀）拼装
   const partition =
     account.partition || buildAccountPartitionOf(account, account.pt);
