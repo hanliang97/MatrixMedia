@@ -69,6 +69,7 @@ try {
     path.join(dir, `${date}.json`),
     JSON.stringify([
       { id: "draft", pt: "抖音", publishStatus: "draft", publishSuccessCount: 1 },
+      { id: "draftUnverified", pt: "抖音", publishStatus: "draft_unverified" },
       { id: "drafting", pt: "抖音", publishStatus: "drafting" },
       { id: "abnormal", pt: "快手", publishStatus: "abnormal", publishSuccessCount: 1 },
       { id: "skipped", pt: "快手", publishStatus: "skipped", publishSuccessCount: 1 },
@@ -80,6 +81,8 @@ try {
   const byId = Object.fromEntries(run([]).map((r) => [r.id, r.status]));
   assert.deepStrictEqual(byId, {
     draft: "draft",
+    // 草稿未核验：原样保留，不能被成功/失败计数兜底吞掉
+    draftUnverified: "draft_unverified",
     drafting: "drafting",
     abnormal: "abnormal",
     skipped: "skipped",
@@ -90,6 +93,8 @@ try {
   // 草稿不能出现在 success 筛选里
   assert.deepStrictEqual(run(["-s", "success"]).map((r) => r.id).sort(), ["legacy", "ok"]);
   assert.deepStrictEqual(run(["-s", "draft"]).map((r) => r.id), ["draft"]);
+  assert.deepStrictEqual(run(["-s", "draft_unverified"]).map((r) => r.id), ["draftUnverified"]);
+  assert.deepStrictEqual(run(["-s", "草稿未核验"]).map((r) => r.id), ["draftUnverified"]);
   assert.deepStrictEqual(run(["-s", "发布异常"]).map((r) => r.id), ["abnormal"]);
 
   for (const p of ["xhs", "XHS", "小红书"]) {

@@ -464,6 +464,8 @@ export default {
         return "danger";
       if (status === "scheduled" || status === "skipped") return "info";
       if (status === "draft") return "info";
+      // 草稿点了保存但平台无草稿箱可核验：不算失败，用 warning 提示人工确认
+      if (status === "draft_unverified") return "warning";
       // 登录失效要人工扫码才能恢复，用 danger 让它在列表里显眼（文案见 publishStatusText）
       if (status === "login_required") return "danger";
       return "warning";
@@ -476,6 +478,7 @@ export default {
       if (status === "skipped") return "已跳过";
       if (status === "expired") return "任务过期";
       if (status === "draft") return "已保存草稿";
+      if (status === "draft_unverified") return "草稿未核验";
       if (status === "drafting") return "保存草稿中";
       if (status === "login_required") return "需重新登录";
       return "发布中";

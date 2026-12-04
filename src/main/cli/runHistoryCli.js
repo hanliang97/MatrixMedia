@@ -32,6 +32,7 @@ const KNOWN_STATUSES = new Set([
   "scheduled",
   "expired",
   "draft",
+  "draft_unverified",
   "drafting",
   "abnormal",
   "skipped",
@@ -53,6 +54,7 @@ function statusLabel(s) {
   if (s === "scheduled") return "等待定时发布";
   if (s === "expired") return "任务过期";
   if (s === "draft") return "已保存草稿";
+  if (s === "draft_unverified") return "草稿未核验";
   if (s === "drafting") return "保存草稿中";
   if (s === "abnormal") return "发布异常";
   if (s === "skipped") return "已跳过";
@@ -179,6 +181,7 @@ export function runHistoryCli(options) {
   const expiredN = rows.filter(r => r.status === "expired").length;
   const extra = [
     ["draft", "已保存草稿"],
+    ["draft_unverified", "草稿未核验"],
     ["drafting", "保存草稿中"],
     ["abnormal", "发布异常"],
     ["skipped", "已跳过"],

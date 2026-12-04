@@ -41,11 +41,15 @@ export function resolvePublishCompletion(payload) {
       ? "login_required"
       : publishAbnormal
         ? "abnormal"
-        : savedAsDraft
-          ? "draft"
-          : ok
-            ? "success"
-            : "failed",
+        : savedAsDraft && draftUnverified
+          ? // 草稿点击成功但平台无草稿箱可核验：不计成功也不算失败，
+            // 列表里必须和已核验草稿区分开，避免「以为存上了实际没有」。
+            "draft_unverified"
+          : savedAsDraft
+            ? "draft"
+            : ok
+              ? "success"
+              : "failed",
     status: loginRequired
       ? "login_required"
       : publishAbnormal

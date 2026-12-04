@@ -5,6 +5,7 @@ const HEADERS = ["日期", "标题", "平台", "发布分组", "发布状态", "
 const STATUS_TEXT = {
   success: "成功", failed: "失败", fail: "失败", abnormal: "发布异常",
   publishing: "发布中", drafting: "保存草稿中", draft: "已保存草稿",
+  draft_unverified: "草稿未核验", login_required: "需重新登录",
   scheduled: "等待定时发布", expired: "任务过期", skipped: "已跳过",
 };
 

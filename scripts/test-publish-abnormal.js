@@ -525,7 +525,9 @@ function createSignalPage(urls, full, overlay) {
       message: "已点击存草稿（抖音网页端无草稿箱，无法核验）",
     });
     assert.strictEqual(unverifiedDraft.savedAsDraft, true);
-    assert.strictEqual(unverifiedDraft.recordStatus, "draft");
+    // 记录状态与已核验草稿区分开：既不计成功（用户不会误以为已存上），
+    // 也不算失败（不触发自动重试，避免重复发布）
+    assert.strictEqual(unverifiedDraft.recordStatus, "draft_unverified");
     assert.strictEqual(unverifiedDraft.exitCode, 0);
     assert.strictEqual(unverifiedDraft.draftUnverified, true);
 
