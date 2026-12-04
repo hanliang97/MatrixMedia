@@ -1,8 +1,8 @@
 # 抖音和视频号原生定时验证记录
 
-验证日期：2026-11-21 至 23（北京时间）。关联 #40。抖音和视频号均已接入；视频号平台实测仍不完整，保留草稿 PR。
+关联 #40。平台实测记录为 2026-11-21 至 24（北京时间）。2026-12-04 跟进上游 `0417009` 后重跑回归，并复查了抖音测试作品。
 
-已跟进上游 `c945d68`；保留新增的视频预览、拖拽、商品挂载和回执诊断。
+抖音已验证平台原生排期。视频号等待运营测试账号，PR 保持草稿。
 
 ## 实现范围
 
@@ -34,7 +34,17 @@
 
 判据为成功列表响应中的字符串 `aweme_id`、标题、`timer.public_time`、本次观测到的 `timer.status=0` 及未删除/禁用标志。提交前列表快照中的旧 ID 必须排除。没有把 JSON number 类型的大整数 `item_id` 用作精确 ID。
 
-11 月 23 日在抖音管理页按作品 ID 与标题复核，该作品显示「已发布」。随后通过「设置权限」改为「仅自己可见」，刷新管理页后确认该作品的私密状态生效。**修复后的完整原生 CLI 成功链路没有再次提交。** 账号、作品 ID、Cookie、原始响应及素材不随代码上传。
+11 月 23 日在抖音管理页按作品 ID 与标题复核，该作品显示「已发布」。随后通过「设置权限」改为「仅自己可见」，刷新管理页后确认生效。
+
+### 修复后的抖音原生排期实测
+
+11 月 24 日，从构建产物经 MCP `publish_video` 调用真实 Electron CLI，保持 MCP 会话并通过 `get_publish_status` 轮询到最终回执。排期为北京时间 **2026-11-26 12:07**。
+
+```json
+{"status":"native_scheduled","nativeScheduled":true,"nativeScheduleVerified":true,"returnedPublishAt":"2026-11-26 12:07:00"}
+```
+
+随后将测试作品设为「仅自己可见」。12 月 4 日独立读取抖音管理页，按测试标题只找到一条记录，排期时间一致，且 `private=true`。这次复查只读取既有作品。平台提交使用的是 rebase 前的构建产物。文中的回执已脱敏。
 
 ### 视频号控件实测与阻塞
 
@@ -55,7 +65,7 @@ MCP: status=needs_attention, nativeScheduleVerified=false
 message: 同一账号、文件和时间的原生排期已有提交记录，未重复上传。
 ```
 
-这两项证据覆盖真实防重分支，**不等同于 MCP 或 CLI 的完整成功排期验证**。
+这两次重试验证了上传前的防重分支。
 
 ### GUI
 
@@ -67,9 +77,23 @@ message: 同一账号、文件和时间的原生排期已有提交记录，未�
 
 ![目录批量原生定时控件](images/dy-native-schedule-directory.png)
 
-GUI 尚未执行原生提交；目录批量上传及路由由下述脚本覆盖。GUI / CLI / MCP 完整正向原生链路尚不满足合并验收，当前适合作为草稿审阅。
+GUI 原生提交仍待验证。目录批量上传和路由由下述脚本覆盖。
 
 ## 构建与回归
+
+12 月 4 日在上游 `0417009` 上重跑。Windows、Node 20.20.2，评审指定的 10 个脚本全部通过：
+
+```text
+dy-native-schedule       sph-native-schedule
+native-schedule          native-schedule-batch
+native-schedule-guard    native-schedule-service
+get-status-sets-publish-status  scheduled-publish
+xhs-publish-policy       product-publish-gates
+```
+
+`yarn --cwd mcp build` 通过，`node --test mcp/tests/nativeSchedule.test.mjs` **5/5 通过**。因上游同时改了商品挂载和封面参数，另跑了 `dy-ks-link-options`、`blbl-cover` 和 `cover-compat`，三项通过。真实平台 e2e 待在新基线上复跑。
+
+### 此前的构建和实测
 
 环境：Windows、Node 20.20.2。已执行 `yarn build:dir`。接入视频号后重跑原生定时、服务、目录批量、防重、发布控制流及视频号挂载等 12 个相关脚本，均通过；其中 `test-sph-native-schedule.js` 覆盖定时模式失效禁点、旧作品排除和列表错误。
 
@@ -111,6 +135,6 @@ node e2e/run.js -p dy --yes --force --skip-build --phone <已授权账号> --vid
 
 ## 审阅状态
 
-本补丁由 **OpenAI Codex** 辅助实现和测试。#40 需要两平台通过验收。GUI、CLI、MCP 的完整正向覆盖仍未满足验收。
+本补丁由 **OpenAI Codex** 辅助实现和测试。#40 需要两平台通过验收。新基线上的真实草稿验证、视频号原生排期和 GUI 原生提交仍待完成。
 
 视频号复测需要能打开视频号助手「作品管理」的账号。登录后先重跑草稿 e2e，要求退出码 0 且 `draftVerified=true`。再用带唯一测试标记的素材提交远期原生排期，要求回执为 `native_scheduled`、`nativeScheduleVerified=true`，并在后台确认北京时间一致。核验后撤回排期，刷新列表确认；记录脱敏的运行结果即可。
