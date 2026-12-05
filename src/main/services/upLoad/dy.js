@@ -332,6 +332,82 @@ async function clickDyPublish(page, isDraftMode) {
   );
 }
 
+/** 直接发布的平台侧核验轮询参数：作品入列表有延迟（toast 出现时列表还是旧数据），必须轮询 */
+export const DY_PUBLISH_VERIFY_TIMEOUT_MS = 90000;
+export const DY_PUBLISH_VERIFY_INTERVAL_MS = 5000;
+/** 防旧作误判：只认点击发布前 5 分钟之后入列表的作品 */
+const DY_PUBLISH_VERIFY_SINCE_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * 直接发布后的平台侧核验（背景：已实证 url_changed/toast 成功信号可能为假——
+ * 平台未受理时 URL 照样跳转，作品从未出现）。
+ * 在页面上下文轮询抖音创作者作品列表内部接口（页面自己的 fetch，免签名），
+ * 出现「标题匹配且发布时间晚于点击前 5 分钟」的新作品才算真发布。
+ */
+export async function verifyDyPublishLanded(
+  page,
+  expectedTitle,
+  { sinceMs = Date.now(), timeoutMs = DY_PUBLISH_VERIFY_TIMEOUT_MS, intervalMs = DY_PUBLISH_VERIFY_INTERVAL_MS } = {}
+) {
+  const expected = normalizeForCompare(expectedTitle || "").replace(/#/g, "");
+  if (!expected) return { verified: false, evidence: "标题为空，无法核验" };
+  const sinceFloor = sinceMs - DY_PUBLISH_VERIFY_SINCE_MARGIN_MS;
+  const deadline = Date.now() + Math.max(timeoutMs, 0);
+  let lastNote = "作品列表查询未返回";
+  for (;;) {
+    // 注意：evaluate 用字符串形式——生产构建压缩后闭包函数会引用打包作用域的
+    // 改名变量（与 bjh「r is not defined」同款坑），页面上下文里直接 ReferenceError
+    const r = await page
+      .evaluate(`(async () => {
+        try {
+          const resp = await fetch(
+            "/janus/douyin/creator/pc/work_list?scene=star_atlas&device_platform=android&status=0&count=12&max_cursor=0&aid=1128&support_h265=1",
+            { credentials: "include" }
+          );
+          const j = await resp.json();
+          if (!j || j.status_code !== 0) {
+            return { ok: false, error: "work_list: " + ((j && (j.status_msg || j.status_code)) || resp.status) };
+          }
+          return {
+            ok: true,
+            items: (j.items || []).map((it) => ({
+              id: String(it.id),
+              title: String(it.description || it.item_title || ""),
+              createTime: Number(it.create_time) * 1000,
+            })),
+          };
+        } catch (e) {
+          return { ok: false, error: String((e && e.message) || e) };
+        }
+      })()`)
+      .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+    if (r.ok) {
+      const hit = (r.items || []).find(
+        (w) =>
+          w.createTime >= sinceFloor &&
+          normalizeForCompare(w.title).replace(/#/g, "").includes(expected)
+      );
+      if (hit) {
+        return {
+          verified: true,
+          workId: hit.id,
+          workUrl: "https://www.douyin.com/video/" + hit.id,
+          evidence: `作品列表已出现新作品「${hit.title.slice(0, 30)}」（id ${hit.id}）`,
+        };
+      }
+      lastNote = r.items && r.items[0]
+        ? `列表最新作品为「${r.items[0].title.slice(0, 20)}」，非本次发布`
+        : "列表为空";
+    } else {
+      lastNote = "作品列表查询失败：" + r.error;
+    }
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(intervalMs).catch(() => {});
+  }
+  return { verified: false, evidence: lastNote };
+}
+
+
 export const DY_EDITOR_SELECTOR = ".zone-container.editor-kit-container";
 
 /** 抖音简介编辑器文本归一：去空白/零宽字符与 #（话题转胶囊后 # 可能消失），用于回读比对 */
@@ -1094,6 +1170,7 @@ export default async function (page, data, window, event) {
     await verifyDyDescriptionBeforePublish(page, text, data);
 
     const urlBefore = readPageUrl(page);
+    const publishClickedAt = Date.now();
     await clickDyPublish(page, isDraftMode);
     // 抖音网页端没有草稿箱：点击成功 ≠ 草稿已留底，回执必须如实标注（P1-4）
     console.log(
@@ -1112,6 +1189,11 @@ export default async function (page, data, window, event) {
         ? "已点击存草稿（抖音网页端无草稿箱，无法核验）"
         : "上传成功",
       extraPayload: isDraftMode ? { draftUnverified: true } : {},
+      // 直接发布：url_changed/toast 信号可能为假（实证平台不受理也跳转），
+      // 命中成功信号后必须经作品列表核验才算真成功
+      verifyPublishOutcome: isDraftMode
+        ? undefined
+        : () => verifyDyPublishLanded(page, text.title, { sinceMs: publishClickedAt }),
     });
   } catch (e) {
     const detail = (e && e.message) || String(e);

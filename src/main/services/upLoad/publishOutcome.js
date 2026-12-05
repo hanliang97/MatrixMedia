@@ -391,6 +391,11 @@ export async function pollDraftVerdict(
  *   避免调用方自身的页面跳转被误读成「保存成功后跳转」的假证据
  * @param {object} [options.closeWindowData] 覆盖关窗判断用的数据
  * @param {number} [options.waitMs]
+ * @param {() => Promise<{verified: boolean, evidence?: string, workId?: string, workUrl?: string}>} [options.verifyPublishOutcome]
+ *   发布模式成功信号命中后的平台侧核验钩子（如抖音作品列表反查）：
+ *   实证 url_changed/toast 信号可能为假（平台不受理也跳转），提供钩子时
+ *   核验通过才算真成功（publishVerified: true）；核验不过按发布异常语义
+ *   回执（needs_attention，退出码 4，不触发自动重试，避免重复发布）
  */
 export async function replyPublishOutcome({
   page,
@@ -404,6 +409,7 @@ export async function replyPublishOutcome({
   draftVerdictOverride,
   closeWindowData,
   waitMs = PUBLISH_NAVIGATE_WAIT_MS,
+  verifyPublishOutcome,
 }) {
   // 草稿模式：先轮询页面信号校验保存结果，再决定回执（#42）。
   // 此前只要点击不抛错就一律 status:true，后台无草稿也回报成功。
@@ -488,13 +494,36 @@ export async function replyPublishOutcome({
   const urlAfter = verdict.urlAfter;
   // 读不到地址（窗口已关/页面销毁）时 abnormal 为 false，不误报异常
   const abnormal = !verdict.ok && !!verdict.urlAfter;
+
+  // 成功信号命中后，平台侧核验（如抖音作品列表反查）：
+  // 实证 url_changed/toast 可能为假成功（平台不受理也跳转），
+  // 核验不过按发布异常语义回执（needs_attention，退出码 4，不重试防重复发布）
+  let verify = null;
+  if (verdict.ok && typeof verifyPublishOutcome === "function") {
+    console.log(`[publish] ${data.pt || ""} 成功信号命中，开始平台侧核验…`);
+    verify = await Promise.resolve()
+      .then(() => verifyPublishOutcome())
+      .catch((e) => ({
+        verified: false,
+        evidence: "核验过程异常：" + String((e && e.message) || e),
+      }));
+    console.log(
+      verify.verified
+        ? `[publish] ${data.pt || ""} 平台侧核验通过：${verify.evidence || ""}`
+        : `[publish] ${data.pt || ""} 平台侧核验未通过：${verify.evidence || ""}`
+    );
+  }
+  const verifyFailed = Boolean(verify && !verify.verified);
+
   console.log(
     `[publish] ${data.pt || ""} 发布判定 signal=${verdict.signal} ${
       abnormal
         ? "→ 异常"
-        : verdict.ok
-          ? "→ 成功"
-          : "→ 无法判定（页面已销毁/读不到地址）"
+        : verifyFailed
+          ? "→ 信号命中但平台侧核验未过（疑似假成功）"
+          : verdict.ok
+            ? "→ 成功"
+            : "→ 无法判定（页面已销毁/读不到地址）"
     }`
   );
 
@@ -508,15 +537,25 @@ export async function replyPublishOutcome({
       ? `${PUBLISH_ABNORMAL_MESSAGE}${
           verdict.blockHint ? `；页面提示「${verdict.blockHint}」` : ""
         }`
-      : successMessage,
+      : verifyFailed
+        ? `点击发布后页面显示成功，但平台侧未核验到新作品，可能未真正发布，请到平台确认${
+            verify.evidence ? `（${verify.evidence}）` : ""
+          }`
+        : successMessage,
   };
-  if (abnormal) {
+  if (verify && verify.verified) {
+    payload.publishVerified = true;
+    if (verify.evidence) payload.publishVerifyEvidence = verify.evidence;
+    if (verify.workUrl) payload.publishWorkUrl = verify.workUrl;
+  }
+  if (abnormal || verifyFailed) {
     payload.publishAbnormal = true;
     payload.outcome = "publish_abnormal";
     payload.needsAttention = true;
     // 平台自己说清了为什么没提交成功时，把原文带回回执与日志：
     // 否则用户只看到「页面地址未变化」，得自己开截图找原因。
     if (verdict.blockHint) payload.publishBlockHint = verdict.blockHint;
+    if (verifyFailed && verify.evidence) payload.publishVerifyEvidence = verify.evidence;
     // 疑似没发出去时页面还停在发布页（通常是平台校验提示 / 风控弹窗），先截图再关窗。
     // 传入 window：hidden 窗口下 CDP 截图可能等不到合成帧超时，用 capturePage 兜底。
     const shot = await capturePublishFailureScreenshot(page, data, { window });

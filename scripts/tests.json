@@ -26,6 +26,11 @@
       "description": "凭据里畸形的百分号编码：应返回 { ok: false, error }，而不是抛 URIError（#44）"
     },
     {
+      "name": "activity-center",
+      "file": "scripts/test-activity-center.js",
+      "description": "活动中心纯逻辑：分组排序（需人工处理 > 执行中 > 已完成）、计数徽章、同 recordId/taskId 去重更新、完成事件迁移分组"
+    },
+    {
       "name": "ai-content",
       "file": "scripts/test-ai-content.js",
       "description": "AI 生成纯逻辑：配置校验、Key 打码、提示词构造、模型输出解析"
@@ -43,11 +48,6 @@
     {
       "name": "article-republish",
       "file": "scripts/test-article-republish.js"
-    },
-    {
-      "name": "activity-center",
-      "file": "scripts/test-activity-center.js",
-      "description": "活动中心纯逻辑：分组排序（需人工处理 > 执行中 > 已完成）、计数徽章、同 recordId/taskId 去重更新、完成事件迁移分组"
     },
     {
       "name": "bilibili-stats",
@@ -118,6 +118,11 @@
       "name": "dy-product-link",
       "file": "scripts/test-dy-product-link.js",
       "description": "小型 DOM 测试桩执行真实 evaluate 函数。另载入客户原始 HTML 保留真实嵌套/属性；"
+    },
+    {
+      "name": "dy-publish-verify",
+      "file": "scripts/test-dy-publish-verify.js",
+      "description": "抖音直接发布后平台侧核验：新作品命中/旧作防误判/标题归一/失败重试/超时/空标题"
     },
     {
       "name": "fail-screenshot",

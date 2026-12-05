@@ -122,6 +122,82 @@ function createSignalPage(urls, full, overlay) {
     assert.strictEqual(payload.message, "上传成功");
   }
 
+  // 2a. 成功信号 + 平台侧核验通过 → publishVerified，不报异常
+  {
+    const page = createPage(["https://x.com/publish", "https://x.com/success"]);
+    const event = createEvent();
+    await replyPublishOutcome({
+      page,
+      data: { pt: "抖音", closeWindowAfterPublish: false },
+      window: null,
+      event,
+      urlBefore: "https://x.com/publish",
+      waitMs: 0,
+      successMessage: "上传成功",
+      verifyPublishOutcome: async () => ({
+        verified: true,
+        evidence: "作品列表已出现新作品「测试」（id 1）",
+        workUrl: "https://www.douyin.com/video/1",
+      }),
+    });
+    const payload = event.calls[0].payload;
+    assert.strictEqual(payload.status, true);
+    assert.strictEqual(payload.publishAbnormal, undefined);
+    assert.strictEqual(payload.publishVerified, true);
+    assert.strictEqual(payload.publishWorkUrl, "https://www.douyin.com/video/1");
+    assert.strictEqual(payload.message, "上传成功");
+  }
+
+  // 2b. 成功信号 + 平台侧核验未过 → 疑似假成功：发布异常语义（needs_attention，不重试）
+  {
+    const page = createPage(["https://x.com/publish", "https://x.com/success"]);
+    const event = createEvent();
+    await replyPublishOutcome({
+      page,
+      data: { pt: "抖音", closeWindowAfterPublish: false },
+      window: null,
+      event,
+      urlBefore: "https://x.com/publish",
+      waitMs: 0,
+      successMessage: "上传成功",
+      verifyPublishOutcome: async () => ({
+        verified: false,
+        evidence: "列表最新作品为「旧作」，非本次发布",
+      }),
+    });
+    const payload = event.calls[0].payload;
+    assert.strictEqual(payload.status, true);
+    assert.strictEqual(payload.publishAbnormal, true);
+    assert.strictEqual(payload.outcome, "publish_abnormal");
+    assert.strictEqual(payload.needsAttention, true);
+    assert.ok(payload.message.includes("未核验到新作品"), payload.message);
+    assert.strictEqual(
+      payload.publishVerifyEvidence,
+      "列表最新作品为「旧作」，非本次发布"
+    );
+  }
+
+  // 2c. 成功信号未命中（地址未变化）→ 核验钩子不得被调用
+  {
+    const page = createPage(["https://x.com/publish", "https://x.com/publish"]);
+    const event = createEvent();
+    let hookCalls = 0;
+    await replyPublishOutcome({
+      page,
+      data: { pt: "抖音", closeWindowAfterPublish: false },
+      window: null,
+      event,
+      urlBefore: "https://x.com/publish",
+      waitMs: 0,
+      verifyPublishOutcome: async () => {
+        hookCalls += 1;
+        return { verified: true };
+      },
+    });
+    assert.strictEqual(hookCalls, 0, "成功信号未命中时不应跑平台核验");
+    assert.strictEqual(event.calls[0].payload.publishAbnormal, true);
+  }
+
   // 3. 存草稿无任何信号：不再无条件报成功，标记待人工核对（#42）
   {
     const page = createPage(["https://x.com/publish", "https://x.com/publish"]);
