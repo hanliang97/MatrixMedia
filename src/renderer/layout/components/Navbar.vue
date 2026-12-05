@@ -752,3 +752,14 @@ export default {
   display: block;
 }
 </style>
+
+<style lang="scss">
+/* 非 scoped：活动中心抽屉已 append-to-body，面板是 el-drawer 内部节点，
+   scoped 的 data-v 选择器够不到，需要全局选择器。
+   顶部避让 30px 自定义标题栏（title/index.vue fixed 悬浮，$titleBarHeight），
+   否则抽屉头部被遮住 */
+.activity-drawer {
+  top: 30px;
+  height: calc(100% - 30px);
+}
+</style>
