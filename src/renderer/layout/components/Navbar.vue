@@ -759,7 +759,7 @@ export default {
    顶部避让 30px 自定义标题栏（title/index.vue fixed 悬浮，$titleBarHeight），
    否则抽屉头部被遮住 */
 .activity-drawer {
-  top: 30px;
+  margin-top: 30px;
   height: calc(100% - 30px);
 }
 </style>
