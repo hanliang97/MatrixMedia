@@ -56,6 +56,7 @@
       direction="rtl"
       size="420px"
       custom-class="activity-drawer"
+      append-to-body
     >
       <div class="activity-list">
         <div
@@ -637,7 +638,8 @@ export default {
   }
 }
 
-/* 活动中心抽屉内容（el-drawer 未开 append-to-body，样式随组件 scoped 生效） */
+/* 活动中心抽屉内容（el-drawer 已开 append-to-body 脱离顶栏层叠上下文；
+   抽屉内元素由本组件模板渲染，仍带 data-v 属性，scoped 样式继续生效） */
 .activity-list {
   padding: 12px 16px 24px;
   overflow-y: auto;
