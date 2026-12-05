@@ -111,3 +111,30 @@ export function isExternalOpenableUrl(rawUrl) {
     parsed.protocol === "mailto:"
   );
 }
+
+/** 取可注册主域（简化版：取最后两段；对 douyin.com / weixin.qq.com→qq.com 等场景够用） */
+function registrableDomain(hostname) {
+  const parts = String(hostname || "").split(".").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join(".") : String(hostname || "");
+}
+
+/**
+ * 平台页面的 window.open 弹窗是否放行：
+ * 同源/同主域的 http(s) 弹窗放行（平台自己的预览/编辑/确认弹窗），
+ * 跨域与非 http(s) 一律拒绝。此前各窗口一刀切 deny，会拦掉平台流程
+ * 必需的弹窗（2026-12 用户反馈：平台自己打开的弹窗被拦截）。
+ *
+ * @param {string} openerUrl 发起弹窗的页面地址
+ * @param {string} targetUrl window.open 的目标地址
+ * @returns {boolean}
+ */
+export function isSameSitePopupAllowed(openerUrl, targetUrl) {
+  try {
+    const target = new URL(String(targetUrl || ""));
+    if (target.protocol !== "https:" && target.protocol !== "http:") return false;
+    const opener = new URL(String(openerUrl || "about:blank"));
+    return registrableDomain(target.hostname) === registrableDomain(opener.hostname);
+  } catch (_) {
+    return false;
+  }
+}

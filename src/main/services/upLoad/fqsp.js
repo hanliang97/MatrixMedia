@@ -424,21 +424,39 @@ async function ensureAllPlatformSwitchesChecked(page) {
   );
 }
 
-async function waitForPublishButtonReady(page, timeoutMs = 15000) {
+async function waitForPublishButtonReady(page, timeoutMs = 60000) {
   const deadline = Date.now() + timeoutMs;
+  let lastState = "";
   while (Date.now() < deadline) {
-    const ready = await page.evaluate(() => {
+    const state = await page.evaluate(() => {
       const buttons = [...document.querySelectorAll("button")];
       const btn = buttons.find(b =>
         String(b.textContent || "")
           .replace(/\s+/g, "")
           .includes("一键发布")
       );
-      return !!(btn && !btn.disabled);
+      if (!btn) return { found: false };
+      return {
+        found: true,
+        disabled: !!btn.disabled,
+        text: String(btn.textContent || "").replace(/\s+/g, "").slice(0, 20),
+      };
     });
-    if (ready) return;
-    await page.waitForTimeout(500);
+    if (state.found && !state.disabled) return;
+    // 按钮状态变化时打日志（上传完成后转码期间按钮长时间 disabled 是常态，
+    // #78 曾按 15s 超时报失败，实际是还没转完）
+    const cur = state.found
+      ? `按钮「${state.text}」${state.disabled ? "不可点" : "可点"}`
+      : "按钮未出现";
+    if (cur !== lastState) {
+      console.log(`[fqsp] 等待一键发布可点击：${cur}`);
+      lastState = cur;
+    }
+    await page.waitForTimeout(1000);
   }
+  throw new Error(
+    `等待「一键发布」可点击超时（${Math.round(timeoutMs / 1000)}s），最后状态：${lastState || "未知"}`
+  );
 }
 
 async function clickOneClickPublish(page) {
@@ -466,44 +484,54 @@ async function waitForFqspPublishResult(page) {
     throw new Error("未登录或 session 失效，请重新登录番茄视频");
   }
 
-  const result = await page
-    .evaluate(() => {
-      const isVisible = el => {
-        if (!el) return false;
-        const style = getComputedStyle(el);
-        const rect = el.getBoundingClientRect();
-        return (
-          style.display !== "none" &&
-          style.visibility !== "hidden" &&
-          style.opacity !== "0" &&
-          rect.width > 0 &&
-          rect.height > 0
+  const readNotices = () =>
+    page
+      .evaluate(() => {
+        const isVisible = el => {
+          if (!el) return false;
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            style.opacity !== "0" &&
+            rect.width > 0 &&
+            rect.height > 0
+          );
+        };
+        const errorReg = /失败|错误|异常|请重试|未通过|不能为空/;
+        const successReg = /发布成功|提交成功|操作成功/;
+        const noticeSelectors = [
+          ".arco-message",
+          ".arco-notification",
+          "[class*='message']",
+          "[class*='toast']",
+          "[class*='Toast']",
+        ];
+        const notices = Array.from(
+          document.querySelectorAll(noticeSelectors.join(","))
         );
-      };
-      const errorReg = /失败|错误|异常|请重试|未通过|不能为空/;
-      const successReg = /发布成功|提交成功|操作成功/;
-      const noticeSelectors = [
-        ".arco-message",
-        ".arco-notification",
-        "[class*='message']",
-        "[class*='toast']",
-        "[class*='Toast']",
-      ];
-      const notices = Array.from(
-        document.querySelectorAll(noticeSelectors.join(","))
-      );
-      let successText = "";
-      let errorText = "";
-      for (const el of notices) {
-        if (!isVisible(el)) continue;
-        const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
-        if (!text) continue;
-        if (successReg.test(text)) successText = text;
-        if (errorReg.test(text)) errorText = text;
-      }
-      return { successText, errorText };
-    })
-    .catch(() => ({ successText: "", errorText: "" }));
+        let successText = "";
+        let errorText = "";
+        for (const el of notices) {
+          if (!isVisible(el)) continue;
+          const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          if (successReg.test(text)) successText = text;
+          if (errorReg.test(text)) errorText = text;
+        }
+        return { successText, errorText };
+      })
+      .catch(() => ({ successText: "", errorText: "" }));
+
+  // 发布反馈的 toast 可能延迟出现：轮询最多 15s，先抓到失败文案先抛错
+  const deadline = Date.now() + 15000;
+  let result = { successText: "", errorText: "" };
+  do {
+    result = await readNotices();
+    if (result.errorText || result.successText) break;
+    await page.waitForTimeout(1000);
+  } while (Date.now() < deadline);
 
   if (result.errorText) {
     throw new Error(result.errorText);

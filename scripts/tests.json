@@ -277,6 +277,11 @@
       "file": "scripts/test-sph-login-backup.js"
     },
     {
+      "name": "sph-publish-verify",
+      "file": "scripts/test-sph-publish-verify.js",
+      "description": "视频号直接发布后平台侧核验：desc/shortTitle 命中、旧作防误判、errCode 重试"
+    },
+    {
       "name": "sph-stats",
       "file": "scripts/test-sph-stats.js",
       "description": "视频号助手（channels.weixin.qq.com）数据接口验证脚本"

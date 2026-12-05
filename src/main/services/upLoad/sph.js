@@ -15,6 +15,7 @@ import {
   pollPageUntil,
 } from "./uploadTimeouts.js";
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
+import { normalizeForCompare } from "./textReadback.js";
 import {
   readPageUrl,
   readPageText,
@@ -355,7 +356,9 @@ async function applySphCreativeStatement(page, value) {
     return;
   }
   console.log(`[sph][mark-tag] 已选择：${label}`);
-  await page.waitForTimeout(400);
+  // 标注选择会触发 wujie 影子树表单重渲染，紧接着的影子查询容易撞到
+  // 已分离节点/销毁中的上下文（e2e 偶发失败点），多给一拍稳定时间
+  await page.waitForTimeout(800);
 }
 
 async function clickSphDraftButton(page) {
@@ -366,6 +369,87 @@ async function clickSphDraftButton(page) {
     label: "视频号保存草稿按钮",
   });
   await page.waitForTimeout(1000);
+}
+
+/**
+ * 视频号直接发布后的平台侧核验（与抖音 verifyDyPublishLanded 同策略）：
+ * 成功信号（toast/url）可能为假，在页面上下文轮询 post_list 内部接口，
+ * 出现「标题匹配且发布时间晚于点击前 5 分钟」的新作品才算真发布。
+ */
+export const SPH_PUBLISH_VERIFY_TIMEOUT_MS = 90000;
+export const SPH_PUBLISH_VERIFY_INTERVAL_MS = 5000;
+const SPH_PUBLISH_VERIFY_SINCE_MARGIN_MS = 5 * 60 * 1000;
+
+export async function verifySphPublishLanded(
+  page,
+  expectedTitle,
+  { sinceMs = Date.now(), timeoutMs = SPH_PUBLISH_VERIFY_TIMEOUT_MS, intervalMs = SPH_PUBLISH_VERIFY_INTERVAL_MS } = {}
+) {
+  const expected = normalizeForCompare(expectedTitle || "").replace(/#/g, "");
+  if (!expected) return { verified: false, evidence: "标题为空，无法核验" };
+  const sinceFloor = sinceMs - SPH_PUBLISH_VERIFY_SINCE_MARGIN_MS;
+  const deadline = Date.now() + Math.max(timeoutMs, 0);
+  let lastNote = "作品列表查询未返回";
+  for (;;) {
+    // evaluate 用字符串形式：生产构建压缩后闭包会引用不存在的改名变量
+    const r = await page
+      .evaluate(`(async () => {
+        try {
+          const resp = await fetch("/micro/content/cgi-bin/mmfinderassistant-bin/post/post_list", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              pageSize: 10, currentPage: 1, userpageType: 11, stickyOrder: false,
+              timestamp: String(Date.now()),
+              _log_finder_uin: "", _log_finder_id: "", rawKeyBuff: "",
+              pluginSessionId: null, scene: 7, reqScene: 7,
+            }),
+          });
+          const j = await resp.json();
+          if (!j || j.errCode !== 0) {
+            return { ok: false, error: "post_list: " + ((j && (j.errMsg || j.errCode)) || resp.status) };
+          }
+          const list = (j.data && j.data.list) || [];
+          return {
+            ok: true,
+            items: list.map((v) => {
+              const d = v.desc || {};
+              return {
+                id: String(v.objectId || v.exportId || ""),
+                title: String((d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || d.description || ""),
+                createTime: Number(v.createTime) * 1000,
+              };
+            }),
+          };
+        } catch (e) {
+          return { ok: false, error: String((e && e.message) || e) };
+        }
+      })()`)
+      .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+    if (r.ok) {
+      const hit = (r.items || []).find(
+        (w) =>
+          w.createTime >= sinceFloor &&
+          normalizeForCompare(w.title).replace(/#/g, "").includes(expected)
+      );
+      if (hit) {
+        return {
+          verified: true,
+          workId: hit.id,
+          evidence: `作品列表已出现新作品「${hit.title.slice(0, 30)}」（id ${hit.id}）`,
+        };
+      }
+      lastNote = r.items && r.items[0]
+        ? `列表最新作品为「${r.items[0].title.slice(0, 20)}」，非本次发布`
+        : "列表为空";
+    } else {
+      lastNote = "作品列表查询失败：" + r.error;
+    }
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(intervalMs).catch(() => {});
+  }
+  return { verified: false, evidence: lastNote };
 }
 
 /**
@@ -637,6 +721,7 @@ export default async function (page, data, window, event, onFinish) {
 
     // 所有表单项（包括商品）完成后，草稿和发布只能二选一执行。
     const urlBefore = readPageUrl(page);
+    const publishClickedAt = Date.now();
     if (isDraftMode) await clickSphDraftButton(page);
     else await clickSphPublishButton(page);
     console.log(
@@ -706,6 +791,10 @@ export default async function (page, data, window, event, onFinish) {
       successMessage: isDraftMode ? "保存草稿成功" : "上传成功",
       extraPayload,
       draftVerdictOverride,
+      // 直接发布：与抖音同策略，成功信号命中后必须经作品列表核验
+      verifyPublishOutcome: isDraftMode
+        ? undefined
+        : () => verifySphPublishLanded(page, text.title, { sinceMs: publishClickedAt }),
     });
   } catch (err) {
     const detail =

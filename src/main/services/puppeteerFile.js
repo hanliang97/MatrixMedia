@@ -4,6 +4,7 @@ import { ipcMain, app, BrowserWindow, dialog } from "electron";
 import puppeteerCore from "puppeteer-core";
 import { addExtra } from "puppeteer-extra";
 import pie from "puppeteer-in-electron";
+import { installSameSitePopupPolicy } from "./windowNavigationGuard.js";
 import path from "path";
 import fs from "fs";
 import Type from "./Type";
@@ -916,8 +917,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         });
       });
 
-      // Block any window.open() calls from the publish page (e.g. Juejin OAuth popups)
-      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      // 平台自己打开的弹窗（预览/编辑/确认等）同源放行，跨域仍拒绝
+      installSameSitePopupPolicy(win);
 
       // 站点在上传中常注册 beforeunload；用户主动关窗时二次确认，程序自动关窗见 skipCloseConfirmation。
       win.webContents.on("will-prevent-unload", (event) => {

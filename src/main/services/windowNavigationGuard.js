@@ -25,6 +25,7 @@
 import {
   isExternalOpenableUrl,
   isInternalAppUrl,
+  isSameSitePopupAllowed,
 } from "../../shared/navigationGuard";
 
 const URL_PREVIEW_LIMIT = 120;
@@ -155,3 +156,21 @@ export function loadUrlWithGuard(win, url, options = {}) {
 }
 
 export default installWindowNavigationGuard;
+
+/**
+ * 给平台窗口（发布/登录）装「同源弹窗放行」策略：
+ * 平台自己打开的弹窗保留，跨域与非 http(s) 仍拒绝。
+ * @param {Electron.BrowserWindow} win
+ */
+export function installSameSitePopupPolicy(win) {
+  if (!win || !win.webContents) return;
+  try {
+    win.webContents.setWindowOpenHandler(({ url }) =>
+      isSameSitePopupAllowed(win.webContents.getURL(), url)
+        ? { action: "allow" }
+        : { action: "deny" }
+    );
+  } catch (_) {
+    /* 窗口已销毁 */
+  }
+}

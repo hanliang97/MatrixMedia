@@ -6,6 +6,7 @@ import puppeteerCore from "puppeteer-core";
 import { addExtra } from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import { nativeImage } from "electron";
+import { installSameSitePopupPolicy } from "../windowNavigationGuard.js";
 import path from "path";
 import ptConfig from "../../config/ptConfig";
 import {
@@ -660,7 +661,11 @@ export async function runSphCliLogin({
       });
 
       try {
-        win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        // 平台自己打开的弹窗同源放行；beforeunload 不拦关窗
+        installSameSitePopupPolicy(win);
+        win.webContents.on("will-prevent-unload", (event) => {
+          event.preventDefault();
+        });
       } catch (_) {}
 
       // 先获取 piePage，通过 CDP Network.setUserAgentOverride 设置 UA

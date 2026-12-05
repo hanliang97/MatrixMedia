@@ -46,7 +46,7 @@ const guardModule = require(
   build("src/main/services/windowNavigationGuard.js", "windowNavigationGuard.cjs")
 );
 
-const { isInternalAppUrl, isExternalOpenableUrl } = policy;
+const { isInternalAppUrl, isExternalOpenableUrl, isSameSitePopupAllowed } = policy;
 const { installWindowNavigationGuard, loadUrlWithGuard } = guardModule;
 
 const APP_ROOT = path.join(root, "dist");
@@ -314,5 +314,37 @@ setTimeout(() => {
   assert.ok(/loadUrlWithGuard\(loadWindow, loadingURL/.test(wm), "加载窗未走 loadUrlWithGuard");
   assert.ok(/...navigationPolicy\(\)/.test(wm), "守卫没有传入 appRoot / devOrigins 策略");
 
-  console.log("test-window-navigation-guard: 全部断言通过");
+  
+// 同源弹窗放行（平台自己打开的弹窗保留）
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", "https://creator.douyin.com/preview/1"),
+  true
+);
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", "https://www.douyin.com/video/1"),
+  true
+);
+assert.strictEqual(
+  isSameSitePopupAllowed("https://channels.weixin.qq.com/post", "https://weixin.qq.com/x"),
+  true
+);
+// 跨域与非 http(s) 仍拒绝
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", "https://evil-douyin.com/x"),
+  false
+);
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", "https://baidu.com/x"),
+  false
+);
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", "javascript:alert(1)"),
+  false
+);
+assert.strictEqual(
+  isSameSitePopupAllowed("https://creator.douyin.com/upload", ""),
+  false
+);
+
+console.log("test-window-navigation-guard: 全部断言通过");
 }, 50);
