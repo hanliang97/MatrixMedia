@@ -139,7 +139,7 @@
         <el-form-item label="账号名称">
           <el-input
             v-model="pushData.accountName"
-            placeholder="选填，默认与分组同名"
+            placeholder="选填，默认为 平台-序号（如 抖音-1）"
             maxlength="50"
           />
           <div class="tips-content" style="margin-top: 4px">
@@ -190,6 +190,7 @@ import {
   deriveAccountKeyFromName,
   recordAccountNameOf,
 } from "../../../shared/accountIdentity.js";
+import { nextDefaultAccountName } from "../../../shared/accountName.js";
 
 const MEDIA_MENU_NO_ACCOUNT = "__media_no_account__";
 
@@ -411,12 +412,14 @@ export default {
         this.$message.warning("请选择平台");
         return;
       }
-      const accountName =
-        String(this.pushData.accountName || "").trim() || group;
-      const accountKey = deriveAccountKeyFromName(accountName) || group;
       const pt = this.pushData.pt;
-
       const tree = this.readAccountTree();
+      // 未填账号名称时默认「平台-自增序号」（抖音-1、抖音-2…），
+      // 多账号批量添加不会都撞成分组名
+      const accountName =
+        String(this.pushData.accountName || "").trim() ||
+        nextDefaultAccountName(tree, pt);
+      const accountKey = deriveAccountKeyFromName(accountName) || group;
       let duplicate = null;
       let sharedLoginGroup = "";
       Object.keys(tree).forEach((groupName) => {

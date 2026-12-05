@@ -16,6 +16,11 @@
       "file": "scripts/test-account-login-window-manager.js"
     },
     {
+      "name": "account-name",
+      "file": "scripts/test-account-name.js",
+      "description": "多账号默认名称 平台-自增序号：跨分组取最大、非序号不参与、删号不复用"
+    },
+    {
       "name": "account-partition",
       "file": "scripts/test-account-partition.js",
       "description": "纯 ESM 共享模块：Node 24 原生 require(ESM) 可直接加载"

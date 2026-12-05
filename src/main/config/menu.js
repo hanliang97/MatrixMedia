@@ -12,7 +12,7 @@ const menu = [
     }, {
       label: '退出',
       accelerator: 'CmdOrCtrl+F4',
-      role: 'close'
+      role: 'quit'
     }]
   },
   {

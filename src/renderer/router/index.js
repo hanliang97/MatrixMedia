@@ -53,8 +53,9 @@ export const constantRouterMap = [
     ],
   },
   {
+    // 刷新（F5）落到未知路由时默认回项目详情，不给 404 页
     path: "*",
-    component: () => import("@/views/404"),
+    redirect: "/project-detail",
     hidden: true,
   },
 ];
