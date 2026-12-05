@@ -11,6 +11,63 @@ import {
   resolveKsCreativeStatementLabel,
 } from "../../../shared/creativeStatement.js";
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
+import { normalizeForCompare } from "./textReadback.js";
+
+const KS_MANAGE_URL = "https://cp.kuaishou.com/article/manage/video";
+
+export const KS_PUBLISH_VERIFY_TIMEOUT_MS = 90000;
+export const KS_PUBLISH_VERIFY_INTERVAL_MS = 5000;
+
+/**
+ * 快手直接发布后的平台侧核验（与抖音/视频号/番茄同策略）：
+ * 作品管理页接口要 __NS_sig3 签名，页面上下文无法直接调，
+ * 所以发布后先等平台自跳（不一定发生），再主动打开作品管理页，
+ * 每轮强制 reload 轮询 DOM 出现同名新作品才算真发布。
+ */
+export async function verifyKsPublishLanded(
+  page,
+  expectedTitle,
+  { timeoutMs = KS_PUBLISH_VERIFY_TIMEOUT_MS, intervalMs = KS_PUBLISH_VERIFY_INTERVAL_MS } = {}
+) {
+  const expected = normalizeForCompare(expectedTitle || "").replace(/#/g, "");
+  if (!expected) return { verified: false, evidence: "标题为空，无法核验" };
+  const deadline = Date.now() + Math.max(timeoutMs, 0);
+  const onManage = () => readPageUrl(page).includes("/article/manage");
+
+  const selfJumpDeadline = Math.min(deadline, Date.now() + 10000);
+  while (!onManage() && Date.now() < selfJumpDeadline) {
+    await page.waitForTimeout(1000).catch(() => {});
+  }
+  if (!onManage()) {
+    console.log("[ks] 平台未自动跳转，主动打开作品管理页核验");
+    await page
+      .goto(KS_MANAGE_URL, { waitUntil: "domcontentloaded", timeout: 30000 })
+      .catch((e) => console.warn("[ks] 打开作品管理页失败:", e && e.message));
+  }
+
+  for (;;) {
+    await page
+      .reload({ waitUntil: "domcontentloaded", timeout: 30000 })
+      .catch(() => {});
+    await page.waitForTimeout(2500).catch(() => {});
+    const found = await page
+      .evaluate((exp) => {
+        const text = (document.body && document.body.innerText) || "";
+        return text.replace(/\s+/g, "").includes(exp);
+      }, expected)
+      .catch(() => false);
+    if (found) {
+      return {
+        verified: true,
+        evidence: `作品管理页已出现新作品「${expectedTitle.slice(0, 30)}」`,
+      };
+    }
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(intervalMs).catch(() => {});
+  }
+  return { verified: false, evidence: "作品管理页暂未出现本次作品" };
+}
+
 import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import { attachKsProductLink } from "./ksProductLink.js";
 import {
@@ -571,6 +628,8 @@ export default async function (page, data, window, event) {
 
   console.log(data);
   let descFillText = "";
+  // 标题在描述填写与发布后核验两处都要用，提到外层作用域
+  const text = buildPlatformVideoText("快手", data.data);
   try {
     let sel = '#joyride-wrapper input[type="file"]';
     await page.waitForSelector(sel, { timeout: WAIT_SELECTOR_APPEAR_MS });
@@ -594,7 +653,6 @@ export default async function (page, data, window, event) {
   // 描述（含标题拼接）填写：回读校验 + execCommand 兜底，失败抛错中止发布（#34）。
   // 抛错交给上层失败上报/自动重试，避免静默发出空标题/空简介的作品。
   try {
-    const text = buildPlatformVideoText("快手", data.data);
     descFillText = composeKsFillText(text);
     await fillKsDescription(page, descFillText);
   } catch (e) {
@@ -692,6 +750,7 @@ export default async function (page, data, window, event) {
       }
     }
     const urlBefore = readPageUrl(page);
+    const publishClickedAt = Date.now();
     const clicked = await page.evaluate((text) => {
       const norm = (t) =>
         String(t || "")
@@ -737,6 +796,10 @@ export default async function (page, data, window, event) {
         ? "已点击取消发布/存草稿入口（快手网页端无草稿箱，无法核验）"
         : "上传成功",
       extraPayload: isDraftMode ? { draftUnverified: true } : {},
+      // 直接发布：与抖音/视频号/番茄同策略，成功信号命中后经作品管理页反查核验
+      verifyPublishOutcome: isDraftMode
+        ? undefined
+        : () => verifyKsPublishLanded(page, text.title, { sinceMs: publishClickedAt }),
     });
   } catch (e) {
     // 失败瞬间截图留证（登录过期 / 风控弹窗 / 元素改版都能一眼看出）
