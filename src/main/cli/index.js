@@ -312,6 +312,34 @@ async function runBatchDirPublish(v, cfg) {
       coverPath = absCover;
     }
 
+    // 横版封面（--horizontal-cover 全局覆盖，仅 dy/blbl 消费）：
+    // 与 --cover 同款「文件不存在跳过该行」策略，不中断整批。
+    const rawHCover = String(v.horizontalCover || "").trim();
+    let horizontalCoverPath = "";
+    if (rawHCover) {
+      const absHCover = path.isAbsolute(rawHCover)
+        ? rawHCover
+        : path.join(resolvedDir, rawHCover);
+      const hCoverOk =
+        fs.existsSync(absHCover) && fs.statSync(absHCover).isFile();
+      if (!hCoverOk) {
+        const r = {
+          index: i + 1,
+          total: rows.length,
+          fileName: row.fileName,
+          title: row.title,
+          platform: v.platform,
+          phone: v.phone || "",
+          status: "skipped",
+          message: "横版封面文件不存在: " + absHCover,
+        };
+        results.push(r);
+        console.log(JSON.stringify({ progress: true, ...r }));
+        continue;
+      }
+      horizontalCoverPath = absHCover;
+    }
+
     // Format tags: split by comma (xlsx format), then # prefix for hashtag platforms
     const rawTags = String(row.tags || "").trim();
     let bq = "";
@@ -367,6 +395,7 @@ async function runBatchDirPublish(v, cfg) {
         ...metadata.legacy,
         creativeStatement: cs,
         coverPath,
+        horizontalCoverPath,
       },
       url: cfg.upload,
       show: false,
@@ -396,6 +425,7 @@ async function runBatchDirPublish(v, cfg) {
       tags: metadata.tags,
       ...metadata.legacy,
       coverPath,
+      horizontalCoverPath,
       filePath: resolvedFile,
       useragent: cfg.useragent,
       phone: derivePhoneForRecord(v),

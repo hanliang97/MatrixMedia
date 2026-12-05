@@ -370,7 +370,14 @@ async function main() {
     result.result = classify({ r, receipt: result.receipt, hasVerifyLogic });
     if (result.receipt) result.message = result.receipt.message || "";
     else if (r.spawnError) result.message = r.spawnError;
-    else if (r.stderr.length) result.message = r.stderr[r.stderr.length - 1];
+    else if (r.stderr.length) {
+      // 只取最后一行会遇到 Node 崩溃时「最后一行只是 stack 帧」、
+      // 真正的错误信息被丢掉（2026-12 sph 偶发失败只剩一行 at ...）：
+      // 过滤 stack 帧后取末尾几行拼接
+      const meaningful = r.stderr.filter((l) => l && !/^\s*at\s/.test(l));
+      const tail = (meaningful.length ? meaningful : r.stderr).slice(-3);
+      result.message = tail.join(" | ").slice(0, 300);
+    }
 
     if (!hasVerifyLogic && ["PASS_VERIFIED", "LEGACY_SUCCESS"].includes(result.result)) {
       console.log(

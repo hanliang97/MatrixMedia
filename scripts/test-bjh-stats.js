@@ -35,6 +35,12 @@ const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 
 function readCredential() {
+  // 凭证缺失视为「跳过」而非失败：这是真实账号集成探针，不是单测，
+  // 没有凭证的环境（CI/新机器）不应让全量测试变红
+  if (!fs.existsSync(CREDENTIAL_FILE)) {
+    console.log(`[跳过] 无凭证文件 ${CREDENTIAL_FILE}，跳过百家号真实接口探针`);
+    process.exit(0);
+  }
   const creds = loadEnvCreds(CREDENTIAL_FILE);
   requireKeys(creds, ["COOKIE", "TOKEN"], CREDENTIAL_FILE);
   return { cookie: creds.COOKIE, token: creds.TOKEN };

@@ -484,8 +484,10 @@ export async function uploadBlblCustomCover(page, coverPath, options = {}) {
     });
     const bgUrl = extractBlblCoverBgUrl(rawState.bg);
     lastState = { editorOpen: rawState.editorOpen, bgUrl };
-    if (!rawState.editorOpen && bgUrl && bgUrl !== bgBefore) {
-      const cdn = /biliimg\.com|hdslb\.com/.test(bgUrl);
+    // 必须以 CDN 图落定才放行：blob:/data: 本地预览也可能是 bg 变化，
+    // 若 CDN 上传异步失败，仅凭「变化」会误判成功（前瞻风险，#82 review）
+    const cdn = /biliimg\.com|hdslb\.com/.test(bgUrl);
+    if (!rawState.editorOpen && bgUrl && bgUrl !== bgBefore && cdn) {
       console.log(
         `[blbl] 自定义封面已设置并校验通过（bg变化=true, CDN=${cdn}, 弹窗已关=true）: ${bgUrl.slice(
           0,

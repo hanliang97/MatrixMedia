@@ -41,6 +41,11 @@ function parseArgs() {
 }
 
 function readCredential() {
+  // 凭证缺失视为「跳过」而非失败：这是真实账号集成探针，不是单测
+  if (!fs.existsSync(CREDENTIAL_FILE)) {
+    console.log(`[跳过] 无凭证文件 ${CREDENTIAL_FILE}，跳过抖音真实接口探针`);
+    process.exit(0);
+  }
   const creds = loadEnvCreds(CREDENTIAL_FILE);
   requireKeys(creds, ["COOKIE", "X_SECSDK_CSRF_TOKEN"], CREDENTIAL_FILE);
   return { cookie: creds.COOKIE, csrfToken: creds.X_SECSDK_CSRF_TOKEN };
@@ -113,6 +118,11 @@ async function main() {
   fs.writeFileSync(RESPONSE_DUMP, JSON.stringify(json, null, 2));
 
   if (json.status_code !== 0) {
+    // 登录态失效同样视为跳过：凭证是人工导入的，过期是常态不是回归
+    if (json.status_code === 8 || /未登录|登录失效|重新登录/.test(String(json.status_msg || ""))) {
+      console.log(`[跳过] 凭证登录态已失效（status_code=${json.status_code} ${json.status_msg}），请重新导入凭证后运行`);
+      process.exit(0);
+    }
     console.error(`[失败] status_code=${json.status_code} msg=${json.status_msg}`);
     console.error(`完整响应已存到 ${RESPONSE_DUMP}`);
     process.exit(2);

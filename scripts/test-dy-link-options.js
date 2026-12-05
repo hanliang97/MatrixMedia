@@ -26,15 +26,20 @@ async function main() {
   assert.equal(build("抖音", "product", "10000591263144", { shortTitle: "商品" }).ok, false);
   assert.equal(build("抖音", "product", "javascript:alert(1)", { shortTitle: "商品" }).ok, false);
   assert.equal(build("抖音", "product", url).ok, false);
-  // 快手商品挂载（exact_product_name）暂缓合入，能力表中不存在时必须拒绝
+  // 快手商品挂载（exact_product_name）已启用：完整商品名可通过，空值/控制字符被拒
   const productName = "【3瓶装】测试商品 完整名称 60ml";
-  assert.equal(build("快手", "product", productName).ok, false);
+  const ksProduct = build("快手", "product", productName);
+  assert.equal(ksProduct.ok, true);
+  assert.equal(ksProduct.value.selectionMode, "exact_product_name");
+  assert.equal(ksProduct.value.value, productName);
+  assert.equal(build("快手", "product", "  ").ok, false);
+  assert.equal(build("快手", "product", "香\u0000薰").ok, false);
   assert.equal(build("视频号", "product", "001234567890123456789").value.value, "001234567890123456789");
   assert.equal(build("视频号", "product", productName).ok, false);
   assert.equal(build("视频号", "product", "1").value.failurePolicy, "save_draft");
   assert.equal(build("视频号", "mini_drama", "测试短剧").ok, true);
   for (const pt of ["抖音", "快手", "视频号", "其他平台"]) {
-    // 快手未合入能力表，商品输入必须被拒绝
+    // none 类型带残留值不启用；未配置链接时 resolve 一律 disabled
     assert.equal(build(pt, "none", "stale").value.enabled, false);
     assert.equal(links.resolveVideoLinkOption(pt, {}).enabled, false);
     if (pt === "快手") continue;
