@@ -434,6 +434,9 @@ async function readDyEditorText(page) {
  * ① expected 为空 → landed 必须为空（防空简介发出）
  * ② landed 必须以 expected 头部（前 12 字）开头——锚定在位置 0，前面挂残留必拦
  * ③ 头部锚点不得二次出现——同文案叠加成双必拦
+ *    例外：期望文案自身就带两段头部锚点（正文与 #话题同名，如「标题 #标题」）时，
+ *    二次出现是正常的，改用归一后整段精确比对（2026-12-06 用户反馈：此类文案被
+ *    误判成叠加成双，insertText 兜底反复重写，简介越写越多直至发布中止）
  * ④ 尾部锚点（后 12 字）必须出现——只写了一半必拦
  * ⑤ 长度上下限——下限容忍话题胶囊对中后段文本的改写，上限拦成双
  */
@@ -447,6 +450,11 @@ export function checkDescriptionOnce(landed, expected) {
   const normLanded = normalizeDyEditorText(landed);
   const normPrefix = normalizeDyEditorText(prefix);
   const normSuffix = normalizeDyEditorText(suffix);
+  // ③ 的例外：不能只关掉 ③ 靠长度窗口兜——「旧残留 + 本次文案」为 12+24=36 字，
+  // 仍落在上限 40 内会被放行，所以这一支要求整段完全一致。
+  if (normPrefix && normalizeDyEditorText(expected).indexOf(normPrefix, 1) !== -1) {
+    return normLanded === normalizeDyEditorText(expected);
+  }
   // ① 前缀锚定：锚在位置 0，原始或归一后命中其一即可（防前残留叠加）
   if (prefix && !landed.startsWith(prefix) && !(normPrefix && normLanded.startsWith(normPrefix))) {
     return false;

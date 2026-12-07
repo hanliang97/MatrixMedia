@@ -381,6 +381,28 @@ function createFakePage({
     );
   }
 
+  // ---------- 8h. 正文与 #话题同名（2026-12-06 真机反馈） ----------
+  {
+    const expected = "11月29日三国志水友赛 #11月29日三国志水友赛";
+    assert.ok(
+      checkDescriptionOnce(expected, expected),
+      "正文与话题同名时前缀二次出现是正常的，不得误判为叠加成双"
+    );
+    assert.ok(
+      !checkDescriptionOnce("11月29日三国志水友赛" + expected, expected),
+      "同名场景下前残留叠加仍应判定为失败"
+    );
+    assert.ok(
+      !checkDescriptionOnce(expected + " #11月29日三国志水友赛", expected),
+      "同名场景下整段叠加成双仍应判定为失败"
+    );
+    // 新简介开头的 # 刚输入、尚未转胶囊（带 #）也要放行
+    assert.ok(
+      checkDescriptionOnce(expected.replace(" #", "#"), expected),
+      "话题未转胶囊（带 #）时仍应判定为成功"
+    );
+  }
+
   // ---------- 9. 假清空回归：Slate state 残留时绝不允许叠加成双 ----------
   {
     const { page, editor } = createFakePage({
