@@ -7,6 +7,7 @@ const STATUS_TEXT = {
   publishing: "发布中", drafting: "保存草稿中", draft: "已保存草稿",
   draft_unverified: "草稿未核验", login_required: "需重新登录",
   scheduled: "等待定时发布", expired: "任务过期", skipped: "已跳过",
+  native_scheduled: "平台已排期",
 };
 
 function csvCell(value) {

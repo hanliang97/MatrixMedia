@@ -28,6 +28,8 @@ jobs:
           #     publish-abnormal publish-failure-queue publish-draft-args publish-article-args
           #     publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure
           #     dy-dual-cover-slot（#79 抖音竖横双封面槽位）
+          #   原生定时（#76 抖音/视频号排期、防重、回执与退出码）：
+          #     native-schedule native-schedule-batch native-schedule-guard native-schedule-service dy-native-schedule sph-native-schedule
           #   内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）：
           #     server-request-guard
           #   登记与历史：
@@ -48,6 +50,7 @@ jobs:
             publish-abnormal publish-failure-queue publish-draft-args publish-article-args \
             publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure \
             dy-dual-cover-slot \
+            native-schedule native-schedule-batch native-schedule-guard native-schedule-service dy-native-schedule sph-native-schedule \
             server-request-guard \
             pushdata-dedupe history-status history-args publish-history-csv \
             cover-compat blbl-cover sph-cover-dialog ks-description ks-no-download dy-description \

@@ -22,6 +22,7 @@ export const listHistoryTool: Tool = {
           'failed',
           'publishing',
           'scheduled',
+          'native_scheduled',
           'draft_unverified',
           'expired',
           'draft',

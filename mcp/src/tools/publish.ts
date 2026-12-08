@@ -59,7 +59,11 @@ export const publishVideoTool: Tool = {
       publishAt: {
         type: "string",
         description:
-          'Optional one-time scheduled publish time, format "YYYY-MM-DD HH:mm:ss". Must be in the future; MatrixMedia must be running at that time.',
+          'Optional one-time scheduled publish time in the system local timezone, format "YYYY-MM-DD HH:mm:ss". MatrixMedia must be running then unless platform scheduling is enabled.',
+      },
+      preferNativeSchedule: {
+        type: "boolean",
+        description: "Upload now and schedule on Douyin or WeChat Channels. Douyin accepts times 2 hours to 14 days ahead; WeChat Channels validates the time in its own picker. Requires publishAt in the system local timezone with seconds 00. Other platforms keep local scheduling. Never falls back to immediate publish.",
       },
       show: {
         type: "boolean",
@@ -340,6 +344,7 @@ export async function handlePublishVideo(
     ...(tags ? ["--tags", String(tags)] : []),
     ...(address ? ["--address", String(address)] : []),
     ...(publishAt ? ["--publish-at", String(publishAt)] : []),
+    ...(args.preferNativeSchedule === true ? ["--prefer-native-schedule"] : []),
     ...(show ? ["--show"] : []),
     ...(draft ? ["--draft"] : []),
     ...(noDownload ? ["--no-download"] : []),
@@ -405,6 +410,9 @@ export async function handlePublishVideo(
     if ((lastJson as any)?.titleTruncated) {
       out.titleTruncated = true;
     }
+      out.nativeScheduled = (lastJson as any)?.nativeScheduled;
+      out.nativeScheduleVerified = (lastJson as any)?.nativeScheduleVerified;
+      out.publishAt = (lastJson as any)?.publishAt;
     return JSON.stringify(out);
   }
 
@@ -430,6 +438,9 @@ export async function handlePublishVideo(
     if (typeof lastJson.failScreenshot === "string" && lastJson.failScreenshot) {
       out.failScreenshot = lastJson.failScreenshot;
     }
+      out.nativeScheduled = (lastJson as any)?.nativeScheduled;
+      out.nativeScheduleVerified = (lastJson as any)?.nativeScheduleVerified;
+      out.publishAt = (lastJson as any)?.publishAt;
     return JSON.stringify(out);
   }
 

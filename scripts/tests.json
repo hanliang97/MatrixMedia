@@ -120,6 +120,10 @@
       "file": "scripts/test-dy-link-options.js"
     },
     {
+      "name": "dy-native-schedule",
+      "file": "scripts/test-dy-native-schedule.js"
+    },
+    {
       "name": "dy-product-input",
       "file": "scripts/test-product-link-input.js"
     },
@@ -197,6 +201,22 @@
     {
       "name": "main-process-log-file",
       "file": "scripts/test-main-process-log-file.js"
+    },
+    {
+      "name": "native-schedule",
+      "file": "scripts/test-native-schedule.js"
+    },
+    {
+      "name": "native-schedule-batch",
+      "file": "scripts/test-native-schedule-batch.js"
+    },
+    {
+      "name": "native-schedule-guard",
+      "file": "scripts/test-native-schedule-guard.js"
+    },
+    {
+      "name": "native-schedule-service",
+      "file": "scripts/test-native-schedule-service.js"
     },
     {
       "name": "pick-release-installer",
@@ -295,6 +315,10 @@
     {
       "name": "sph-login-backup",
       "file": "scripts/test-sph-login-backup.js"
+    },
+    {
+      "name": "sph-native-schedule",
+      "file": "scripts/test-sph-native-schedule.js"
     },
     {
       "name": "sph-publish-verify",
