@@ -108,6 +108,10 @@
       "description": "验证抖音简介填写逻辑（2026-11-01 用户反馈：Windows 下简介无限叠加）："
     },
     {
+      "name": "dy-dual-cover-slot",
+      "file": "scripts/test-dy-dual-cover-slot.js"
+    },
+    {
       "name": "dy-ks-link-options",
       "file": "scripts/test-dy-ks-link-options.js"
     },

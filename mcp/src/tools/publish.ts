@@ -88,7 +88,7 @@ export const publishVideoTool: Tool = {
       horizontalCover: {
         type: "string",
         description:
-          "Optional absolute path to a custom 4:3 horizontal cover image (e.g. 1440x1080). Preferred by Bilibili (blbl, synced to both 4:3 feed and 16:9 space covers) and horizontal cover slots.",
+          "Optional absolute path to a custom 4:3 horizontal cover image (e.g. 1440x1080). Preferred by Bilibili (blbl, synced to both 4:3 feed and 16:9 space covers); used by Douyin (dy) for the landscape cover slot alongside the 3:4 portrait cover.",
       },
       sphProductId: {
         type: "string",

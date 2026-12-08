@@ -27,6 +27,7 @@ jobs:
           #   发布回执 / 退出码语义（含 #42 草稿校验；#81 关窗退出码 6 / 关窗防空转 / 僵尸自愈 / 窗口唤起）：
           #     publish-abnormal publish-failure-queue publish-draft-args publish-article-args
           #     publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure
+          #     dy-dual-cover-slot（#79 抖音竖横双封面槽位）
           #   内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）：
           #     server-request-guard
           #   登记与历史：
@@ -46,6 +47,7 @@ jobs:
           node scripts/run-tests.js \
             publish-abnormal publish-failure-queue publish-draft-args publish-article-args \
             publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure \
+            dy-dual-cover-slot \
             server-request-guard \
             pushdata-dedupe history-status history-args publish-history-csv \
             cover-compat blbl-cover sph-cover-dialog ks-description ks-no-download dy-description \

@@ -120,6 +120,7 @@ export async function runSingleFilePublish(
   }
   const coverPath = cover.coverPath;
 
+  // 可选横版封面（抖音 4:3 横封面槽位）：存在性校验，不裁切成 3:4
   let horizontalCoverPath = "";
   if (v.horizontalCover != null && String(v.horizontalCover).trim() !== "") {
     const rawH = path.resolve(String(v.horizontalCover).trim());

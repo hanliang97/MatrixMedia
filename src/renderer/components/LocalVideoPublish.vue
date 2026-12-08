@@ -198,6 +198,30 @@
             选填，推荐 4:3（如 1440×1080）。用于 <strong>哔哩哔哩</strong>（自动同步 4:3 推荐与 16:9 个人空间封面）及横版封面槽位。
           </p>
         </el-form-item>
+        <el-form-item label="横版封面">
+          <div class="cover-field-row">
+            <el-button size="small" @click="chooseHorizontalCoverImage">{{
+              form.horizontalCoverPath ? "重新选择横版封面" : "选择横版封面 (4:3)"
+            }}</el-button>
+            <el-button
+              v-if="form.horizontalCoverPath"
+              type="text"
+              size="small"
+              class="cover-clear"
+              @click="form.horizontalCoverPath = ''"
+              >清除</el-button
+            >
+            <span
+              v-if="form.horizontalCoverPath"
+              class="cover-name"
+              :title="form.horizontalCoverPath"
+              >{{ horizontalCoverFileName }}</span
+            >
+          </div>
+          <p class="bt2-tip">
+            选填，推荐 4:3（如 1440×1080）。用于 <strong>抖音</strong> 横版封面槽位，保持原 4:3 比例上传（不裁切为 3:4）。
+          </p>
+        </el-form-item>
         <el-form-item label="定时发布">
           <el-switch
             v-model="scheduledPublish"
