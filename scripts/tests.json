@@ -130,6 +130,10 @@
       "description": "抖音直接发布后平台侧核验：新作品命中/旧作防误判/标题归一/失败重试/超时/空标题"
     },
     {
+      "name": "dy-upload-failure",
+      "file": "scripts/test-dy-upload-failure.js"
+    },
+    {
       "name": "fail-screenshot",
       "file": "scripts/test-fail-screenshot.js",
       "description": "验证「发布失败截图」："
@@ -226,6 +230,14 @@
       "file": "scripts/test-publish-history-export.js"
     },
     {
+      "name": "publish-skipped-exit",
+      "file": "scripts/test-publish-skipped-exit.js"
+    },
+    {
+      "name": "publish-window-reveal",
+      "file": "scripts/test-publish-window-reveal.js"
+    },
+    {
       "name": "puppeteer-cancel",
       "file": "scripts/test-puppeteer-cancel.js"
     },
@@ -268,6 +280,10 @@
       "file": "scripts/test-sph-cookie-session.js"
     },
     {
+      "name": "sph-cover-dialog",
+      "file": "scripts/test-sph-cover-dialog.js"
+    },
+    {
       "name": "sph-entity-options",
       "file": "scripts/test-sph-entity-options.js",
       "description": "data.list 标准形态：名称 + 小程序名副标题"
@@ -300,6 +316,10 @@
       "description": "---- 共享能力表：视频号剧集已开放，且与小程序短剧区分 ----"
     },
     {
+      "name": "stale-publish-reconcile",
+      "file": "scripts/test-stale-publish-reconcile.js"
+    },
+    {
       "name": "stats-trend",
       "file": "scripts/test-stats-trend.js",
       "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
@@ -326,6 +346,10 @@
       "name": "toutiao-stats",
       "file": "scripts/test-toutiao-stats.js",
       "description": "验证头条作品列表采集行为（dataStats/adapters.js → ADAPTERS.头条.collectScript）："
+    },
+    {
+      "name": "upload-timeouts",
+      "file": "scripts/test-upload-timeouts.js"
     },
     {
       "name": "video-metadata-tags",

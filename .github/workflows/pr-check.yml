@@ -24,14 +24,15 @@ jobs:
         run: |
           set -e
           # 测试清单的唯一声明处是 scripts/tests.json；此处按名挑选 CI 要跑的子集：
-          #   发布回执 / 退出码语义（含 #42 草稿校验）：
+          #   发布回执 / 退出码语义（含 #42 草稿校验；#81 关窗退出码 6 / 关窗防空转 / 僵尸自愈 / 窗口唤起）：
           #     publish-abnormal publish-failure-queue publish-draft-args publish-article-args
+          #     publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure
           #   内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）：
           #     server-request-guard
           #   登记与历史：
           #     pushdata-dedupe history-status history-args publish-history-csv
           #   平台适配逻辑：
-          #     cover-compat blbl-cover ks-description ks-no-download dy-description
+          #     cover-compat blbl-cover sph-cover-dialog ks-description ks-no-download dy-description
           #     video-metadata-tags sph-video-product sph-video-drama sph-video-series sph-entity-options
           #   抖快商品挂载（#31）与视频管理「获取状态」回写（#71）：
           #     dy-link-options dy-ks-link-options dy-product-link dy-product-input
@@ -44,9 +45,10 @@ jobs:
           #     stats-trend
           node scripts/run-tests.js \
             publish-abnormal publish-failure-queue publish-draft-args publish-article-args \
+            publish-skipped-exit stale-publish-reconcile publish-window-reveal upload-timeouts dy-upload-failure \
             server-request-guard \
             pushdata-dedupe history-status history-args publish-history-csv \
-            cover-compat blbl-cover ks-description ks-no-download dy-description \
+            cover-compat blbl-cover sph-cover-dialog ks-description ks-no-download dy-description \
             video-metadata-tags sph-video-product sph-video-drama sph-video-series sph-entity-options \
             dy-link-options dy-ks-link-options dy-product-link dy-product-input \
             ks-product-link product-publish-gates get-status-publish-status \
