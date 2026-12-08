@@ -160,17 +160,41 @@ export default installWindowNavigationGuard;
 /**
  * 给平台窗口（发布/登录）装「同源弹窗放行」策略：
  * 平台自己打开的弹窗保留，跨域与非 http(s) 仍拒绝。
+ * 同时拦下页面发起的外部协议跳转（如抖音页面的 bytedance:// 唤起客户端）：
+ * 交给系统后，电脑没装对应软件时 Windows 会弹「没有可打开此链接的应用」。
  * @param {Electron.BrowserWindow} win
  */
 export function installSameSitePopupPolicy(win) {
   if (!win || !win.webContents) return;
+  const webContents = win.webContents;
   try {
-    win.webContents.setWindowOpenHandler(({ url }) =>
-      isSameSitePopupAllowed(win.webContents.getURL(), url)
+    webContents.setWindowOpenHandler(({ url }) =>
+      isSameSitePopupAllowed(webContents.getURL(), url)
         ? { action: "allow" }
         : { action: "deny" }
     );
   } catch (_) {
     /* 窗口已销毁 */
   }
+
+  const isWebUrl = (url) => /^(https?|about|blob|data|chrome-error):/i.test(url);
+  for (const event of ["will-navigate", "will-redirect"]) {
+    webContents.on(event, (eventObj, url) => {
+      if (isWebUrl(url)) return;
+      eventObj.preventDefault();
+      console.warn(
+        `[navigation-guard] 已拦截外部协议跳转（${event}）:`,
+        previewUrl(url)
+      );
+    });
+  }
+  // Electron 24 的 will-navigate 不覆盖子框架（iframe）：iframe 里发起的外部协议
+  // 跳转拦不到，只留日志便于真机定位触发源
+  webContents.on("did-start-navigation", (eventObj, url, isSameDocument, isMainFrame) => {
+    if (isMainFrame || isSameDocument || isWebUrl(url)) return;
+    console.warn(
+      "[navigation-guard] 子框架发起了外部协议跳转（当前 Electron 版本无法拦截）:",
+      previewUrl(url)
+    );
+  });
 }

@@ -47,7 +47,11 @@ const guardModule = require(
 );
 
 const { isInternalAppUrl, isExternalOpenableUrl, isSameSitePopupAllowed } = policy;
-const { installWindowNavigationGuard, loadUrlWithGuard } = guardModule;
+const {
+  installWindowNavigationGuard,
+  loadUrlWithGuard,
+  installSameSitePopupPolicy,
+} = guardModule;
 
 const APP_ROOT = path.join(root, "dist");
 const DEV_ORIGIN = "http://localhost:9080";
@@ -345,6 +349,31 @@ assert.strictEqual(
   isSameSitePopupAllowed("https://creator.douyin.com/upload", ""),
   false
 );
+
+// 平台窗口：外部协议跳转（抖音 bytedance:// 唤起客户端）不交给系统
+{
+  const platformWin = makeFakeWindow();
+  platformWin.webContents.getURL = () => "https://creator.douyin.com/creator-micro/content/upload";
+  installSameSitePopupPolicy(platformWin);
+  for (const event of ["will-navigate", "will-redirect"]) {
+    assert.strictEqual(
+      fireOn(platformWin, event, "bytedance://jianying/open"),
+      true,
+      `${event}: bytedance:// 未拦`
+    );
+    assert.strictEqual(fireOn(platformWin, event, "about:blank"), false, `${event}: about: 被误拦`);
+    assert.strictEqual(
+      fireOn(platformWin, event, "https://creator.douyin.com/creator-micro/content/post/video"),
+      false,
+      `${event}: 正常网页跳转被误拦`
+    );
+  }
+  assert.deepStrictEqual(
+    platformWin.webContents.windowOpenHandler({ url: "bytedance://jianying/open" }),
+    { action: "deny" },
+    "window.open 的外部协议未拒绝"
+  );
+}
 
 console.log("test-window-navigation-guard: 全部断言通过");
 }, 50);
