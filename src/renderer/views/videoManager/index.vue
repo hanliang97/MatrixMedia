@@ -60,7 +60,11 @@
           </div>
           <el-table :data="item" border style="width: 100%">
             <el-table-column prop="bt" label="标题" min-width="180" />
-            <el-table-column prop="phone" label="发布分组" min-width="120" />
+            <el-table-column label="发布分组" min-width="120">
+              <template slot-scope="scope">
+                {{ getPublishGroup(scope.row) }}
+              </template>
+            </el-table-column>
             <el-table-column label="发布进度" min-width="360">
               <template slot-scope="scope">
                 <div
@@ -253,6 +257,7 @@ export default {
       statusCalss: ".video-card-zQ02ng",
       ptConfig,
       dataList: {},
+      accountGroupsByIdentity: {},
       exportingHistory: false,
       taskHandlers: new Map(),
       statusLoadingMap: {},
@@ -1198,12 +1203,47 @@ export default {
     },
 
     loadRecords() {
-      dataRequest({
-        type: "get",
-        fileName: "pushData",
-      }).then((r) => {
+      Promise.all([
+        dataRequest({ type: "get", fileName: "pushData" }),
+        dataRequest({
+          type: "get",
+          fileName: "account",
+          item: { page: 1, pageSize: 10000 },
+        }),
+      ]).then(([r, accounts]) => {
+        this.accountGroupsByIdentity = this.buildAccountGroupsByIdentity(
+          (accounts && accounts.data) || {}
+        );
         this.initDataFiltered(r.data || {});
       });
+    },
+
+    buildAccountGroupsByIdentity(data) {
+      const groups = {};
+      for (const dateKey of Object.keys(data || {})) {
+        for (const account of data[dateKey] || []) {
+          if (!account || !account.accountKey || !account.pt) continue;
+          const group = recordGroupOf(account);
+          if (!group) continue;
+          const key = JSON.stringify([account.accountKey, account.pt]);
+          if (!groups[key]) groups[key] = new Set();
+          groups[key].add(group);
+        }
+      }
+      return Object.keys(groups).reduce((result, key) => {
+        if (groups[key].size === 1) result[key] = [...groups[key]][0];
+        return result;
+      }, {});
+    },
+
+    getPublishGroup(row) {
+      if (row && row.accountKey && row.pt) {
+        const key = JSON.stringify([row.accountKey, row.pt]);
+        if (this.accountGroupsByIdentity[key]) {
+          return this.accountGroupsByIdentity[key];
+        }
+      }
+      return (row && row.group) || recordGroupOf(row);
     },
 
     initDataFiltered(data) {

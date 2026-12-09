@@ -277,6 +277,37 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
   switch (type) {
     case "add": {
       let list = readDayData(filePath);
+      if (folder.name === "account") {
+        const groupOf = (account) => {
+          const explicitGroup = String((account && account.group) || "").trim();
+          if (explicitGroup) return explicitGroup;
+          const phone = String((account && account.phone) || "").trim();
+          const separator = phone.indexOf("-");
+          return separator > 0 ? phone.slice(0, separator).trim() : phone;
+        };
+        const targetGroup = groupOf(item);
+        const targetPlatform = String(item.pt || "").trim();
+        if (targetGroup && targetPlatform) {
+          const existingFiles = fs
+            .readdirSync(folderPath)
+            .filter((name) => DATA_DAY_FILE_RE.test(name))
+            .filter((name) => isInsideDir(folderPath, path.join(folderPath, name)));
+          for (const existingFile of existingFiles) {
+            const accounts = readDayData(path.join(folderPath, existingFile));
+            const duplicate = accounts.find(
+              (account) =>
+                groupOf(account) === targetGroup &&
+                String((account && account.pt) || "").trim() === targetPlatform
+            );
+            if (duplicate) {
+              return {
+                success: false,
+                message: `分组「${targetGroup}」已添加过「${targetPlatform}」账号`,
+              };
+            }
+          }
+        }
+      }
       const newItem = {
         ...item,
         id: item.id || generateId(),

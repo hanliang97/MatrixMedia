@@ -143,18 +143,25 @@
             maxlength="50"
           />
           <div class="tips-content" style="margin-top: 4px">
-            同一分组可添加多个同平台账号（用不同账号名称区分）；同一平台账号在多个分组请保持名称一致，登录态自动共享、不会互相挤掉线。
+            每个分组只能添加一个同平台账号；同一平台账号在多个分组请保持名称一致，登录态自动共享、不会互相挤掉线。
           </div>
         </el-form-item>
         <el-form-item label="平台">
           <el-select v-model="pushData.pt" placeholder="请选择平台">
             <el-option
-              v-for="item in platformOptions"
+              v-for="item in availablePlatformOptions"
               :key="item.key"
               :value="item.key"
               :label="item.key"
             />
           </el-select>
+          <div
+            v-if="selectedGroupHasNoAvailablePlatforms"
+            class="tips-content"
+            style="margin-top: 4px"
+          >
+            该分组已添加所有平台账号，请选择其他分组或新建分组。
+          </div>
         </el-form-item>
         <el-form-item label="说明">
           <div class="tips-content">
@@ -191,6 +198,10 @@ import {
   recordAccountNameOf,
 } from "../../../shared/accountIdentity.js";
 import { nextDefaultAccountName } from "../../../shared/accountName.js";
+import {
+  getAvailablePlatforms,
+  hasPlatformInGroup,
+} from "../../../shared/accountGroupPolicy.js";
 
 const MEDIA_MENU_NO_ACCOUNT = "__media_no_account__";
 
@@ -225,6 +236,21 @@ export default {
     },
     platformOptions() {
       return Object.keys(this.ptConfig).map((key) => ({ key }));
+    },
+    availablePlatformOptions() {
+      const group = String(this.pushData.phone || "").trim();
+      if (!group) return this.platformOptions;
+      return getAvailablePlatforms(
+        this.platformOptions,
+        this.readAccountTree(),
+        group
+      );
+    },
+    selectedGroupHasNoAvailablePlatforms() {
+      return (
+        Boolean(String(this.pushData.phone || "").trim()) &&
+        this.availablePlatformOptions.length === 0
+      );
     },
     activityStore() {
       return useActivityStore();
@@ -274,6 +300,14 @@ export default {
       if (open) {
         this.refreshGroupOptions();
         this.pushData.accountName = "";
+      }
+    },
+    "pushData.phone"() {
+      if (
+        this.pushData.pt &&
+        !this.availablePlatformOptions.some((item) => item.key === this.pushData.pt)
+      ) {
+        this.pushData.pt = "";
       }
     },
   },
@@ -399,11 +433,8 @@ export default {
       this.applyIsRouteFromPath(index);
     },
     /**
-     * 新增账号（新分组模型）：
-     *   - 分组只是容器，同一分组可加多个同平台账号；
-     *   - accountKey（= 账号名清洗值）是登录主键，同一平台账号跨分组同名
-     *     即共享登录态（一份登录、一个出口 IP，不会互相挤掉线）；
-     *   - phone 字段继续按 "分组-账号名"（同名不带后缀）写入，兼容旧版本/CLI。
+     * 新增账号：同一分组仅允许一个账号对应一个平台；
+     * 同一平台账号跨分组同名仍共享登录态（accountKey 不变）。
      */
     addAccount() {
       const typed =
@@ -421,6 +452,10 @@ export default {
       }
       const pt = this.pushData.pt;
       const tree = this.readAccountTree();
+      if (hasPlatformInGroup(tree, group, pt)) {
+        this.$message.warning(`分组「${group}」已添加过「${pt}」账号`);
+        return;
+      }
       // 未填账号名称时默认「平台-自增序号」（抖音-1、抖音-2…），
       // 多账号批量添加不会都撞成分组名
       const accountName =
@@ -464,7 +499,13 @@ export default {
             pt,
             url: this.ptConfig[pt].index,
           },
-        }).then(() => {
+        }).then((result) => {
+          if (!result || result.success === false) {
+            this.$message.error(
+              (result && result.message) || "添加账号失败，请刷新后重试"
+            );
+            return;
+          }
           if (sharedLoginGroup) {
             this.$message({
               type: "success",

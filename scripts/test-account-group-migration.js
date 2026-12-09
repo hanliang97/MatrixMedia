@@ -44,6 +44,10 @@ const lookup = bundle(
   "src/main/services/accountLookup.js",
   path.join(cache, "lookup.js")
 );
+const groupPolicy = bundle(
+  "src/shared/accountGroupPolicy.js",
+  path.join(cache, "group-policy.js")
+);
 
 // changeData 的非 Electron 数据目录 = bundle 文件所在目录的 data/
 const dataDir = path.join(cache, "data", "account");
@@ -84,7 +88,7 @@ fs.writeFileSync(
 
 /* ── 1. 迁移 ── */
 const res = migration.ensureAccountRecordsMigrated();
-assert.strictEqual(res.changed, 4, "应给 4 条老记录补齐新字段");
+assert.strictEqual(res.changed, 5, "应规范化 4 条老记录并拆分 1 条重复平台账号");
 // 幂等
 assert.strictEqual(migration.ensureAccountRecordsMigrated().changed, 0);
 
@@ -100,8 +104,10 @@ assert.strictEqual(byId.a1.accountKey, "宠物");
 assert.strictEqual(byId.a3.group, "主号组");
 assert.strictEqual(byId.a3.accountName, "皇汉科技AI");
 assert.strictEqual(byId.a3.accountKey, "主号组");
-// 已是新模型的记录不被覆盖
+// 新模型账号拆到独立分组，但登录主键不变；phone 同步为兼容新分组的值
 assert.strictEqual(byId.b2.accountKey, "旺财");
+assert.strictEqual(byId.b2.group, "宠物（抖音：旺财）");
+assert.strictEqual(byId.b2.phone, "宠物（抖音：旺财）-旺财");
 
 /* ── 2. 检索优先级 ── */
 // partition 精确匹配（新模型账号）
@@ -114,7 +120,7 @@ assert.strictEqual(
 );
 // phone 全字匹配（新模型账号）
 assert.strictEqual(
-  lookup.findAccountRecordFlexible({ phone: "宠物-旺财", pt: "抖音" }).id,
+  lookup.findAccountRecordFlexible({ phone: byId.b2.phone, pt: "抖音" }).id,
   "b2"
 );
 // 老记录 partition 匹配（迁移后 accountKey = 前缀，与历史规则拼出的分区一致）
@@ -133,16 +139,66 @@ assert.strictEqual(
 );
 // 平台不匹配不命中
 assert.strictEqual(
-  lookup.findAccountRecordFlexible({ phone: "宠物-旺财", pt: "快手" }),
+  lookup.findAccountRecordFlexible({ phone: byId.b2.phone, pt: "快手" }),
   null
 );
 
-/* ── 3. resolveTaskPartition：CLI 兜底 partition 重算 ── */
+/* ── 3. 分组平台选项策略 ── */
+const accountTree = {
+  宠物: {
+    children: [
+      { meta: { pt: "抖音" } },
+      { meta: { pt: "视频号" } },
+    ],
+  },
+};
+assert.deepStrictEqual(
+  groupPolicy.getAvailablePlatforms(
+    [{ key: "抖音" }, { key: "快手" }, { key: "视频号" }],
+    accountTree,
+    "宠物"
+  ),
+  [{ key: "快手" }],
+  "已存在的平台应从该分组选项中隐藏"
+);
+assert.strictEqual(
+  groupPolicy.getAvailablePlatforms([{ key: "抖音" }, { key: "快手" }], accountTree, "新组").length,
+  2,
+  "新分组应展示全部平台"
+);
+assert.strictEqual(
+  groupPolicy.hasPlatformInGroup(accountTree, "宠物", "抖音"),
+  true,
+  "提交校验能识别已占用平台"
+);
+
+/* ── 4. 服务端新增约束：按所有日期文件校验分组 + 平台 ── */
+const serverUtils = bundle("src/main/server/utils.js", path.join(cache, "server-utils.js"));
+const duplicateAdd = serverUtils.changeData({
+  fileName: "account",
+  type: "add",
+  item: { group: "宠物", phone: "宠物-抖音-3", accountName: "抖音-3", accountKey: "抖音3", pt: "抖音" },
+});
+assert.strictEqual(duplicateAdd.success, false, "同分组同平台必须拒绝新增");
+const otherPlatformAdd = serverUtils.changeData({
+  fileName: "account",
+  type: "add",
+  item: { group: "宠物", phone: "宠物-快手-1", accountName: "快手-1", accountKey: "快手1", pt: "快手" },
+});
+assert.strictEqual(otherPlatformAdd.success, true, "同组不同平台允许新增");
+const otherGroupAdd = serverUtils.changeData({
+  fileName: "account",
+  type: "add",
+  item: { group: "新分组", phone: "新分组-抖音-1", accountName: "抖音-1", accountKey: "抖音1", pt: "抖音" },
+});
+assert.strictEqual(otherGroupAdd.success, true, "不同组相同平台允许新增");
+
+/* ── 5. resolveTaskPartition：CLI 兜底 partition 重算 ── */
 // CLI 传完整 phone（新模型账号）→ 按 accountKey 重算
 assert.strictEqual(
   lookup.resolveTaskPartition({
     partition: "persist:宠物抖音", // 历史规则兜底值
-    phone: "宠物-旺财",
+    phone: byId.b2.phone,
     pt: "抖音",
   }),
   "persist:旺财抖音"

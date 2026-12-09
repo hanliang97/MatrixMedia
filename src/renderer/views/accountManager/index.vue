@@ -26,8 +26,28 @@
     <el-card class="section-card" shadow="never">
       <div slot="header" class="card-header">
         <span>账号登录</span>
-        <el-tag size="mini" type="success">独立窗口</el-tag>
+        <div class="login-check-actions">
+          <el-tag v-if="loginCheckStatus === 'loggedIn'" size="mini" type="success">
+            已登录
+          </el-tag>
+          <el-tag v-else-if="loginCheckStatus === 'loggedOut'" size="mini" type="danger">
+            未登录
+          </el-tag>
+          <el-tag v-else-if="loginCheckStatus === 'error'" size="mini" type="warning">
+            验证失败
+          </el-tag>
+          <el-tag v-else size="mini" type="info">尚未验证</el-tag>
+          <el-button size="mini" :loading="checkingLogin" @click="verifyLogin">
+            验证登录
+          </el-button>
+        </div>
       </div>
+      <p v-if="loginCheckReason" class="section-muted login-check-reason">
+        {{ loginCheckReason }}
+      </p>
+      <p v-if="isXhsPlatform && useRealBrowser" class="section-muted login-check-reason">
+        当前启用了小红书真实浏览器模式；此处验证的是内置会话，不代表 Chrome 独立资料中的登录状态。
+      </p>
       <p class="section-muted">
         登录页：<code>{{ ptConfig[title] && ptConfig[title].index }}</code>
       </p>
@@ -221,6 +241,7 @@ import {
 } from "../../../shared/accountPublishSettings.js";
 import {
   buildAccountPartitionOf,
+  accountLoginFlagNameOf,
   recordGroupOf,
   recordAccountNameOf,
   recordAccountKeyOf,
@@ -246,6 +267,12 @@ export default {
       chromeDisplayName: "",
       testingChrome: false,
       chromeTestResult: null,
+      checkingLogin: false,
+      loginCheckStatus: "unchecked",
+      loginCheckReason: "",
+      _loginCheckTaskId: null,
+      _loginCheckListener: null,
+      _loginCheckTimeout: null,
     };
   },
 
@@ -268,22 +295,88 @@ export default {
 
   mounted() {
     this.syncRouteMeta(this.$route);
-    this._autoOpenTimer = setTimeout(() => {
-      this.openLoginWindow();
-    }, 300);
   },
   beforeRouteUpdate(to, _from, next) {
-    if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
+    this.cancelLoginCheck();
+    this.loginCheckStatus = "unchecked";
+    this.loginCheckReason = "";
     this.syncRouteMeta(to);
-    this._autoOpenTimer = setTimeout(() => {
-      this.openLoginWindow();
-    }, 300);
     next();
   },
   beforeDestroy() {
-    if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
+    this.cancelLoginCheck();
   },
   methods: {
+    cancelLoginCheck() {
+      if (this._loginCheckListener) {
+        ipcRenderer.removeListener("getCookie-done", this._loginCheckListener);
+        this._loginCheckListener = null;
+      }
+      if (this._loginCheckTimeout) {
+        clearTimeout(this._loginCheckTimeout);
+        this._loginCheckTimeout = null;
+      }
+      this._loginCheckTaskId = null;
+      this.checkingLogin = false;
+    },
+    verifyLogin() {
+      if (this.checkingLogin) return;
+      if (!this.partition || !this.title || !this.urldata.url) {
+        this.loginCheckStatus = "error";
+        this.loginCheckReason = "账号信息不完整，无法验证登录状态";
+        return;
+      }
+      if (this.isXhsPlatform && this.useRealBrowser) {
+        this.loginCheckStatus = "error";
+        this.loginCheckReason = "小红书真实浏览器使用独立 Chrome 登录态，请在 Chrome 窗口中确认；内置会话验证不适用。";
+        return;
+      }
+
+      const taskId = `account-login-check-${Date.now()}-${Math.random()}`;
+      const flagName = accountLoginFlagNameOf(this.urldata, this.title);
+      this._loginCheckTaskId = taskId;
+      this.checkingLogin = true;
+      this.loginCheckStatus = "unchecked";
+      this.loginCheckReason = "正在读取并验证当前账号登录态…";
+
+      const finish = (data) => {
+        if (this._loginCheckTaskId !== taskId) return;
+        this.cancelLoginCheck();
+        if (!data || data.success === false) {
+          this.loginCheckStatus = "error";
+          this.loginCheckReason = (data && data.error) || "登录状态读取失败，请稍后重试";
+          return;
+        }
+        const loggedIn = Boolean(data.result);
+        this.loginCheckStatus = loggedIn ? "loggedIn" : "loggedOut";
+        this.loginCheckReason = loggedIn
+          ? "登录状态有效，可以进行发布。"
+          : data.reason || "未检测到有效登录态，请打开登录窗口完成登录。";
+        if (loggedIn) {
+          const expiration = data.loginExpiresAtMs || undefined;
+          localStorage.setItem(
+            `accountLogin:${flagName}`,
+            JSON.stringify({ ok: true, exp: expiration || Date.now() + 90 * 24 * 60 * 60 * 1000 })
+          );
+        } else {
+          localStorage.removeItem(`accountLogin:${flagName}`);
+        }
+      };
+      this._loginCheckListener = (_event, data) => {
+        if (data && data.taskId === taskId) finish(data);
+      };
+      ipcRenderer.on("getCookie-done", this._loginCheckListener);
+      this._loginCheckTimeout = setTimeout(() => {
+        finish({ success: false, error: "验证超时，请检查网络后重试" });
+      }, 95000);
+      ipcRenderer.send("getCookie", {
+        taskId,
+        partition: this.partition,
+        url: this.urldata.url,
+        pt: this.title,
+        name: flagName,
+      });
+    },
     syncRouteMeta(route) {
       this.urldata = route.meta;
       // partition 按账号记录的 accountKey 拼装（老数据回退历史 phone 前缀）
@@ -534,7 +627,6 @@ export default {
     },
     async openSphChromeLogin() {
       if (this.opening || this.openingChrome || this.title !== "视频号") return;
-      if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
       this.openingChrome = true;
       try {
         const result = await ipcRenderer.invoke("open-sph-chrome-login", {
@@ -688,6 +780,16 @@ export default {
   font-size: 13px;
   color: #f56c6c;
   line-height: 1.6;
+}
+
+.login-check-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-check-reason {
+  margin: -4px 0 12px;
 }
 
 .section-muted {
