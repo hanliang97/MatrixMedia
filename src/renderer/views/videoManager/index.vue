@@ -225,7 +225,10 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
-import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
+import {
+  formatTagsForPlatform,
+  normalizeVideoRecordMetadata,
+} from "../../../shared/videoMetadata.js";
 import {
   buildAccountPartitionOf,
   recordAccountKeyOf,
@@ -411,6 +414,57 @@ export default {
       const key = this.getStatusRowKey(row);
       return !!this.statusLoadingMap[key];
     },
+    getStatusMatchTitles(item) {
+      const title = String(item.title || item.bt || item.textOtherName || "").trim();
+      const description = String(item.description || item.bdText || "").trim();
+      const tags = formatTagsForPlatform(item.pt, item.tags ?? item.bq);
+      const descriptionWithTags = [description, tags].filter(Boolean).join(" ");
+      const candidates = [];
+      const add = (value) => {
+        const candidate = String(value || "").trim();
+        if (candidate && !candidates.includes(candidate)) candidates.push(candidate);
+      };
+
+      if (item.pt === "抖音") {
+        // 作品列表优先返回发布简介；抖音发布时话题拼在简介末尾。
+        add(descriptionWithTags);
+        add(description);
+        add(title);
+        return candidates;
+      }
+
+      if (item.pt === "快手") {
+        // 快手发布时把标题、简介和话题合并成一个作品文案。
+        const fullText = !title
+          ? descriptionWithTags
+          : !descriptionWithTags || descriptionWithTags.replace(/\s+/g, "").startsWith(title.replace(/\s+/g, ""))
+            ? descriptionWithTags || title
+            : `${title}\n${descriptionWithTags}`;
+        add(fullText);
+        add(descriptionWithTags);
+        add(title);
+        add(description);
+        return candidates;
+      }
+
+      const shortTitle = String(
+        item.shortTitle || item.bt2Filled ||
+          (item.bt2 && item.bt2 !== item.title ? item.bt2 : "") || ""
+      ).trim();
+      if (item.pt === "视频号") {
+        // 视频号有独立短标题；没有时作品标题取简介，标签会附加在简介末尾。
+        add(shortTitle);
+        add(shortTitle.replace(/[，】【。\/,;:!?"'()\[\]{}<>]/g, " ").replace(/\s+/g, " ").trim());
+        add(descriptionWithTags);
+        add(description);
+        add(title ? `${title} ${tags}` : "");
+        add(title);
+        return candidates;
+      }
+
+      add(title);
+      return candidates;
+    },
     async handleGetStatus(row) {
       if (!this.canGetStatus(row) || this.isStatusLoading(row)) return;
       const isJuejinArticle = (item) =>
@@ -425,7 +479,8 @@ export default {
           item &&
           // 普通标题匹配不含 timer / 公开状态证据，不能把平台排期升级成已发布。
           !isNativeSchedule(item) &&
-          (!item.videoLink || item.publishStatus === "publishing") &&
+          (!item.videoLink || item.publishStatus === "publishing" ||
+            (["抖音", "视频号", "快手"].includes(item.pt) && item.publishStatus === "success")) &&
           (item.textType !== "article" || isJuejinArticle(item))
       );
       if (!targets.length) {
@@ -443,6 +498,9 @@ export default {
           platform: item.pt,
           partition: buildAccountPartitionOf(item, item.pt),
           title: item.title || item.bt || item.textOtherName || "",
+          titles: ["抖音", "视频号", "快手"].includes(item.pt)
+            ? this.getStatusMatchTitles(item)
+            : [item.title || item.bt || item.textOtherName || ""],
         }));
         const res = await ipcRenderer.invoke("stats:match-works", { tasks });
         const matches = (res && res.matches) || {};
@@ -470,7 +528,8 @@ export default {
               publishStatus:
                 item.publishMode === "draft" ? "draft" : "success",
               publishSuccessCount:
-                this.normalizeCount(item.publishSuccessCount) + 1,
+                this.normalizeCount(item.publishSuccessCount) +
+                (item.publishStatus === "success" ? 0 : 1),
               lastPublishMessage: "已通过作品列表确认发布",
               lastPublishAt: Date.now(),
             },

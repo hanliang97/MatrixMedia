@@ -39,6 +39,7 @@ async function main() {
   stubs.recordAccountKeyOf = (row) => String((row && row.accountKey) || (row && row.phone) || "");
   stubs.buildAccountPartitionOf = () => "test-partition";
   stubs.recordGroupOf = () => "test-group";
+  stubs.formatTagsForPlatform = (_platform, value) => (Array.isArray(value) ? value : String(value || "").split(/[,，\s]+/)).map((tag) => `#${String(tag).replace(/^#+/, "")}`).filter((tag) => tag !== "#").join(" ");
 
   const context = vm.createContext({ ...stubs });
   vm.runInContext(script, context);
@@ -122,6 +123,77 @@ async function main() {
   assert.equal(updates[0].videoLink, "https://www.bilibili.com/video/BV1", "写入作品链接");
   assert.equal(updates[0].status, true);
   assert.ok(updates[0].lastPublishMessage, "写入确认文案");
+
+  // 视频号按平台实际展示文案匹配：短标题优先于素材标题，并把别名传给主进程。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "视频号", title: "素材文件名", shortTitle: "平台短标题",
+    description: "平台简介", tags: ["打印"], publishStatus: "publishing", lastPublishAt: 123456,
+  }] });
+  const sphTask = invokeCalls[0].args.tasks[0];
+  assert.deepEqual(Array.from(sphTask.titles), [
+    "平台短标题", "平台简介 #打印", "平台简介", "素材文件名 #打印", "素材文件名",
+  ]);
+  assert.equal(updates[0].publishStatus, "success", "视频号标题别名命中后确认成功");
+
+  // 抖音作品列表按简介展示时，优先使用发布时拼接话题的文案匹配。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "抖音", title: "抖音标题", description: "抖音简介",
+    tags: ["话题甲"], publishStatus: "publishing",
+  }] });
+  assert.deepEqual(Array.from(invokeCalls[0].args.tasks[0].titles), [
+    "抖音简介 #话题甲", "抖音简介", "抖音标题",
+  ]);
+
+  // 快手优先按发布时合并的标题、简介、话题文案查找。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "快手", title: "快手素材标题", description: "快手简介",
+    tags: ["话题一", "话题二"], publishStatus: "publishing",
+  }] });
+  assert.deepEqual(Array.from(invokeCalls[0].args.tasks[0].titles), [
+    "快手素材标题\n快手简介 #话题一 #话题二",
+    "快手简介 #话题一 #话题二",
+    "快手素材标题",
+    "快手简介",
+  ]);
+
+  // 已成功且有链接的抖音记录可以按简介文案再次核对，且不重复累计成功数。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "抖音", title: "抖音标题", description: "抖音简介",
+    tags: ["话题甲"], publishStatus: "success", publishSuccessCount: 1,
+    videoLink: "https://www.douyin.com/video/1",
+  }] });
+  assert.equal(invokeCalls.length, 1, "已成功的抖音记录允许再次获取状态");
+  assert.equal(updates[0].publishSuccessCount, 1, "抖音重复核对不重复累计成功数");
+
+  // 已成功且有链接的快手记录也可再次核对，且不重复累计成功数。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "快手", title: "快手素材标题", description: "快手简介",
+    tags: ["话题一"], publishStatus: "success", publishSuccessCount: 1,
+    videoLink: "https://www.kuaishou.com/short-video/1",
+  }] });
+  assert.equal(invokeCalls.length, 1, "已成功的快手记录允许再次获取状态");
+  assert.equal(updates[0].publishSuccessCount, 1, "快手重复核对不重复累计成功数");
+
+  // 已成功的视频号记录仍可手动复核，重复命中不重复增加成功次数。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "视频号", title: "素材文件名", shortTitle: "平台短标题",
+    description: "平台简介", publishStatus: "success", publishSuccessCount: 1,
+    videoLink: "https://channels.weixin.qq.com/platform/post/list",
+  }] });
+  assert.equal(invokeCalls.length, 1, "已成功的视频号记录允许再次获取状态");
+  assert.equal(updates[0].publishSuccessCount, 1, "重复核对不重复累计成功数");
 
   // 场景 2：存草稿记录命中 → 回写 draft
   const rowDraft = {

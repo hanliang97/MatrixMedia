@@ -149,7 +149,7 @@ function registerDataStatsIpc() {
     }
 
     const normalizeTitle = (s) =>
-      String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+      String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim();
 
     for (const { partition, platform, group, tasks: groupTasks } of groupsMap.values()) {
       try {
@@ -168,7 +168,23 @@ function registerDataStatsIpc() {
           if (key && !byTitle.has(key)) byTitle.set(key, w);
         }
         for (const t of groupTasks) {
-          const hit = byTitle.get(normalizeTitle(t.title));
+          const candidates = Array.isArray(t.titles) && t.titles.length
+            ? t.titles
+            : [t.title];
+          let hit = candidates
+            .map((title) => byTitle.get(normalizeTitle(title)))
+            .find(Boolean);
+          if (!hit && ["抖音", "视频号", "快手"].includes(t.platform)) {
+            // 仅兜底识别平台追加到标题后的话题，不对普通相似标题做前缀匹配。
+            hit = (data.works || []).find((work) => {
+              const actual = normalizeTitle(work.title).replace(/\s+/g, " ");
+              return candidates.some((title) => {
+                const expected = normalizeTitle(title).replace(/\s+/g, " ");
+                return expected.length >= 20 && actual.startsWith(expected) &&
+                  actual.slice(expected.length).includes("#");
+              });
+            });
+          }
           matches[t.key] = hit
             ? { found: true, url: hit.url || "", workId: hit.workId }
             : { found: false };
