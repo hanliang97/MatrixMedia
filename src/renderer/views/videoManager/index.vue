@@ -485,7 +485,7 @@ export default {
           // 普通标题匹配不含 timer / 公开状态证据，不能把平台排期升级成已发布。
           !isNativeSchedule(item) &&
           (!item.videoLink || item.publishStatus === "publishing" ||
-            (["抖音", "视频号", "快手"].includes(item.pt) && item.publishStatus === "success")) &&
+            (["抖音", "视频号", "快手", "哔哩哔哩"].includes(item.pt) && item.publishStatus === "success")) &&
           (item.textType !== "article" || isJuejinArticle(item))
       );
       if (!targets.length) {

@@ -153,7 +153,12 @@ function registerDataStatsIpc() {
 
     for (const { partition, platform, group, tasks: groupTasks } of groupsMap.values()) {
       try {
-        const data = await collectAccount({ partition, platform });
+        const data = await collectAccount({
+          partition,
+          platform,
+          // 状态核对必须只查已公开稿件，避免把草稿/审核中稿件误判为成功。
+          publishedOnly: platform === "哔哩哔哩",
+        });
         // 顺带落库（与「同步数据」同效果）
         store.mergeDaily(group, platform, data.overview, data.fansHistory);
         store.mergeWorks(group, platform, data.works);

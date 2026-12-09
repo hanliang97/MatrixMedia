@@ -36,7 +36,7 @@ function ensureSnifferPreloadPath() {
  * @param {number} [opts.timeoutMs] 单账号总超时
  * @returns {Promise<{overview, fansHistory, works, collectedAt}>}
  */
-async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
+async function collectAccount({ partition, platform, timeoutMs = 120000, publishedOnly = false }) {
   const adapter = ADAPTERS[platform];
   if (!adapter) throw new Error(`暂不支持的平台：${platform}`);
 
@@ -108,7 +108,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
     }
 
     const result = await Promise.race([
-      win.webContents.executeJavaScript(adapter.collectScript(), true),
+      win.webContents.executeJavaScript(adapter.collectScript({ publishedOnly }), true),
       sleep(timeoutMs).then(() => {
         throw new Error("采集执行超时");
       }),

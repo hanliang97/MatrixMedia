@@ -10,6 +10,11 @@ const vm = require("node:vm");
 
 async function main() {
   const root = path.join(__dirname, "..");
+  const { ADAPTERS } = require(path.join(root, "src/main/services/dataStats/adapters"));
+  const publishedOnlyScript = ADAPTERS["哔哩哔哩"].collectScript({ publishedOnly: true });
+  const regularBilibiliScript = ADAPTERS["哔哩哔哩"].collectScript();
+  assert.match(publishedOnlyScript, /const archiveStatus = "pubed";/, "B 站复核限定已公开稿件");
+  assert.match(regularBilibiliScript, /const archiveStatus = "is_pubing,pubed,not_pubed";/, "普通统计仍采集全部稿件状态");
   const vue = fs.readFileSync(
     path.join(root, "src/renderer/views/videoManager/index.vue"),
     "utf8"
@@ -115,8 +120,9 @@ async function main() {
   invokeCalls.length = 0;
   await state.handleGetStatus(rowA);
   assert.equal(invokeCalls.length, 1, "只调一次 match-works");
-  assert.equal(invokeCalls[0].args.tasks.length, 1, "已成功及原生排期记录不参与普通标题核对");
+  assert.equal(invokeCalls[0].args.tasks.length, 2, "B 站已成功记录可复核，原生排期不参与核对");
   assert.equal(invokeCalls[0].args.tasks[0].title, "视频A");
+  assert.equal(invokeCalls[0].args.tasks[1].title, "视频B", "已有链接的 B 站成功记录进入复核");
   assert.equal(updates.length, 1, "命中记录回写一次");
   assert.equal(updates[0].publishStatus, "success", "命中必须回写 publishStatus");
   assert.equal(updates[0].publishSuccessCount, 1, "成功数递增");
@@ -194,6 +200,17 @@ async function main() {
   }] });
   assert.equal(invokeCalls.length, 1, "已成功的视频号记录允许再次获取状态");
   assert.equal(updates[0].publishSuccessCount, 1, "重复核对不重复累计成功数");
+
+  // B 站已成功记录的复核命中时保留链接语义且不重复累计成功数。
+  invokeCalls.length = 0;
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [{
+    textType: "local", pt: "哔哩哔哩", title: "B站已发布",
+    publishStatus: "success", publishSuccessCount: 1,
+    videoLink: "https://www.bilibili.com/video/BVold",
+  }] });
+  assert.equal(invokeCalls.length, 1, "B 站已成功且有链接时允许再次核对");
+  assert.equal(updates[0].publishSuccessCount, 1, "B 站重复核对不重复累计成功数");
 
   // 场景 2：存草稿记录命中 → 回写 draft
   const rowDraft = {

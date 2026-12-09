@@ -201,7 +201,7 @@ const ADAPTERS = {
     landingPage: "https://member.bilibili.com/platform/home",
     settleMs: 5000,
     loginUrlPattern: /passport|login/,
-    collectScript: () => `
+    collectScript: (options = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
@@ -217,11 +217,13 @@ const ADAPTERS = {
     shares: __num(s.total_share),
     favorites: __num(s.total_fav),
   };
+  // 状态复核只查已公开稿件；常规数据采集仍包含稿件管理中的全部状态。
+  const archiveStatus = ${JSON.stringify(options.publishedOnly ? "pubed" : "is_pubing,pubed,not_pubed")};
   // 2) 稿件列表（页码分页）
   let pn = 1, guard = 0;
   while (guard++ < 50) {
     const r = await __get(
-      "/x/web/archives?status=is_pubing,pubed,not_pubed&pn=" + pn + "&ps=20&coop=1&interactive=1"
+      "/x/web/archives?status=" + archiveStatus + "&pn=" + pn + "&ps=20&coop=1&interactive=1"
     );
     const j = r.json;
     if (j.code !== 0) throw new Error("archives: " + (j.message || j.code));
