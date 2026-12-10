@@ -340,7 +340,7 @@ async function uploadKsCustomCover(page, coverPath) {
  * 实测它会压在表单上方，声明下拉打开后会被它抢焦点/遮挡，导致选项等不到。
  * 策略：点「跳过/我知道了/下一步」类按钮或关闭图标，最多 6 轮。
  */
-async function dismissKsGuideModals(page) {
+export async function dismissKsGuideModals(page) {
   for (let round = 0; round < 6; round++) {
     const clicked = await page.evaluate(() => {
       var norm = function (t) {
@@ -369,7 +369,7 @@ async function dismissKsGuideModals(page) {
   }
 }
 
-async function selectKsCreativeStatement(page, data) {
+export async function selectKsCreativeStatement(page, data) {
   await dismissKsGuideModals(page);
   const value = data.data && data.data.creativeStatement;
   console.log("[ks] creativeStatement 值 =", value);

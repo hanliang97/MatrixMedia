@@ -180,6 +180,11 @@
       "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："
     },
     {
+      "name": "ks-image",
+      "file": "scripts/test-ks-image.js",
+      "description": "快手图文多图发布纯函数、参数校验、计划解析与底栏点击回归测试"
+    },
+    {
       "name": "ks-no-download",
       "file": "scripts/test-ks-no-download.js",
       "description": "快手禁下载参数单元测试（不依赖 Electron / 平台页面）："

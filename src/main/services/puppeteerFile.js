@@ -349,6 +349,22 @@ export function isPublishTaskActiveForPartition(partition) {
 
 function isExpectedPublishUrl(data, currentUrl) {
   if (currentUrl === data.url) return true;
+  if (data && data.pt === "快手" && data.textType === "image") {
+    try {
+      const current = new URL(currentUrl);
+      return (
+        current.origin === "https://cp.kuaishou.com" &&
+        current.pathname.indexOf("/article/publish/video") === 0 &&
+        current.searchParams.get("tabType") === "2"
+      );
+    } catch (_) {
+      return (
+        String(currentUrl || "").indexOf(
+          "https://cp.kuaishou.com/article/publish/video?tabType=2"
+        ) === 0
+      );
+    }
+  }
   if (data && data.pt === "掘金") {
     try {
       const current = new URL(currentUrl);
@@ -1291,7 +1307,13 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           const currentUrl = page.url();
           if (isExpectedPublishUrl(data, currentUrl)) {
-            const action = Type[data.pt];
+            const handlerKey =
+              data &&
+              data.textType === "image" &&
+              typeof Type[`${data.pt}图文`] === "function"
+                ? `${data.pt}图文`
+                : data.pt;
+            const action = Type[handlerKey];
             if (typeof action !== "function") {
               // pt 没注册处理器属于配置/调用方错误，重试 5 次也变不出来 handler，
               // 反而会反复打开同一个 URL，触发站点重复登录（典型例子：账号管理

@@ -10,6 +10,11 @@ import {
   parsePublishArticleArgs,
   publishArticleHelpText,
 } from "./parsePublishArticleArgs";
+import {
+  parsePublishImageArgs,
+  publishImageHelpText,
+} from "./parsePublishImageArgs";
+import { resolveImageUploadUrl } from "../../shared/imagePost.js";
 import { parseLoginArgs, loginHelpText } from "./parseLoginArgs";
 import { parseAccountsArgs, accountsHelpText } from "./parseAccountsArgs";
 import { parseHistoryArgs, historyHelpText } from "./parseHistoryArgs";
@@ -52,6 +57,8 @@ export {
   publishHelpText,
   parsePublishArticleArgs,
   publishArticleHelpText,
+  parsePublishImageArgs,
+  publishImageHelpText,
   parseLoginArgs,
   loginHelpText,
   parseAccountsArgs,
@@ -461,10 +468,11 @@ export async function runCliMain(argv = process.argv) {
   ensureAccountRecordsMigrated();
   if (!sub || sub.length === 0) {
     console.error(
-      "用法: <应用> cli <publish|publish-article|login|accounts|history|stats|stats-sync|stats-work|comments|comments-reply|comments-probe> ..."
+      "用法: <应用> cli <publish|publish-article|publish-image|login|accounts|history|stats|stats-sync|stats-work|comments|comments-reply|comments-probe> ..."
     );
     console.error("  cli publish --help");
     console.error("  cli publish-article --help");
+    console.error("  cli publish-image --help");
     console.error("  cli login --help");
     console.error("  cli accounts --help");
     console.error("  cli history --help");
@@ -986,6 +994,281 @@ export async function runCliMain(argv = process.argv) {
           runPuppeteerTask(taskPayload, transport, () => {});
         }),
       runArticleCleanup
+    );
+  }
+
+  if (cmd === "publish-image") {
+    const parsed = parsePublishImageArgs(sub.slice(1));
+    if (!parsed.ok) {
+      console.error(parsed.error);
+      return 2;
+    }
+    if (parsed.value.help) {
+      console.log(publishImageHelpText());
+      return 0;
+    }
+
+    const v = parsed.value;
+    const cfg = ptConfig[v.platform];
+    if (!cfg) {
+      console.error("内部错误: 未找到平台配置", v.platform);
+      return 2;
+    }
+
+    const resolvedImages = v.images.map((p) => path.resolve(p));
+    for (const img of resolvedImages) {
+      if (!fs.existsSync(img)) {
+        console.error(`图片文件不存在: ${img}`);
+        return 2;
+      }
+    }
+
+    v.partition = resolveTaskPartition({
+      partition: v.partition,
+      phone: v.phone,
+      pt: v.platform,
+    });
+
+    const title = String(v.title).trim();
+    const description = String(v.description || "").trim();
+    const tags = String(v.tags || "").trim();
+    const selectedFile = resolvedImages.map((p) => path.basename(p)).join(", ");
+    const uploadUrl = resolveImageUploadUrl(v.platform, cfg);
+    const publishMode = v.draft ? "draft" : "publish";
+    const phone = deriveArticlePhoneForRecord(v);
+
+    const taskPayload = {
+      taskId: Date.now() + Math.random(),
+      bookName: title,
+      textType: "image",
+      data: {
+        title,
+        description,
+        tags,
+        images: resolvedImages,
+      },
+      textOtherName: title,
+      selectedFile,
+      publishMode,
+      url: uploadUrl,
+      show: v.show,
+      mmCliSuppressWindow: true,
+      closeWindowAfterPublish: true,
+      useragent: cfg.useragent,
+      partition: v.partition,
+      pt: v.platform,
+      phone,
+    };
+
+    const taskId = taskPayload.taskId;
+    const recordDate = todayYmd();
+    const recordItem = {
+      bookName: title,
+      textOtherName: title,
+      textType: "image",
+      pt: v.platform,
+      selectedFile,
+      bt: title,
+      bq: tags,
+      description,
+      images: resolvedImages,
+      useragent: cfg.useragent,
+      phone,
+      partition: v.partition,
+      url: cfg.listIndex,
+      uploadUrl,
+      date: recordDate,
+      publishMode,
+      publishAttemptCount: 1,
+      republishCount: 0,
+      publishSuccessCount: 0,
+      publishFailCount: 0,
+      publishStatus: "publishing",
+      lastPublishMessage:
+        publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
+      lastPublishAt: Date.now(),
+    };
+
+    let recordId = null;
+    try {
+      const addRes = changeData({
+        fileName: "pushData",
+        type: "add",
+        item: recordItem,
+      });
+      if (addRes && addRes.success && Array.isArray(addRes.data)) {
+        const found = [...addRes.data]
+          .reverse()
+          .find(
+            (it) =>
+              it.textType === "image" &&
+              it.pt === recordItem.pt &&
+              it.partition === recordItem.partition &&
+              it.textOtherName === recordItem.textOtherName &&
+              it.selectedFile === recordItem.selectedFile
+          );
+        if (found) recordId = found.id;
+      }
+    } catch (e) {
+      console.error("MatrixMedia: 写入图文 pushData 初始记录失败:", e && e.message);
+    }
+    if (recordId) taskPayload.recordId = recordId;
+    taskPayload.recordDate = recordDate;
+
+    const updateImageRecord = (status, message) => {
+      if (!recordId) return;
+      try {
+        changeData({
+          fileName: "pushData",
+          type: "update",
+          item: {
+            id: recordId,
+            date: recordDate,
+            publishStatus: status,
+            publishSuccessCount: status === "success" ? 1 : 0,
+            publishFailCount:
+              status === "failed" || status === "login_required" ? 1 : 0,
+            publishAbnormalCount: status === "abnormal" ? 1 : 0,
+            lastPublishMessage: message || "",
+            lastPublishAt: Date.now(),
+          },
+        });
+      } catch (e) {
+        console.error("MatrixMedia: 更新图文 pushData 记录失败:", e && e.message);
+      }
+    };
+
+    const runImageCleanup = (reason) => {
+      try {
+        cancelPuppeteerTasks(reason || "进程收到终止信号，图文发布已中断");
+      } catch (_) {}
+      try {
+        cleanupCurrentProcessRegistry();
+      } catch (_) {}
+      try {
+        closeAllSocksBridges();
+      } catch (_) {}
+    };
+
+    return await withCliPublishShutdownHook(
+      () =>
+        new Promise((resolve) => {
+          let settled = false;
+          const finish = (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(code);
+          };
+
+          const timer = setTimeout(() => {
+            const min = Math.round(CLI_PUBLISH_TIMEOUT_MS / 60000);
+            const msg = `CLI publish-image 超时（${min} 分钟），请检查网络或登录态`;
+            console.error(msg);
+            cancelPuppeteerTaskById(taskId, msg);
+            updateImageRecord("failed", `CLI publish-image 超时 ${min} 分钟`);
+            finish(1);
+          }, CLI_PUBLISH_TIMEOUT_MS);
+
+          const transport = {
+            reply(channel, payload) {
+              if (channel === "puppeteerFile-done") {
+                if (
+                  payload &&
+                  payload.taskId != null &&
+                  payload.taskId !== taskId
+                ) {
+                  return;
+                }
+                if (payload && payload.skipped) {
+                  const msg = payload.message || "用户关闭窗口，已跳过发布";
+                  console.log(
+                    JSON.stringify({
+                      channel,
+                      status: false,
+                      resultStatus: "skipped",
+                      skipped: true,
+                      publishMode,
+                      id: recordId ?? null,
+                      message: msg,
+                    })
+                  );
+                  updateImageRecord("skipped", msg);
+                  finish(6);
+                  return;
+                }
+                const ok = payload && payload.status === true;
+                const needsAttention = Boolean(
+                  ok &&
+                    (payload.needsAttention === true ||
+                      payload.resultStatus === "needs_attention")
+                );
+                const resultStatus = !ok
+                  ? "failed"
+                  : needsAttention
+                  ? "needs_attention"
+                  : "success";
+                console.log(
+                  JSON.stringify({
+                    channel,
+                    status: ok,
+                    resultStatus,
+                    publishMode,
+                    ...(typeof payload?.draftVerified === "boolean"
+                      ? { draftVerified: payload.draftVerified }
+                      : {}),
+                    ...(payload && payload.draftUnverified === true
+                      ? { draftUnverified: true }
+                      : {}),
+                    ...(payload && payload.failScreenshot
+                      ? { failScreenshot: payload.failScreenshot }
+                      : {}),
+                    id: recordId ?? null,
+                    message: payload && payload.message,
+                  })
+                );
+                const defaultMsg = ok
+                  ? needsAttention
+                    ? "请到平台核对草稿/发布状态"
+                    : "图文发布成功"
+                  : "图文发布失败";
+                updateImageRecord(
+                  ok ? (needsAttention ? "abnormal" : "success") : "failed",
+                  (payload && payload.message) || defaultMsg
+                );
+                finish(!ok ? 3 : needsAttention ? 4 : 0);
+              } else if (channel === "puppeteer-noLogin") {
+                if (
+                  payload &&
+                  payload.taskId != null &&
+                  payload.taskId !== taskId
+                ) {
+                  return;
+                }
+                const msg = (payload && payload.message) || "登录态异常或未登录";
+                console.log(
+                  JSON.stringify({
+                    channel: "puppeteerFile-done",
+                    status: false,
+                    resultStatus: "login_required",
+                    loginRequired: true,
+                    publishMode,
+                    id: recordId ?? null,
+                    message: msg,
+                  })
+                );
+                console.error("登录态异常或未登录:", JSON.stringify(payload));
+                updateImageRecord("login_required", msg);
+                finish(5);
+              } else {
+                console.log(channel, payload);
+              }
+            },
+          };
+
+          runPuppeteerTask(taskPayload, transport, () => {});
+        }),
+      runImageCleanup
     );
   }
 

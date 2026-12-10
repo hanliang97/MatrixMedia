@@ -1,4 +1,4 @@
-import { dy, bjh, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
+import { dy, bjh, blbl, sph, tt, ks, ksImage, xhs, juejin, fqsp } from "./upLoad";
 import zt from "./zt";
 
 
@@ -10,6 +10,7 @@ export default {
   视频号: sph,
   头条: tt,
   快手: ks,
+  快手图文: ksImage,
   小红书: xhs,
   掘金: juejin,
   番茄视频: fqsp,

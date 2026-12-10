@@ -61,6 +61,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金文章（后台任务，需已登录掘金账号）     |
+| `publish_image`   | `cli publish-image ...`   | 发布快手图文多图作品（后台任务，1-31 张图片）  |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -181,6 +182,21 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `summary`   | 否     | 摘要                   |
 | `publishAt` | 否     | 定时发布时间           |
 | `show`      | 否     | 是否显示底层浏览器窗口 |
+
+### publish_image
+
+发布快手多图图文作品（底层执行 `cli publish-image`）。标题、正文与话题合写进快手作品描述，总上限 500 字；`draft: true` 时点击快手页面「取消」退出，由于快手网页端无独立草稿箱，`status` 返回 `"needs_attention"`（`draftVerified: false`、`draftUnverified: true`）。
+
+| 参数          | 必填 | 说明                                                           |
+| ------------- | ---- | -------------------------------------------------------------- |
+| `platform`    | 是   | 目标平台，目前支持 `ks`（快手）                                |
+| `phone`       | 是   | 已登录快手账号手机号或分组名（推导 session partition）         |
+| `title`       | 是   | 图文标题（与描述、话题合写进快手作品描述，总上限 500 字）      |
+| `images`      | 是   | 本地图片路径数组（1–31 张，支持 `.png`/`.jpg`/`.jpeg`/`.webp`） |
+| `description` | 否   | 作品描述                                                       |
+| `tags`        | 否   | 话题标签，空格或逗号分隔                                       |
+| `draft`       | 否   | `true` 时点击「取消」退出不公开发布（网页端无草稿箱无法核验）  |
+| `show`        | 否   | 是否显示底层浏览器窗口                                         |
 
 ## 登录说明
 
