@@ -62,3 +62,55 @@ process.exit(0);
     }
   );
 });
+
+test('publish_article supports blbl draft mode and propagates draftVerified', async () => {
+  await withFakeMatrixmedia(
+    `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({ channel: 'puppeteerFile-done', status: true, publishMode: 'draft', draftVerified: true, effectiveTitle: 'B站测试', message: '已保存为哔哩哔哩专栏草稿' }) + '\\n');
+process.exit(0);
+`,
+    async () => {
+      const result = JSON.parse(
+        await handlePublishArticle({
+          platform: 'blbl',
+          phone: '1-bilibili',
+          title: 'B站测试',
+          content: '第一段正文',
+          draft: true,
+        })
+      );
+
+      assert.deepEqual(result, {
+        status: 'success',
+        publishMode: 'draft',
+        draftVerified: true,
+        effectiveTitle: 'B站测试',
+        message: '已保存为哔哩哔哩专栏草稿',
+      });
+    }
+  );
+});
+
+test('publish_article maps exit code 4 to needs_attention', async () => {
+  await withFakeMatrixmedia(
+    `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({ channel: 'puppeteerFile-done', status: false, exitCode: 4, outcome: 'draft_unverified', publishMode: 'draft', needsAttention: true, message: '未确认草稿' }) + '\\n');
+process.exit(4);
+`,
+    async () => {
+      const result = JSON.parse(
+        await handlePublishArticle({
+          platform: 'blbl',
+          phone: '1-bilibili',
+          title: 'B站待核对',
+          content: '第一段正文',
+          draft: true,
+        })
+      );
+
+      assert.equal(result.status, 'needs_attention');
+      assert.equal(result.publishMode, 'draft');
+      assert.equal(result.needsAttention, true);
+    }
+  );
+});

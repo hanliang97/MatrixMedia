@@ -1,4 +1,4 @@
-import { dy, bjh, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
+import { dy, bjh, blbl, blblArticle, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
 import zt from "./zt";
 
 
@@ -7,6 +7,7 @@ export default {
   抖音: dy,
   百家号: bjh,
   哔哩哔哩: blbl,
+  哔哩哔哩文章: blblArticle,
   视频号: sph,
   头条: tt,
   快手: ks,

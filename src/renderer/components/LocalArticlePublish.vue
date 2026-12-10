@@ -35,6 +35,15 @@
               @generated="onAiBody"
             />
           </div>
+          <div style="margin-top: 6px;">
+            <el-button size="mini" @click="selectInlineImage"
+              >插入本地图片</el-button
+            >
+            <span class="form-tip" style="margin-left: 8px; display: inline;"
+              >哔哩哔哩专栏仅按段落和本地插图 ![图片](路径) 解析，不渲染 Markdown
+              排版语法；标题上限 50 字</span
+            >
+          </div>
         </el-form-item>
         <el-form-item label="文章文件">
           <el-button size="mini" @click="selectArticleFile"
@@ -43,12 +52,28 @@
           <span v-if="articleFilePath" class="file-name">{{
             articleFileName
           }}</span>
+          <el-button
+            v-if="articleFilePath"
+            size="mini"
+            type="text"
+            style="margin-left: 6px;"
+            @click="articleFilePath = ''"
+            >清除</el-button
+          >
         </el-form-item>
         <el-form-item label="封面图片">
           <el-button size="mini" @click="selectCoverImage"
             >选择封面图片</el-button
           >
           <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
+          <el-button
+            v-if="coverPath"
+            size="mini"
+            type="text"
+            style="margin-left: 6px;"
+            @click="coverPath = ''"
+            >清除</el-button
+          >
         </el-form-item>
         <el-form-item label="分类">
           <el-input v-model="form.category" placeholder="默认 前端" />
@@ -86,7 +111,19 @@
             v-model="scheduledPublish"
             active-text="定时"
             inactive-text="立即"
+            @change="onScheduledPublishChange"
           />
+        </el-form-item>
+        <el-form-item label="保存草稿">
+          <el-switch
+            v-model="saveAsDraft"
+            active-text="仅存草稿"
+            inactive-text="直接发布"
+            @change="onSaveAsDraftChange"
+          />
+          <span class="form-tip" style="margin-left: 8px; display: inline;"
+            >仅哔哩哔哩专栏支持存草稿（与定时发布互斥）</span
+          >
         </el-form-item>
         <el-form-item v-if="scheduledPublish" label="发布时间">
           <el-date-picker
@@ -108,7 +145,7 @@
     </el-dialog>
 
     <el-dialog
-      title="选择掘金账号并发布"
+      title="选择文章发布账号"
       :close-on-click-modal="false"
       :visible.sync="platformVisible"
       :close-on-press-escape="false"
@@ -132,7 +169,9 @@
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">掘金账号选择</el-divider>
+      <el-divider content-position="left"
+        >发布账号选择（支持掘金 / 哔哩哔哩）</el-divider
+      >
 
       <el-tree
         v-if="treeData.length > 0"
@@ -170,12 +209,14 @@
       </el-tree>
       <el-empty
         v-if="treeData.length === 0"
-        description="请先添加掘金平台账号"
+        description="请先添加掘金或哔哩哔哩平台账号"
       />
 
       <div slot="footer" class="dialog-footer">
         <el-button @click="platformVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleBatchPublish">发布</el-button>
+        <el-button type="primary" @click="handleBatchPublish">{{
+          saveAsDraft ? "保存草稿" : "发布"
+        }}</el-button>
       </div>
 
       <!-- 旧的 <webview> 登录弹窗已迁移到主进程的独立 BrowserWindow，
@@ -199,6 +240,12 @@ import {
   recordAccountNameOf,
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
+import {
+  isSupportedArticlePlatform,
+  resolveArticleUploadUrl,
+  validateBlblArticleTitle,
+  formatMarkdownImageInsert,
+} from "../../shared/articleContent.js";
 import {
   setAccountLoginFlag,
   clearAccountLoginFlag,
@@ -245,6 +292,7 @@ export default {
       thisShow: false,
       closeWindow: true,
       scheduledPublish: false,
+      saveAsDraft: false,
       publishAt: "",
       showLoginDialog: false,
       loginData: {},
@@ -325,6 +373,7 @@ export default {
       this.thisShow = false;
       this.closeWindow = true;
       this.scheduledPublish = false;
+      this.saveAsDraft = false;
       this.publishAt = "";
       this.republishContext = {
         records: Array.isArray(payload.records) ? payload.records : [],
@@ -359,6 +408,28 @@ export default {
       const path = await ipcRenderer.invoke("dialog:openImageFile");
       if (path) {
         this.coverPath = path;
+      }
+    },
+
+    async selectInlineImage() {
+      const path = await ipcRenderer.invoke("dialog:openImageFile");
+      if (!path) return;
+      const snippet = formatMarkdownImageInsert(path);
+      const current = String(this.form.content || "");
+      this.form.content = current
+        ? `${current.replace(/\s+$/, "")}${snippet}`
+        : snippet.trimStart();
+    },
+
+    onScheduledPublishChange(val) {
+      if (val) {
+        this.saveAsDraft = false;
+      }
+    },
+
+    onSaveAsDraftChange(val) {
+      if (val) {
+        this.scheduledPublish = false;
       }
     },
 
@@ -445,6 +516,7 @@ export default {
       this.thisShow = false;
       this.closeWindow = true;
       this.scheduledPublish = false;
+      this.saveAsDraft = false;
       this.publishAt = "";
       this.showLoginDialog = false;
       this.loginData = {};
@@ -471,7 +543,7 @@ export default {
               (child) =>
                 child &&
                 child.meta &&
-                String(child.meta.pt || "").trim() === "掘金"
+                isSupportedArticlePlatform(child.meta.pt)
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
@@ -637,15 +709,15 @@ export default {
         accountKey: p.accountKey,
         partition,
         url: this.ptConfig[p.pt].listIndex,
-        uploadUrl: this.ptConfig[p.pt].upload,
+        uploadUrl: resolveArticleUploadUrl(p.pt, this.ptConfig[p.pt]),
         date: currentDate,
-        publishMode: "publish",
+        publishMode: this.saveAsDraft ? "draft" : "publish",
         publishAttemptCount: 1,
         republishCount: 0,
         publishSuccessCount: 0,
         publishFailCount: 0,
         publishStatus: "publishing",
-        lastPublishMessage: "等待发布结果",
+        lastPublishMessage: this.saveAsDraft ? "等待保存草稿结果" : "等待发布结果",
         lastPublishAt: Date.now(),
         ...extra,
       };
@@ -659,11 +731,26 @@ export default {
       }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
       const platforms = checked.filter(
-        (item) => item.url && String(item.pt || "").trim() === "掘金"
+        (item) => item.url && isSupportedArticlePlatform(item.pt)
       );
       if (platforms.length === 0) {
-        this.$message.warning("请选择掘金账号");
+        this.$message.warning("请选择文章发布账号");
         return;
+      }
+      if (
+        this.saveAsDraft &&
+        platforms.some((p) => String(p.pt || "").trim() === "掘金")
+      ) {
+        this.$message.warning("掘金暂不支持草稿模式，请取消勾选掘金或关闭保存草稿");
+        return;
+      }
+      if (platforms.some((p) => String(p.pt || "").trim() === "哔哩哔哩")) {
+        try {
+          validateBlblArticleTitle(this.form.title);
+        } catch (err) {
+          this.$message.warning(err && err.message ? err.message : String(err));
+          return;
+        }
       }
 
       const article = this.buildArticlePayload();
@@ -704,8 +791,8 @@ export default {
           ...p,
           taskId,
           ...article,
-          publishMode: "publish",
-          url: this.ptConfig[p.pt].upload,
+          publishMode: this.saveAsDraft ? "draft" : "publish",
+          url: resolveArticleUploadUrl(p.pt, this.ptConfig[p.pt]),
           show: shouldShow,
           closeWindowAfterPublish: shouldCloseWindowAfterPublish,
           useragent: this.ptConfig[p.pt].useragent,
@@ -738,11 +825,13 @@ export default {
               summary: article.data.summary,
               publishAttemptCount: oldAttempt + 1,
               republishCount: oldRepublish + 1,
-              publishMode: "publish",
+              publishMode: this.saveAsDraft ? "draft" : "publish",
               publishStatus: "publishing",
               // 重发开始即清掉上次失败截图，避免显示的是上一轮的旧画面
               failScreenshot: "",
-              lastPublishMessage: "等待发布结果",
+              lastPublishMessage: this.saveAsDraft
+                ? "等待保存草稿结果"
+                : "等待发布结果",
               lastPublishAt: Date.now(),
             },
           });
@@ -760,8 +849,10 @@ export default {
         ipcRenderer.send("scheduledPublish:refresh");
       }
       const successMessage = this.scheduledPublish
-        ? `已创建 ${platforms.length} 个掘金账号定时发布任务`
-        : `已提交 ${platforms.length} 个掘金账号发布`;
+        ? `已创建 ${platforms.length} 个文章定时发布任务`
+        : this.saveAsDraft
+          ? `已提交 ${platforms.length} 个账号保存草稿`
+          : `已提交 ${platforms.length} 个文章发布任务`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();

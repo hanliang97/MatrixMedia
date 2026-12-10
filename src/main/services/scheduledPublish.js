@@ -10,6 +10,7 @@ import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import { isRemotePublishFile, resolvePublishFile } from "./resolvePublishFile";
 import { normalizeVideoRecordMetadata } from "../../shared/videoMetadata.js";
 import { scheduledKey } from "./scheduledDedupe.js";
+import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
 
 import { parsePublishAt } from "../../shared/videoSchedule.js";
 export { parsePublishAt };
@@ -83,7 +84,11 @@ export function buildTaskPayloadFromRecord(record) {
       selectedFile:
         record.selectedFile ||
         path.basename(record.articleFilePath || record.filePath || ""),
-      url: record.uploadUrl || cfg.upload || record.url,
+      url:
+        record.uploadUrl ||
+        resolveArticleUploadUrl(record.pt, cfg) ||
+        record.url,
+      publishMode: record.publishMode || "publish",
       show: false,
       mmCliSuppressWindow: true,
       closeWindowAfterPublish: true,
