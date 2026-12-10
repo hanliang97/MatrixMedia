@@ -34,6 +34,11 @@ const {
   isBjhDraftSavedToast,
   resolveBjhArticlePlan,
 } = require("../src/main/services/upLoad/bjhArticle");
+const {
+  pollDraftVerdict,
+  readPageText,
+  replyPublishOutcome,
+} = require("../src/main/services/upLoad/publishOutcome");
 
 // 1. 平台支持与 URL 选择
 assert.strictEqual(isSupportedArticlePlatform("掘金"), true);
@@ -164,8 +169,74 @@ try {
   assert.strictEqual(hasDocumentContentConflict(["百家号"], "已有正文", "a.md"), false);
   assert.strictEqual(hasDocumentContentConflict(["掘金"], "已有正文", "a.docx"), false);
   assert.strictEqual(hasDocumentContentConflict(["百家号"], "已有正文", ""), false);
+
+  // 含括号的路径插入与解析往返
+  const parenSnippet = formatMarkdownImageInsert("C:/imgs/img (1).png");
+  assert.ok(parenSnippet.includes("<C:/imgs/img (1).png>"), parenSnippet);
+  const parenBlocks = parseArticleBlocks(parenSnippet, (p) => path.resolve(tmpDir, p));
+  assert.strictEqual(parenBlocks.length, 1);
+  assert.strictEqual(parenBlocks[0].type, "image");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
-console.log("test-bjh-article passed");
+// 4. 正文同源 iframe 中的静态词不得触发假成功 / 误判失败
+(async () => {
+  const mkPage = (signals) => ({
+    url: () => "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+    waitForTimeout: async () => {},
+    evaluate: async () => signals,
+  });
+
+  const iframeBodySignals = {
+    full: "正文包含 发布成功 和 上传失败 与 保存成功",
+    overlay: "",
+  };
+  const beforeText = await readPageText(mkPage(iframeBodySignals));
+  assert.ok(beforeText.includes("发布成功"));
+
+  // 4a. 发布模式：正文已含「发布成功」，无 URL 变化也无新弹层 -> 必须判定发布异常
+  let sentPayload = null;
+  await replyPublishOutcome({
+    page: mkPage(iframeBodySignals),
+    data: { pt: "百家号", taskId: "t1" },
+    window: { isDestroyed: () => false, close: () => {} },
+    event: {
+      reply: (_ch, payload) => {
+        sentPayload = payload;
+      },
+    },
+    urlBefore: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+    textBefore: beforeText,
+    isDraftMode: false,
+    successMessage: "百家号文章发布成功",
+  });
+  assert.ok(sentPayload && sentPayload.publishAbnormal === true, JSON.stringify(sentPayload));
+
+  // 4b. 存草稿兜底：正文已含「上传失败」「保存成功」，无弹层/跳页 -> unverified（不误杀也不假确认）
+  const draftUnverified = await pollDraftVerdict(mkPage(iframeBodySignals), {
+    urlBefore: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+    waitMs: 0,
+    textBefore: beforeText,
+  });
+  assert.strictEqual(draftUnverified.outcome, "unverified");
+
+  // 4c. 若出现真实新弹层 overlay 含「保存成功」 -> verified
+  const draftOverlayVerified = await pollDraftVerdict(
+    mkPage({
+      full: "正文包含 发布成功 和 上传失败 与 保存成功\n保存成功",
+      overlay: "保存成功",
+    }),
+    {
+      urlBefore: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+      waitMs: 0,
+      textBefore: beforeText,
+    }
+  );
+  assert.strictEqual(draftOverlayVerified.outcome, "verified");
+
+  console.log("test-bjh-article passed");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

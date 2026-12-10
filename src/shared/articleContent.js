@@ -167,6 +167,6 @@ export function validateBjhTitle(title) {
 export function formatMarkdownImageInsert(imagePath) {
   const trimmed = String(imagePath || "").trim();
   if (!trimmed) return "";
-  const wrapped = /\s/.test(trimmed) ? `<${trimmed}>` : trimmed;
+  const wrapped = /[\s()]/.test(trimmed) ? `<${trimmed}>` : trimmed;
   return `\n![图片](${wrapped})\n`;
 }

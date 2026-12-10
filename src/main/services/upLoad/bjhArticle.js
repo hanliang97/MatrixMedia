@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import maybeClosePublishWindow from "./closeWindow.js";
 import {
+  readPageText,
   readPageUrl,
   replyPublishFailure,
   replyPublishOutcome,
@@ -753,9 +754,8 @@ export default async function (page, data, window, event) {
 
     publishStage = isDraftMode ? "点击存草稿" : "点击发布";
     const urlBefore = readPageUrl(page);
-    const textBefore = await page.evaluate(function () {
-      return String(document.body.innerText || "");
-    });
+    // 必须走 readPageText（含同源 iframe#ueditor_0），避免文章正文里自带的「发布成功」「上传失败」被当成新提示
+    const textBefore = await readPageText(page);
 
     await clickArticleFooterAction(page, isDraftMode ? "存草稿" : "发布");
 

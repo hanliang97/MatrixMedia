@@ -361,7 +361,8 @@ export default {
       this.tags = state.tags;
       this.thisShow = false;
       this.closeWindow = true;
-      this.saveAsDraft = false;
+      this.saveAsDraft =
+        sample.publishMode === "draft" || sample.publishToDraft === true;
       this.scheduledPublish = false;
       this.publishAt = "";
       this.republishContext = {
