@@ -196,8 +196,8 @@ export function publishArticleHelpText() {
 选项:
   -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号
   -t, --title <text>    文章标题（必填）
-      --content <text>  文章正文（百家号支持 Markdown 本地插图 ![alt](path)）；与 --file 至少提供一个
-  -f, --file <path>     正文文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf）
+      --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
+  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；百家号 .md 不渲染 Markdown 语法）
       --cover <path>    封面图片路径
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金

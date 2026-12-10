@@ -66,11 +66,11 @@ export const publishArticleTool: Tool = {
       },
       content: {
         type: 'string',
-        description: '文章正文内容（百家号支持 Markdown 本地插图 ![alt](本地图片路径)）。content 和 file 至少提供一个。',
+        description: '文章正文内容（百家号仅按段落与本地插图 ![alt](本地图片路径) 解析，不渲染 Markdown 语法）。content 和 file 至少提供一个。',
       },
       file: {
         type: 'string',
-        description: '文章文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf）。content 和 file 至少提供一个。',
+        description: '文章文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法）。content 和 file 至少提供一个。',
       },
       cover: {
         type: 'string',

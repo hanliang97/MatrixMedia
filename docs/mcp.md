@@ -173,8 +173,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `platform`  | 是     | `juejin`（掘金）或 `bjh`（百家号）                                   |
 | `phone`     | 是     | 已登录对应平台账号的手机号/分组名                                    |
 | `title`     | 是     | 文章标题（百家号要求 2–64 字）                                       |
-| `content`   | 二选一 | 正文内容（百家号支持 Markdown 本地插图 `![alt](本地图片路径)`）      |
-| `file`      | 二选一 | 文件路径（掘金 `.md`/`.txt`，百家号 `.md`/`.txt`/`.docx`/`.pdf`）    |
+| `content`   | 二选一 | 正文内容（百家号仅按段落与本地插图 `![alt](本地图片路径)` 解析，不渲染 Markdown 语法） |
+| `file`      | 二选一 | 文件路径（掘金 `.md`/`.txt`，百家号 `.md`/`.txt`/`.docx`/`.pdf`；百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法） |
 | `cover`     | 否     | 封面图片路径                                                         |
 | `category`  | 否     | 分类（仅掘金）                                                       |
 | `tags`      | 否     | 标签（仅掘金）                                                       |

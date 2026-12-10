@@ -52,6 +52,16 @@ export function isDocumentImportFile(filePath) {
   return DOC_IMPORT_EXTENSIONS.includes(getFileExtension(filePath));
 }
 
+export function hasDocumentContentConflict(platforms, content, filePath) {
+  const list = Array.isArray(platforms) ? platforms : [platforms];
+  const hasBjh = list.some((p) => String(p || "").trim() === "百家号");
+  return (
+    hasBjh &&
+    Boolean(String(content || "").trim()) &&
+    isDocumentImportFile(filePath)
+  );
+}
+
 export function stripLeadingMarkdownH1(rawText) {
   const normalized = String(rawText || "").replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");

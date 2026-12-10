@@ -215,7 +215,7 @@ electron . cli publish -p sph --phone 13800138000 -f /path/to/video.mp4 \
 文章发布复用 GUI 中已登录的对应平台账号会话，`--phone` / `--partition` 需要与界面里的账号一致。正文可以直接传入 `--content`，也可以通过 `--file` / `-f` 读取本地文件；至少提供一个，同时提供时优先使用 `--content`。
 
 - **掘金**：支持 `.md` / `.txt` 正文文件，支持分类/标签/摘要与定时发布。
-- **百家号**：支持 `.md` / `.txt`（按段落和 Markdown 本地插图 `![alt](本地路径)` 顺序自动图文混排）以及 `.docx` / `.pdf`（通过编辑器「导入文档」原生导入，保留 Word 内置图文顺序），支持 `--draft` 保存草稿，标题长度要求 2–64 字。
+- **百家号**：支持 `.md` / `.txt`（仅按段落和本地插图 `![alt](本地路径)` 顺序解析并图文混排，不渲染标题、粗体、链接、列表、代码块等 Markdown 语法）以及 `.docx` / `.pdf`（通过编辑器「导入文档」原生导入，保留 Word 内置图文顺序），支持 `--draft` 保存草稿，标题长度要求 2–64 字。
 
 ```bash
 electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" --file ./post.md
@@ -232,8 +232,8 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 | `-p` / `--platform`       | 发布平台：`juejin` / `jj` / `掘金` 或 `bjh` / `baijiahao` / `百家号`                              |
 | `--phone` / `--partition` | 会话分区，与 GUI 对应账号一致                                                                     |
 | `-t` / `--title`          | 文章标题（百家号要求 2–64 字）                                                                    |
-| `--content`               | 文章正文（百家号支持 Markdown 本地插图），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
-| `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`），至少与 `--content` 提供一个 |
+| `--content`               | 文章正文（百家号仅按段落与本地插图 `![alt](本地路径)` 解析，不渲染 Markdown 语法），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
+| `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`，其中百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法），至少与 `--content` 提供一个 |
 | `--cover`                 | 可选本地封面图片                                                                                  |
 | `--category`              | 分类，默认“前端”（仅掘金）                                                                        |
 | `--tags`                  | 空格分隔标签，默认“前端 electron”（仅掘金）                                                       |

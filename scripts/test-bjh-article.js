@@ -19,6 +19,7 @@ const {
   escapeHtml,
   formatMarkdownImageInsert,
   getFileExtension,
+  hasDocumentContentConflict,
   isDocumentImportFile,
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
@@ -156,6 +157,13 @@ try {
   assert.strictEqual(isBjhDraftSavedToast("保存成功"), true);
   assert.strictEqual(isBjhDraftSavedToast("test-article.docx导入成功！"), false);
   assert.strictEqual(isBjhDraftSavedToast("已保存"), false);
+
+  assert.strictEqual(hasDocumentContentConflict(["百家号"], "已有正文", "a.docx"), true);
+  assert.strictEqual(hasDocumentContentConflict(["掘金", "百家号"], "![img](./a.png)", "a.PDF"), true);
+  assert.strictEqual(hasDocumentContentConflict(["百家号"], "   ", "a.docx"), false);
+  assert.strictEqual(hasDocumentContentConflict(["百家号"], "已有正文", "a.md"), false);
+  assert.strictEqual(hasDocumentContentConflict(["掘金"], "已有正文", "a.docx"), false);
+  assert.strictEqual(hasDocumentContentConflict(["百家号"], "已有正文", ""), false);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

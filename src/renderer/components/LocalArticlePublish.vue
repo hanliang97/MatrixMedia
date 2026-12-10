@@ -27,7 +27,7 @@
               v-model="form.content"
               type="textarea"
               :rows="8"
-              placeholder="请输入正文（百家号支持 Markdown 本地插图 ![图片](路径)），或选择 .md/.txt/.docx/.pdf 文件"
+              placeholder="请输入正文（百家号仅按段落与本地插图 ![图片](路径) 解析，不渲染 Markdown 语法），或选择 .md/.txt/.docx/.pdf 文件"
             />
             <ai-generate-button
               :active="metaVisible"
@@ -49,8 +49,16 @@
           <span v-if="articleFilePath" class="file-name">{{
             articleFileName
           }}</span>
+          <el-button
+            v-if="articleFilePath"
+            type="text"
+            size="mini"
+            style="margin-left: 8px"
+            @click="articleFilePath = ''"
+            >清除</el-button
+          >
           <p class="form-tip">
-            .docx/.pdf 文档导入、Markdown 本地插图（![图片](本地路径)）及「存草稿」仅支持百家号；分类/标签/摘要当前仅掘金使用。
+            .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及「存草稿」仅支持百家号；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容；分类/标签/摘要当前仅掘金使用。
           </p>
         </el-form-item>
         <el-form-item label="封面图片">
@@ -226,6 +234,8 @@ import {
 } from "@/utils/accountLoginFlag";
 import {
   formatMarkdownImageInsert,
+  hasDocumentContentConflict,
+  isDocumentImportFile,
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
   resolveArticleUploadUrl,
@@ -410,6 +420,25 @@ export default {
     async selectArticleFile() {
       const path = await ipcRenderer.invoke("dialog:openArticleFile");
       if (!path) return;
+      if (
+        isDocumentImportFile(path) &&
+        String(this.form.content || "").trim()
+      ) {
+        try {
+          await this.$confirm(
+            "当前正文框已有内容，导入 .docx/.pdf 文档需清空正文框，是否清空并使用所选文档？",
+            "提示",
+            {
+              confirmButtonText: "清空并使用文档",
+              cancelButtonText: "取消",
+              type: "warning",
+            }
+          );
+          this.form.content = "";
+        } catch (_err) {
+          return;
+        }
+      }
       this.articleFilePath = path;
       if (!this.form.title || !this.form.title.trim()) {
         this.form.title = fileStem(path);
@@ -745,6 +774,18 @@ export default {
         !isSupportedArticleFileExt("掘金", this.articleFilePath)
       ) {
         this.$message.warning("掘金文章仅支持 .md / .txt 文件，.docx / .pdf 请仅选择百家号账号");
+        return;
+      }
+      if (
+        hasDocumentContentConflict(
+          platforms.map((p) => p.pt),
+          this.form.content,
+          this.articleFilePath
+        )
+      ) {
+        this.$message.warning(
+          "当前同时填写了正文和 .docx/.pdf 文档，请先返回清空正文框或清除所选文档后再提交"
+        );
         return;
       }
 
