@@ -18,6 +18,7 @@ import {
   getRandomDelayMs,
   getXhsSecondClickDelayMs,
 } from "../../../shared/xhsPublishPolicy.js";
+import { selectXhsCollection } from "./xhsCollection.js";
 import {
   buildPlatformVideoText,
   normalizeVideoTags,
@@ -441,6 +442,9 @@ export default async function (page, data, window, event) {
       console.log("[xhs] 视频上传等待超时，继续走发布流程");
     }
 
+    // 选择合集（可选，#84）：传了 collection 但无合集 / 未找到 / 同名歧义 / 回读不一致时 fail-closed 中止发布
+    await selectXhsCollection(page, data);
+
     // 新版发布按钮在 <xhs-publish-btn> 的 closed shadow root 里，
     // 标准 DOM API 拿不到内部 button。改用鼠标坐标点击：浏览器会自然把点击事件路由进 shadow 内部。
     // 宿主元素属性: is-publish="true" is-save-draft="true" submit-text="发布" save-text="暂存离开"
@@ -569,6 +573,7 @@ export default async function (page, data, window, event) {
       event,
       message: err?.message || "上传失败",
       closeWindow: data.closeWindowAfterPublish !== false,
+      extraPayload: err && err.noRetry ? { noRetry: true } : {},
     });
     console.error("❌ 小红书发布失败:", err);
   }

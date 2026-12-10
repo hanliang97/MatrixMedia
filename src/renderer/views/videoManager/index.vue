@@ -789,6 +789,7 @@ export default {
           coverPath: sample.coverPath || "",
           horizontalCoverPath: sample.horizontalCoverPath || "",
           noDownload: sample.noDownload === true,
+          collection: String(sample.collection || "").trim(),
         },
         records: normalizedDetails.map(({ record, metadata }) => ({
           id: record.id,
