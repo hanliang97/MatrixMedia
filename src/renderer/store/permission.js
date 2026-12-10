@@ -80,8 +80,7 @@ function addFetchRoute(routes) {
           const v = raw[item];
           v.forEach((i) => {
             if (!i || !i.phone) return;
-            // 新分组模型：侧边栏分组 = group 字段（回退历史 phone "-" 前缀），
-            // 同一分组可挂多个同平台账号（各自独立登录分区）
+            // 侧边栏按 group 字段归组，旧记录回退到 phone 前缀。
             const group = recordGroupOf(i);
             if (!group) return;
             if (!endData[group]) {

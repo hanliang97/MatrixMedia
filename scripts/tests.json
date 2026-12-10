@@ -4,7 +4,7 @@
     {
       "name": "account-group-migration",
       "file": "scripts/test-account-group-migration.js",
-      "description": "账号迁移/冲突分组拆分、平台下拉过滤、服务端新增约束与账号检索回归"
+      "description": "账号迁移备份、分组拆分、平台下拉过滤、服务端新增和更新约束与账号检索回归"
     },
     {
       "name": "account-identity",

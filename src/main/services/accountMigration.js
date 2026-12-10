@@ -37,14 +37,15 @@ function safeSeg(name) {
  * 数据统计目录按分组名归并（历史目录键是 phone 全值）。
  * 只在目标目录不存在时改名，避免覆盖；失败静默（不影响账号迁移主流程）。
  */
-function migrateStatsGroupDirs() {
+function migrateStatsGroupDirs(groups) {
   try {
     if (!app || typeof app.getPath !== "function") return 0;
     const baseDir = path.join(app.getPath("userData"), "data-stats");
     if (!fs.existsSync(baseDir)) return 0;
+    const groupDirs = new Set(Array.from(groups, safeSeg));
     let renamed = 0;
     for (const name of fs.readdirSync(baseDir)) {
-      if (!name.includes("-")) continue;
+      if (groupDirs.has(name) || !name.includes("-")) continue;
       const prefix = safeSeg(name.split("-")[0]);
       if (!prefix || prefix === name) continue;
       const from = path.join(baseDir, name);
@@ -98,7 +99,6 @@ function backupAccountFilesBeforeMigration() {
 export function ensureAccountRecordsMigrated() {
   if (migrated) return { changed: 0, skipped: true };
   migrated = true;
-  migrateStatsGroupDirs();
   let changed = 0;
   try {
     const result = changeData({
@@ -106,6 +106,7 @@ export function ensureAccountRecordsMigrated() {
       type: "get",
       item: { page: 1, pageSize: 9999 },
     });
+    if (!result.success) throw new Error(result.message);
     const data = (result && result.data) || {};
     const records = [];
     for (const dateKey of Object.keys(data)) {
@@ -155,6 +156,7 @@ export function ensureAccountRecordsMigrated() {
       // 迁移失败可在下一次启动重试；原始日期文件也保留一份恢复副本。
       backupAccountFilesBeforeMigration();
     }
+    migrateStatsGroupDirs(usedGroups);
     for (const { row, date, splitGroup, needsUpdate } of records) {
       if (!needsUpdate) continue;
       const res = changeData({

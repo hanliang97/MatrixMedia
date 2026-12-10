@@ -10,6 +10,7 @@
  */
 
 const assert = require("assert");
+require("@babel/register")({ plugins: ["@babel/plugin-transform-modules-commonjs"] });
 const {
   legacyPhoneGroup,
   sanitizeAccountKey,

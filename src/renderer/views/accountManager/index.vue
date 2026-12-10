@@ -247,6 +247,7 @@ import {
   recordAccountKeyOf,
 } from "../../../shared/accountIdentity.js";
 import { isXhsPlatform } from "../../../shared/xhsPublishPolicy.js";
+import { setAccountLoginFlag, clearAccountLoginFlag } from "@/utils/accountLoginFlag";
 
 export default {
   data() {
@@ -353,13 +354,9 @@ export default {
           ? "登录状态有效，可以进行发布。"
           : data.reason || "未检测到有效登录态，请打开登录窗口完成登录。";
         if (loggedIn) {
-          const expiration = data.loginExpiresAtMs || undefined;
-          localStorage.setItem(
-            `accountLogin:${flagName}`,
-            JSON.stringify({ ok: true, exp: expiration || Date.now() + 90 * 24 * 60 * 60 * 1000 })
-          );
+          setAccountLoginFlag(flagName, data.loginExpiresAtMs);
         } else {
-          localStorage.removeItem(`accountLogin:${flagName}`);
+          clearAccountLoginFlag(flagName);
         }
       };
       this._loginCheckListener = (_event, data) => {

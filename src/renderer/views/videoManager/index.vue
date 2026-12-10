@@ -527,7 +527,7 @@ export default {
             item: {
               ...payload,
               status: true,
-              videoLink: m.url || fallbackUrl,
+              videoLink: m.url || item.videoLink || fallbackUrl,
               // 命中即发布成功：与 syncPublishProgress 成功分支对齐，
               // 否则标签渲染取 publishStatus 永远停在「发布中」（#71）
               publishStatus:

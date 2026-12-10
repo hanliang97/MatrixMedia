@@ -2,7 +2,7 @@
 
 // 验证视频管理「获取状态」命中后回写 publishStatus（#71）：
 // 命中作品必须把「发布中」改成 success/draft 并递增成功数，
-// 已有链接且已成功的记录不再重复核对，发布中超时的记录收敛为待核对。
+// 成功记录复核时保留已有直链，发布中超时的记录收敛为待核对。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,7 +40,10 @@ async function main() {
       },
     ])
   );
-  stubs.ptConfig = { 哔哩哔哩: { listIndex: "https://member.bilibili.com/list" } };
+  stubs.ptConfig = {
+    哔哩哔哩: { listIndex: "https://member.bilibili.com/list" },
+    视频号: { listIndex: "https://channels.weixin.qq.com/platform/post/list" },
+  };
   stubs.recordAccountKeyOf = (row) => String((row && row.accountKey) || (row && row.phone) || "");
   stubs.buildAccountPartitionOf = () => "test-partition";
   stubs.recordGroupOf = () => "test-group";
@@ -75,11 +78,12 @@ async function main() {
     if (req.type === "update") updates.push(req.item);
     return { data: {} };
   };
+  let matchedUrl = "https://www.bilibili.com/video/BV1";
   context.ipcRenderer = {
     invoke: async (channel, args) => {
       invokeCalls.push({ channel, args });
       return {
-        matches: { 0: { found: true, url: "https://www.bilibili.com/video/BV1" } },
+        matches: { 0: { found: true, url: matchedUrl } },
         errors: [],
       };
     },
@@ -88,7 +92,7 @@ async function main() {
   };
 
   // 场景 1：发布中的记录命中作品 → 回写 success + 成功数 +1 + 链接；
-  // 已成功带链接的记录不再参与核对
+  // 已成功带链接的 B 站记录也参与核对
   const rowA = {
     textType: "local",
     showAlltype: [
@@ -191,15 +195,18 @@ async function main() {
   assert.equal(updates[0].publishSuccessCount, 1, "快手重复核对不重复累计成功数");
 
   // 已成功的视频号记录仍可手动复核，重复命中不重复增加成功次数。
+  matchedUrl = "";
+  const sphLink = "https://weixin.qq.com/sph/example";
   invokeCalls.length = 0;
   updates.length = 0;
   await state.handleGetStatus({ textType: "local", showAlltype: [{
     textType: "local", pt: "视频号", title: "素材文件名", shortTitle: "平台短标题",
     description: "平台简介", publishStatus: "success", publishSuccessCount: 1,
-    videoLink: "https://channels.weixin.qq.com/platform/post/list",
+    videoLink: sphLink,
   }] });
   assert.equal(invokeCalls.length, 1, "已成功的视频号记录允许再次获取状态");
   assert.equal(updates[0].publishSuccessCount, 1, "重复核对不重复累计成功数");
+  assert.equal(updates[0].videoLink, sphLink, "视频号复核没有返回直链时保留已有链接");
 
   // B 站已成功记录的复核命中时保留链接语义且不重复累计成功数。
   invokeCalls.length = 0;
@@ -211,6 +218,12 @@ async function main() {
   }] });
   assert.equal(invokeCalls.length, 1, "B 站已成功且有链接时允许再次核对");
   assert.equal(updates[0].publishSuccessCount, 1, "B 站重复核对不重复累计成功数");
+  assert.equal(updates[0].videoLink, "https://www.bilibili.com/video/BVold", "缺少 bvid 时保留原直链");
+
+  matchedUrl = "https://www.bilibili.com/video/BVnew";
+  updates.length = 0;
+  await state.handleGetStatus({ textType: "local", showAlltype: [rowA.showAlltype[1]] });
+  assert.equal(updates[0].videoLink, matchedUrl, "平台返回新直链时更新原链接");
 
   // 场景 2：存草稿记录命中 → 回写 draft
   const rowDraft = {
@@ -229,10 +242,12 @@ async function main() {
   };
   updates.length = 0;
   invokeCalls.length = 0;
+  matchedUrl = "";
   await state.handleGetStatus(rowDraft);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].publishStatus, "draft", "草稿模式回写 draft");
   assert.equal(updates[0].publishSuccessCount, 3);
+  assert.equal(updates[0].videoLink, stubs.ptConfig.哔哩哔哩.listIndex, "新旧直链均为空时才使用管理页");
 
   // 原生排期或结果待核对时，标题出现在列表也不能证明已公开。
   for (const fields of [

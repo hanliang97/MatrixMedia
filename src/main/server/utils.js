@@ -88,6 +88,32 @@ function writeJsonFile(filePath, data) {
   writeJsonAtomic(filePath, data);
 }
 
+// account 的旧记录以 phone 前缀表示分组，迁移前后使用同一套冲突判断。
+function accountGroupOf(account) {
+  const group = String(account.group || "").trim();
+  if (group) return group;
+  const phone = String(account.phone || "");
+  const separator = phone.indexOf("-");
+  return (separator < 0 ? phone : phone.slice(0, separator)).trim();
+}
+
+function checkAccountGroupPlatform(folderPath, account, previous) {
+  const group = accountGroupOf(account);
+  const platform = String(account.pt || "").trim();
+  if (!group || !platform) return;
+  const occupiesTarget = (row) =>
+    row && accountGroupOf(row) === group && String(row.pt || "").trim() === platform;
+  // 原记录本来就在这个位置时无需查重，也允许迁移补齐旧记录的身份字段。
+  if (occupiesTarget(previous)) return;
+  for (const name of fs.readdirSync(folderPath)) {
+    if (!DATA_DAY_FILE_RE.test(name)) continue;
+    const file = path.join(folderPath, name);
+    if (isInsideDir(folderPath, file) && readJsonFile(file).some(occupiesTarget)) {
+      return { success: false, message: `分组「${group}」已添加过「${platform}」账号` };
+    }
+  }
+}
+
 // 工具：生成唯一 ID
 function generateId() {
   return Date.now() + "" + Math.floor(Math.random() * 1000);
@@ -278,35 +304,8 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
     case "add": {
       let list = readDayData(filePath);
       if (folder.name === "account") {
-        const groupOf = (account) => {
-          const explicitGroup = String((account && account.group) || "").trim();
-          if (explicitGroup) return explicitGroup;
-          const phone = String((account && account.phone) || "").trim();
-          const separator = phone.indexOf("-");
-          return separator > 0 ? phone.slice(0, separator).trim() : phone;
-        };
-        const targetGroup = groupOf(item);
-        const targetPlatform = String(item.pt || "").trim();
-        if (targetGroup && targetPlatform) {
-          const existingFiles = fs
-            .readdirSync(folderPath)
-            .filter((name) => DATA_DAY_FILE_RE.test(name))
-            .filter((name) => isInsideDir(folderPath, path.join(folderPath, name)));
-          for (const existingFile of existingFiles) {
-            const accounts = readDayData(path.join(folderPath, existingFile));
-            const duplicate = accounts.find(
-              (account) =>
-                groupOf(account) === targetGroup &&
-                String((account && account.pt) || "").trim() === targetPlatform
-            );
-            if (duplicate) {
-              return {
-                success: false,
-                message: `分组「${targetGroup}」已添加过「${targetPlatform}」账号`,
-              };
-            }
-          }
-        }
+        const conflict = checkAccountGroupPlatform(folderPath, item);
+        if (conflict) return conflict;
       }
       const newItem = {
         ...item,
@@ -377,7 +376,12 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       if (index === -1) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
-      list[index] = { ...list[index], ...item };
+      const updated = { ...list[index], ...item };
+      if (folder.name === "account") {
+        const conflict = checkAccountGroupPlatform(folderPath, updated, list[index]);
+        if (conflict) return conflict;
+      }
+      list[index] = updated;
       writeDayData(filePath, list);
       return { success: true, data: list };
     }

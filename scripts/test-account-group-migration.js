@@ -7,15 +7,13 @@
  *   - findAccountRecordFlexible 匹配优先级：partition > phone 全字 > phone 前缀
  *   - resolveTaskPartition 按 accountKey 重算 CLI 兜底 partition
  *
- * changeData 在非 Electron 环境回落到 bundle 目录下的 data/，
- * 这里用 test/.cache 隔离，跑完自动清理。
+ * 在 test/.cache 下模拟 Electron 的文档与用户目录，跑完自动清理。
  * 运行：node scripts/test-account-group-migration.js
  */
 
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const Module = require("module");
 const { buildSync } = require("esbuild");
 
 const root = path.join(__dirname, "..");
@@ -23,7 +21,12 @@ const cache = path.join(root, "test/.cache/account-group-migration");
 fs.rmSync(cache, { recursive: true, force: true });
 fs.mkdirSync(cache, { recursive: true });
 
-// electron 标记 external：非 Electron 运行时 app 为空，changeData 落到 bundle 目录 data/
+const mockElectron = path.join(cache, "node_modules", "electron");
+fs.mkdirSync(mockElectron, { recursive: true });
+fs.writeFileSync(path.join(mockElectron, "index.js"),
+  'exports.app = { getPath: (name) => require("path").join(__dirname, "../..", name) };'
+);
+
 function bundle(rel, outfile) {
   buildSync({
     entryPoints: [path.join(root, rel)],
@@ -49,8 +52,7 @@ const groupPolicy = bundle(
   path.join(cache, "group-policy.js")
 );
 
-// changeData 的非 Electron 数据目录 = bundle 文件所在目录的 data/
-const dataDir = path.join(cache, "data", "account");
+const dataDir = path.join(cache, "documents", "MatrixMedia", "data", "account");
 fs.mkdirSync(dataDir, { recursive: true });
 
 // 存量数据：老式 phone（无新字段），跨日期文件，含同分组两条记录与带 "-" 备注的账号
@@ -77,7 +79,7 @@ fs.writeFileSync(
         id: "b2",
         createTime: 10,
         group: "宠物",
-        accountName: "旺财",
+        accountName: "旺财-2",
         accountKey: "旺财", // 已是新模型（模拟新版本添加的账号）
       },
     ],
@@ -87,10 +89,17 @@ fs.writeFileSync(
 );
 
 /* ── 1. 迁移 ── */
+const originalFiles = fs.readdirSync(dataDir).map((name) => ({
+  name, content: fs.readFileSync(path.join(dataDir, name)),
+}));
 const res = migration.ensureAccountRecordsMigrated();
 assert.strictEqual(res.changed, 5, "应规范化 4 条老记录并拆分 1 条重复平台账号");
 // 幂等
 assert.strictEqual(migration.ensureAccountRecordsMigrated().changed, 0);
+const backupDir = path.join(dataDir, ".before-group-platform-split");
+for (const { name, content } of originalFiles) {
+  assert.deepStrictEqual(fs.readFileSync(path.join(backupDir, name)), content, "备份包含改写前的完整记录");
+}
 
 const read = (f) => JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8"));
 const day1 = read("2026-06-16.json");
@@ -106,8 +115,14 @@ assert.strictEqual(byId.a3.accountName, "皇汉科技AI");
 assert.strictEqual(byId.a3.accountKey, "主号组");
 // 新模型账号拆到独立分组，但登录主键不变；phone 同步为兼容新分组的值
 assert.strictEqual(byId.b2.accountKey, "旺财");
-assert.strictEqual(byId.b2.group, "宠物（抖音：旺财）");
-assert.strictEqual(byId.b2.phone, "宠物（抖音：旺财）-旺财");
+assert.strictEqual(byId.b2.group, "宠物（抖音：旺财-2）");
+assert.strictEqual(byId.b2.phone, "宠物（抖音：旺财-2）-旺财-2");
+const groupStats = path.join(cache, "userData", "data-stats", byId.b2.group);
+fs.mkdirSync(groupStats, { recursive: true });
+fs.writeFileSync(path.join(groupStats, "latest.json"), "{}");
+const restarted = bundle("src/main/services/accountMigration.js", path.join(cache, "restart.js"));
+assert.strictEqual(restarted.ensureAccountRecordsMigrated().changed, 0, "重启后分组保持稳定");
+assert.ok(fs.existsSync(path.join(groupStats, "latest.json")), "重启不会截断带连字符的分组统计目录");
 
 /* ── 2. 检索优先级 ── */
 // partition 精确匹配（新模型账号）
@@ -216,6 +231,21 @@ assert.strictEqual(
   }),
   "persist:外部账号抖音"
 );
+
+// 模拟侧栏只提交 group/phone，以及其他客户端只提交 pt 的部分更新。
+const updateAccount = (fields) => serverUtils.changeData({
+  fileName: "account", type: "update", item: { date: "2026-09-23", id: "b2", ...fields },
+});
+assert.strictEqual(updateAccount({ group: "宠物", phone: "宠物-旺财" }).success, false, "跨日期冲突拒绝改名");
+assert.strictEqual(read("2026-09-23.json").find((r) => r.id === "b2").group, byId.b2.group);
+assert.strictEqual(updateAccount({ group: "临时分组", phone: "临时分组-旺财" }).success, true);
+assert.strictEqual(updateAccount({ group: "临时分组", accountName: "旺财" }).success, true, "原位置编辑允许保存");
+assert.strictEqual(serverUtils.changeData({
+  fileName: "account", type: "add", item: { phone: "临时分组-备注", pt: "视频号" },
+}).success, true);
+assert.strictEqual(updateAccount({ pt: "视频号" }).success, false, "只改平台也须识别旧格式账号");
+assert.strictEqual(read("2026-09-23.json").find((r) => r.id === "b2").pt, "抖音");
+assert.strictEqual(updateAccount({ pt: "快手" }).success, true, "空闲平台允许移入");
 
 fs.rmSync(cache, { recursive: true, force: true });
 console.log("test-account-group-migration: 全部通过");

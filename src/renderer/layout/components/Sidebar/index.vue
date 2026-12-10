@@ -181,7 +181,12 @@ async function confirmRenameGroup() {
     for (const dateKey of Object.keys(raw)) {
       for (const row of raw[dateKey] || []) {
         if (!row || !row.id) continue;
-        if (recordGroupOf(row) !== oldName) continue;
+        const group = recordGroupOf(row);
+        if (group === newName) {
+          Message.warning(`分组「${newName}」已存在，请换一个名称`);
+          return;
+        }
+        if (group !== oldName) continue;
         const next = { ...row, group: newName };
         updates.push({
           id: row.id,
