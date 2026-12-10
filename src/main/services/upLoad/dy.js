@@ -6,6 +6,8 @@ import { markNativeScheduleSubmitting } from "../nativeScheduleGuard.js";
 import { normalizeCoverForUpload } from "../coverCompat.js";
 import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import { attachDyProductLink } from "./dyProductLink.js";
+import { selectDyVideoCollection } from "./dyCollection.js";
+import { normalizeCollectionName } from "../../../shared/videoCollection.js";
 import { pickDyCoverSlotCandidate } from "./dyCoverSlot.js";
 import { resolveDyCreativeStatementLabel } from "../../../shared/creativeStatement.js";
 import { isPlatformLoginUrl } from "../../../shared/platformPageState.js";
@@ -1832,6 +1834,12 @@ export default async function (page, data, window, event) {
 
     // 自主声明入口在视频转码完成后才出现，必须在点击发布前完成
     await selectDyCreativeStatementWithRetry(page, data);
+
+    // 合集挂载（可选，#84）：找不到、同名歧义或回读不一致时中止发布，绝不静默发错
+    const collectionName = normalizeCollectionName(data.data && data.data.collection);
+    if (collectionName) {
+      await selectDyVideoCollection(page, collectionName);
+    }
 
     // 挂车未确认成功时必须进入同一失败分支，不能继续发布无商品的视频。
     const productLink = resolveVideoLinkOption("抖音", data.publishOptions);

@@ -120,7 +120,7 @@ export async function selectXhsCollection(page, data) {
     });
   });
 
-  const matched = matchCollectionOption(options, targetName);
+  const matched = matchCollectionOption(options, targetName, "小红书");
   if (!matched.ok) {
     // 关闭弹窗，避免后续失败截图遮挡主表单
     await page.keyboard.press("Escape").catch(() => {});

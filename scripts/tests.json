@@ -103,6 +103,11 @@
       "description": "抖音数据中心「总览看板」接口验证脚本（正式采集层的可行性探针）"
     },
     {
+      "name": "dy-collection",
+      "file": "scripts/test-dy-collection.js",
+      "description": "抖音合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"
+    },
+    {
       "name": "dy-description",
       "file": "scripts/test-dy-description.js",
       "description": "验证抖音简介填写逻辑（2026-11-01 用户反馈：Windows 下简介无限叠加）："
