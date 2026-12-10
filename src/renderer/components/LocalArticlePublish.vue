@@ -242,7 +242,9 @@ import {
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
 import {
+  hasWordContentConflict,
   isSupportedArticlePlatform,
+  isWordArticleFile,
   resolveArticleUploadUrl,
   validateXhsArticleTitle,
   formatMarkdownImageInsert,
@@ -399,6 +401,25 @@ export default {
     async selectArticleFile() {
       const path = await ipcRenderer.invoke("dialog:openArticleFile");
       if (!path) return;
+      if (
+        isWordArticleFile(path) &&
+        String(this.form.content || "").trim()
+      ) {
+        try {
+          await this.$confirm(
+            "当前正文框已有内容，导入 .docx 文档需清空正文框，是否清空并使用所选文档？",
+            "提示",
+            {
+              confirmButtonText: "清空并使用文档",
+              cancelButtonText: "取消",
+              type: "warning",
+            }
+          );
+          this.form.content = "";
+        } catch (_err) {
+          return;
+        }
+      }
       this.articleFilePath = path;
       if (!this.form.title || !this.form.title.trim()) {
         this.form.title = fileStem(path);
@@ -743,6 +764,25 @@ export default {
         platforms.some((p) => String(p.pt || "").trim() === "掘金")
       ) {
         this.$message.warning("掘金暂不支持草稿模式，请取消勾选掘金或关闭保存草稿");
+        return;
+      }
+      if (
+        isWordArticleFile(this.articleFilePath) &&
+        platforms.some((p) => String(p.pt || "").trim() === "掘金")
+      ) {
+        this.$message.warning("掘金文章仅支持 .md / .txt 文件，.docx 请仅选择小红书账号");
+        return;
+      }
+      if (
+        hasWordContentConflict(
+          platforms.map((p) => p.pt),
+          this.form.content,
+          this.articleFilePath
+        )
+      ) {
+        this.$message.warning(
+          "当前同时填写了正文和 .docx 文档，请先返回清空正文框或清除所选文档后再提交"
+        );
         return;
       }
       if (platforms.some((p) => String(p.pt || "").trim() === "小红书")) {

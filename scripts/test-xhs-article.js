@@ -21,6 +21,7 @@ const {
   getFileExtension,
   isSupportedArticleFileExt,
   isWordArticleFile,
+  hasWordContentConflict,
   stripLeadingMarkdownH1,
   parseArticleBlocks,
   validateLocalArticleImages,
@@ -242,6 +243,24 @@ const ptCfgSrc = fs.readFileSync(
 assert.match(
   ptCfgSrc,
   /articleUpload:\s*"https:\/\/creator\.xiaohongshu\.com\/publish\/publish\?from=menu&target=article"/
+);
+
+// 5. .docx 与正文框混用冲突拦截断言
+assert.strictEqual(
+  hasWordContentConflict(["小红书"], "已有正文", "C:/docs/post.docx"),
+  true
+);
+assert.strictEqual(
+  hasWordContentConflict(["掘金"], "已有正文", "C:/docs/post.docx"),
+  false
+);
+assert.strictEqual(
+  hasWordContentConflict(["小红书"], "   ", "C:/docs/post.docx"),
+  false
+);
+assert.strictEqual(
+  hasWordContentConflict(["小红书"], "已有正文", "C:/docs/post.md"),
+  false
 );
 
 console.log("test-xhs-article passed");

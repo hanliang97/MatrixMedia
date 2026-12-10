@@ -42,6 +42,16 @@ export function isWordArticleFile(filePath) {
   return getFileExtension(filePath) === ".docx";
 }
 
+export function hasWordContentConflict(platforms, content, filePath) {
+  const list = Array.isArray(platforms) ? platforms : [platforms];
+  const hasXhs = list.some((p) => String(p || "").trim() === "小红书");
+  return (
+    hasXhs &&
+    Boolean(String(content || "").trim()) &&
+    isWordArticleFile(filePath)
+  );
+}
+
 export function stripLeadingMarkdownH1(rawText) {
   const normalized = String(rawText || "").replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
