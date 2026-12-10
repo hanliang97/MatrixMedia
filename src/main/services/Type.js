@@ -1,10 +1,11 @@
-import { dy, bjh, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
+import { dy, dyImage, bjh, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
 import zt from "./zt";
 
 
 export default {
   // 上传
   抖音: dy,
+  抖音图文: dyImage,
   百家号: bjh,
   哔哩哔哩: blbl,
   视频号: sph,

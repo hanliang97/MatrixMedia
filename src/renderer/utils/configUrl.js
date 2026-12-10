@@ -9,6 +9,7 @@ export default {
   抖音: {
     index: "https://creator.douyin.com/creator-micro/home",
     upload: "https://creator.douyin.com/creator-micro/content/post/video?enter_from=publish_page",
+    imageUpload: "https://creator.douyin.com/creator-micro/content/post/image?enter_from=publish_page",
     useragent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
     listIndex: "https://creator.douyin.com/creator-micro/content/manage",
   },

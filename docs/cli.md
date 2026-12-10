@@ -235,6 +235,28 @@ electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" -
 | `--summary`               | 可选摘要，不传则由掘金自动生成                                                       |
 | `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                           |
 
+## 发布图文（抖音）
+
+抖音图文发布复用 GUI 中已登录的抖音账号会话，支持多张本地图片（1–35 张）按入参顺序上传，并支持 `--draft`（暂存离开）与正式发布。
+
+```bash
+electron . cli publish-image -p dy --phone 13800138000 -t "图文标题" -i ./1.png -i ./2.png --draft
+electron . cli publish-image -p dy --phone 13800138000 -t "图文标题" --images "./1.png,./2.png" -d "作品描述" --tags "日常 分享"
+```
+
+### 参数摘要
+
+| 参数 | 说明 |
+| --- | --- |
+| `-p` / `--platform` | 发布平台：`dy` / `douyin` / `抖音` |
+| `--phone` / `--partition` | 会话分区，与 GUI 抖音账号一致 |
+| `-i` / `--image` | 本地图片路径（可重复传入以保持上传顺序，支持 `.png/.jpg/.jpeg/.webp`） |
+| `--images` | 逗号或分号分隔的多个图片路径（可与 `-i` 混用） |
+| `-t` / `--title` | 图文标题（必填，上限 20 字） |
+| `-d` / `--description` | 图文描述（可选，上限 1000 字） |
+| `--tags` | 话题标签（可选，空格或逗号分隔） |
+| `--draft` | 点击「暂存离开」保存草稿，不公开发布 |
+
 ## 构建命令
 
 - `yarn build`：Windows x64 NSIS
