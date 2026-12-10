@@ -16,6 +16,7 @@ const {
   deriveAccountKeyFromName,
   recordGroupOf,
   recordAccountNameOf,
+  accountDisplayLabel,
   recordAccountKeyOf,
   buildAccountPartitionOf,
   accountLoginFlagNameOf,
@@ -106,5 +107,24 @@ assert.deepStrictEqual(orderMap, { 宠物: 0, 喵呼: 1 });
 assert.strictEqual(recordGroupOf(null), "");
 assert.strictEqual(recordAccountKeyOf(undefined), "");
 assert.strictEqual(buildAccountPartitionOf({}, "抖音"), "persist:抖音");
+
+/* ── 展示名：同分组多同平台账号时要带上账号名 ── */
+// 账号名等于分组名 / 为空：只显示平台（与改动前一致）
+assert.strictEqual(accountDisplayLabel({ pt: "抖音", phone: "宠物", accountName: "宠物" }), "抖音");
+assert.strictEqual(accountDisplayLabel({ pt: "抖音", phone: "宠物" }), "抖音");
+// 老数据：只有 phone「分组-账号名」
+assert.strictEqual(
+  accountDisplayLabel({ pt: "抖音", phone: "宠物-旺财", accountName: "旺财" }),
+  "抖音-旺财"
+);
+// 老数据：只有 phone「分组-账号名」
+assert.strictEqual(accountDisplayLabel({ pt: "抖音", phone: "宠物-旺财" }), "抖音-旺财");
+// 默认账号名「抖音-1」已带平台，不重复拼
+assert.strictEqual(
+  accountDisplayLabel({ pt: "抖音", phone: "宠物-抖音-1", accountName: "抖音-1" }),
+  "抖音-1"
+);
+// 缺 pt 时从记录里取
+assert.strictEqual(accountDisplayLabel({ pt: "哔哩哔哩", phone: "倩姐大号-小号", accountName: "小号" }), "哔哩哔哩-小号");
 
 console.log("test-account-identity: 全部通过");

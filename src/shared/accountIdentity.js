@@ -87,6 +87,25 @@ export function recordAccountNameOf(recordOrPhone) {
 }
 
 /**
+ * 侧边栏 / 作品管理里展示的「平台 + 账号名」。
+ * 同一分组可放多个同平台账号，只显示平台名时分不清是哪个账号：
+ *   - 账号名为空或等于分组名（每组每平台只有一个账号的常见情况）→ 只显示平台名
+ *   - 账号名已带平台前缀（默认名「抖音-1」）→ 直接显示账号名
+ *   - 其余 → 「平台-账号名」，如「抖音-旺财」
+ * @param {object|string} recordOrPhone
+ * @param {string} [pt]
+ * @returns {string}
+ */
+export function accountDisplayLabel(recordOrPhone, pt) {
+  const platform = String(pt || (recordOrPhone && recordOrPhone.pt) || "").trim();
+  const name = recordAccountNameOf(recordOrPhone);
+  if (!name || name === platform || name === recordGroupOf(recordOrPhone)) {
+    return platform;
+  }
+  return name.startsWith(`${platform}-`) ? name : `${platform}-${name}`;
+}
+
+/**
  * 取账号登录主键（partition 键）。
  * 记录缺 accountKey 时回退 phone "-" 前缀 —— 与历史 partition 规则一致，
  * 保证未迁移记录的登录态不迁移、不丢。

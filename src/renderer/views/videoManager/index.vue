@@ -68,7 +68,9 @@
                   :key="si"
                   class="progress-row"
                 >
-                  <span class="pt-name">{{ sub.pt }}</span>
+                  <span class="pt-name" :title="accountDisplayLabel(sub)">{{
+                    accountDisplayLabel(sub)
+                  }}</span>
                   <div class="progress-detail">
                     <span class="progress-count"
                       >重发 {{ normalizeCount(sub.republishCount) }} 次</span
@@ -227,6 +229,7 @@ import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
+  accountDisplayLabel,
   buildAccountPartitionOf,
   recordAccountKeyOf,
   recordGroupOf,
@@ -293,6 +296,7 @@ export default {
     this.stopActiveWindowPolling();
   },
   methods: {
+    accountDisplayLabel,
     startActiveWindowPolling() {
       this.refreshActivePublishWindows();
       if (this._activeWindowTimer) return;
@@ -1359,9 +1363,13 @@ export default {
 
 .pt-name {
   cursor: pointer;
-  flex: 1;
-  min-width: 68px;
-  word-break: break-all;
+  /* 带账号名后可能较长：限宽省略，完整内容放在 title 里 */
+  flex: 0 0 auto;
+  max-width: 180px;
+  margin-right: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fail {

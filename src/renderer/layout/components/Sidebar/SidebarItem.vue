@@ -61,8 +61,9 @@
               v-else-if="child.meta && child.meta.icon"
               :icon-class="child.meta.icon"
             />
+            <!-- 账号项（带 group）拼上账号名；数据统计等按「分组×平台」共享的菜单仍只显示平台 -->
             <span v-if="child.meta && child.meta.title">{{
-              child.meta.title
+              child.meta.group ? accountDisplayLabel(child.meta) : child.meta.title
             }}</span>
           </el-menu-item>
         </router-link>
@@ -72,6 +73,8 @@
 </template>
 
 <script>
+import { accountDisplayLabel } from "../../../../shared/accountIdentity.js";
+
 const PT_ICON_STEM = {
   抖音: "dy",
   视频号: "sph",
@@ -109,6 +112,9 @@ export default {
     isSidebarLeaf() {
       return Boolean(this.item.meta && this.item.meta.sidebarLeaf);
     },
+  },
+  methods: {
+    accountDisplayLabel,
   },
   created() {
     try {
