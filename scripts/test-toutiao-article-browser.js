@@ -1,0 +1,52 @@
+// 本地浏览器夹具；按实页的标题框、占位 widget、工具栏及导入面板结构测试，绝不连头条。
+require('@babel/register')({ presets: [['@babel/preset-env', { targets: { node: '20' }, modules: 'commonjs' }]] });
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const puppeteer = require('puppeteer-core');
+const publish = require('../src/main/services/upLoad/ttArticle').default;
+
+async function run() {
+  const browser = await puppeteer.launch({ executablePath: process.env.TT_TEST_CHROME, headless: 'new' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-import-'));
+  const file = path.join(dir, '文章.txt');
+  const cases = [
+    { title: '文'.repeat(30), counter: 30, ok: true },
+    { title: 'Sample2026' + '文'.repeat(25), counter: 30, ok: true },
+    { title: '文'.repeat(31), counter: 31, ok: false },
+    { title: '文'.repeat(31), ok: false }, // 没有平台计数时保守校验
+    { title: '默认封面晚于草稿保存', coverDelay: true, ok: true },
+    { title: '保存失败稿件', saveFailed: true, ok: false },
+    { title: '测试', existing: '请输入正文', ok: false }, // 同样的文字，真正的用户段落不可覆盖
+    { title: '测试', existing: '<img alt="原草稿图片">', ok: false },
+  ];
+  try {
+    for (const { title, counter, existing, saveFailed, coverDelay, ok } of cases) {
+      fs.writeFileSync(file, title);
+      const page = await browser.newPage();
+      await page.setContent(`<section><div class="editor-title autofit-textarea-wrapper"><textarea placeholder="请输入文章标题（2～30个字）"></textarea></div><span id="count"></span></section>
+        <div class="syl-editor"><div class="ProseMirror" contenteditable="true"><p>${existing || '<span class="syl-placeholder ProseMirror-widget" contenteditable="false">请输入正文</span><br>'}</p></div></div>
+        <input type="file" accept="image/*" onchange="actions.push('wrong-file-input')"><div class="syl-toolbar"><div class="syl-toolbar-tool doc-import static"><div><button class="syl-toolbar-button" onclick="actions.push('import');picker.hidden=false"><svg></svg></button></div></div>
+        <button onclick="actions.push('wrong-tool')">其他工具</button></div>
+        <div hidden id="picker" role="dialog"><strong>文档导入</strong><div class="doc-import-panel"><div class="upload-handler"><button class="doc-import-btn" onclick="actions.push('choose');doc.click()"><span>选择文档</span></button><input id="doc" type="file" hidden></div></div></div>
+        <section><label>展示封面</label><div>单图 三图 无封面</div><div id="coverOps"></div><div id="coverError"></div></section>
+        <span id="saveState">草稿将自动保存</span><button onclick="if(saveState.textContent!=='草稿已保存')return;actions.push('preview');if(${!!coverDelay} && !coverOps.textContent){coverError.textContent='请完成封面图设置';setTimeout(()=>{coverError.textContent='';coverOps.textContent='编辑 替换'},650);return}submitBtn.hidden=false">预览并发布</button>
+        <button id="submitBtn" hidden onclick="actions.push('confirm');result.textContent='提交成功'">确认发布</button><span role="status" id="result"></span>
+        <script>window.actions=[];doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=await doc.files[0].text();count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').textContent='测试正文';picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
+      let receipt;
+      await publish(page, {data:{articleFilePath:file}}, null, {reply: (_, value) => { receipt=value; }});
+      assert.equal(receipt.status, ok, receipt.message);
+      assert.deepEqual(await page.evaluate(()=>window.actions), existing ? [] : coverDelay ? ['import','upload','preview','preview','confirm'] : ok ? ['import','upload','preview','confirm'] : ['import','upload']);
+      if (!existing) assert.equal(receipt.title, title);
+      if (!ok) assert.match(receipt.message, existing ? /避免覆盖草稿/ : saveFailed ? /Word 已导入.*保存失败/ : /超过 30 字/);
+      await page.close();
+    }
+    console.log(`PASS: ${cases.length} 个头条文章导入浏览器回归场景`);
+  } finally {
+    await browser.close();
+    fs.rmSync(file, {force:true});
+    fs.rmdirSync(dir);
+  }
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

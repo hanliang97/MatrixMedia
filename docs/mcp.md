@@ -60,7 +60,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
-| `publish_article` | `cli publish-article ...` | 发布掘金文章（后台任务，需已登录掘金账号）     |
+| `publish_article` | `cli publish-article ...` | 发布掘金文章或头条 Word 文章（需已登录对应账号）     |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -170,17 +170,19 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | 参数        | 必填   | 说明                   |
 | ----------- | ------ | ---------------------- |
-| `platform`  | 是     | 目前仅支持 `juejin`    |
-| `phone`     | 是     | 已登录掘金账号手机号   |
-| `title`     | 是     | 文章标题               |
-| `content`   | 二选一 | 正文内容               |
-| `file`      | 二选一 | Markdown 文件路径      |
+| `platform`  | 是     | `juejin` 或 `tt`（头条） |
+| `phone`     | 是     | 已登录目标平台账号手机号 |
+| `title`     | 掘金必填 | 文章标题；头条从文档读取，最多 30 字 |
+| `content`   | 掘金二选一 | 正文内容；头条不传 |
+| `file`      | 是（头条） | 掘金 Markdown 文件；头条 `.docx/.pdf/.txt`，最大 15 MB |
 | `cover`     | 否     | 封面图片路径           |
 | `category`  | 否     | 分类                   |
 | `tags`      | 否     | 标签                   |
 | `summary`   | 否     | 摘要                   |
 | `publishAt` | 否     | 定时发布时间           |
 | `show`      | 否     | 是否显示底层浏览器窗口 |
+
+头条示例：`{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx"}`。头条不支持掘金元数据、定时或草稿选项；点击确认后结果不明返回 `publish_abnormal`，请先核对后台。
 
 ## 登录说明
 

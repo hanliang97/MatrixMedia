@@ -9,7 +9,14 @@
       @close="handleMetaClose"
     >
       <el-form label-width="96px" class="meta-form">
-        <el-form-item label="文章标题">
+        <el-form-item label="发布平台">
+          <el-radio-group v-model="articlePlatform" @change="onArticlePlatformChange">
+            <el-radio-button label="掘金">掘金 Markdown</el-radio-button>
+            <el-radio-button label="头条">头条 Word 导入</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-alert v-if="articlePlatform === '头条'" type="info" :closable="false" title="选择 .docx / .pdf / .txt 导入；头条会自动填入标题和正文，标题最多 30 字。" />
+        <el-form-item v-if="articlePlatform !== '头条'" label="文章标题">
           <div class="ai-field-row">
             <el-input v-model="form.title" placeholder="请输入文章标题" />
             <ai-generate-button
@@ -20,7 +27,7 @@
             />
           </div>
         </el-form-item>
-        <el-form-item label="正文">
+        <el-form-item v-if="articlePlatform !== '头条'" label="正文">
           <div class="ai-field-row">
             <el-input
               v-model="form.content"
@@ -38,22 +45,21 @@
         </el-form-item>
         <el-form-item label="文章文件">
           <el-button size="mini" @click="selectArticleFile"
-            >选择 .md/.txt 文件</el-button
-          >
+            >{{ articlePlatform === '头条' ? '选择 .docx/.pdf/.txt 文档' : '选择 .md/.txt 文件' }}</el-button>
           <span v-if="articleFilePath" class="file-name">{{
             articleFileName
           }}</span>
         </el-form-item>
-        <el-form-item label="封面图片">
+        <el-form-item v-if="articlePlatform !== '头条'" label="封面图片">
           <el-button size="mini" @click="selectCoverImage"
             >选择封面图片</el-button
           >
           <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
         </el-form-item>
-        <el-form-item label="分类">
+        <el-form-item v-if="articlePlatform !== '头条'" label="分类">
           <el-input v-model="form.category" placeholder="默认 前端" />
         </el-form-item>
-        <el-form-item label="标签">
+        <el-form-item v-if="articlePlatform !== '头条'" label="标签">
           <div class="ai-field-row">
             <el-select
               v-model="tags"
@@ -73,7 +79,7 @@
             />
           </div>
         </el-form-item>
-        <el-form-item label="摘要">
+        <el-form-item v-if="articlePlatform !== '头条'" label="摘要">
           <el-input
             v-model="form.summary"
             type="textarea"
@@ -81,14 +87,14 @@
             placeholder="选填"
           />
         </el-form-item>
-        <el-form-item label="定时发布">
+        <el-form-item v-if="articlePlatform !== '头条'" label="定时发布">
           <el-switch
             v-model="scheduledPublish"
             active-text="定时"
             inactive-text="立即"
           />
         </el-form-item>
-        <el-form-item v-if="scheduledPublish" label="发布时间">
+        <el-form-item v-if="scheduledPublish && articlePlatform !== '头条'" label="发布时间">
           <el-date-picker
             v-model="publishAt"
             type="datetime"
@@ -108,7 +114,7 @@
     </el-dialog>
 
     <el-dialog
-      title="选择掘金账号并发布"
+      title="选择文章发布账号"
       :close-on-click-modal="false"
       :visible.sync="platformVisible"
       :close-on-press-escape="false"
@@ -132,7 +138,7 @@
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">掘金账号选择</el-divider>
+      <el-divider content-position="left">{{ articlePlatform }}账号选择</el-divider>
 
       <el-tree
         v-if="treeData.length > 0"
@@ -170,7 +176,7 @@
       </el-tree>
       <el-empty
         v-if="treeData.length === 0"
-        description="请先添加掘金平台账号"
+        :description="`请先添加${articlePlatform}平台账号`"
       />
 
       <div slot="footer" class="dialog-footer">
@@ -234,6 +240,7 @@ export default {
       metaVisible: false,
       platformVisible: false,
       articleFilePath: "",
+      articlePlatform: "掘金",
       coverPath: "",
       form: {
         title: "",
@@ -318,6 +325,7 @@ export default {
     openRepublish(payload = {}) {
       const sample = payload.sample || {};
       const state = buildArticleRepublishState(sample);
+      this.articlePlatform = sample.pt === "头条" ? "头条" : "掘金";
       this.articleFilePath = state.articleFilePath;
       this.coverPath = state.coverPath;
       this.form = state.form;
@@ -346,11 +354,16 @@ export default {
       return true;
     },
 
+    onArticlePlatformChange() {
+      this.articleFilePath = "";
+      if (this.articlePlatform === "头条") this.scheduledPublish = false;
+      this.loadAccounts();
+    },
     async selectArticleFile() {
-      const path = await ipcRenderer.invoke("dialog:openArticleFile");
+      const path = await ipcRenderer.invoke(this.articlePlatform === "头条" ? "dialog:openToutiaoArticleFile" : "dialog:openArticleFile");
       if (!path) return;
       this.articleFilePath = path;
-      if (!this.form.title || !this.form.title.trim()) {
+      if (this.articlePlatform !== "头条" && (!this.form.title || !this.form.title.trim())) {
         this.form.title = fileStem(path);
       }
     },
@@ -363,18 +376,18 @@ export default {
     },
 
     buildArticlePayload() {
-      const title = this.form.title.trim();
+      const title = this.articlePlatform === "头条" ? this.articleFileName : this.form.title.trim();
       return {
         bookName: title,
         textType: "article",
         data: {
           title,
-          content: this.form.content,
+          content: this.articlePlatform === "头条" ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
-          coverPath: this.coverPath,
-          category: this.form.category.trim() || "前端",
-          tags: formatTags(this.tags),
-          summary: this.form.summary.trim(),
+          coverPath: this.articlePlatform === "头条" ? "" : this.coverPath,
+          category: this.articlePlatform === "头条" ? "" : this.form.category.trim() || "前端",
+          tags: this.articlePlatform === "头条" ? "" : formatTags(this.tags),
+          summary: this.articlePlatform === "头条" ? "" : this.form.summary.trim(),
         },
         textOtherName: title,
         selectedFile: fileBaseName(this.articleFilePath),
@@ -382,15 +395,13 @@ export default {
     },
 
     validateArticleMeta() {
-      if (!this.form.title || !this.form.title.trim()) {
-        return "请填写文章标题";
+      if (this.articlePlatform === "头条") {
+        if (!this.articleFilePath) return "请选择头条文章文档";
+        if (this.scheduledPublish) return "头条 Word 文章暂不支持定时发布";
+        return "";
       }
-      if (
-        (!this.form.content || !this.form.content.trim()) &&
-        !this.articleFilePath
-      ) {
-        return "请填写正文或选择文章文件";
-      }
+      if (!this.form.title || !this.form.title.trim()) return "请填写文章标题";
+      if ((!this.form.content || !this.form.content.trim()) && !this.articleFilePath) return "请填写正文或选择文章文件";
       return this.validatePublishAt();
     },
 
@@ -434,6 +445,7 @@ export default {
 
     resetState() {
       this.articleFilePath = "";
+      this.articlePlatform = "掘金";
       this.coverPath = "";
       this.form = {
         title: "",
@@ -471,7 +483,7 @@ export default {
               (child) =>
                 child &&
                 child.meta &&
-                String(child.meta.pt || "").trim() === "掘金"
+                String(child.meta.pt || "").trim() === this.articlePlatform
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
@@ -637,7 +649,7 @@ export default {
         accountKey: p.accountKey,
         partition,
         url: this.ptConfig[p.pt].listIndex,
-        uploadUrl: this.ptConfig[p.pt].upload,
+        uploadUrl: p.pt === "头条" ? this.ptConfig[p.pt].articleUpload : this.ptConfig[p.pt].upload,
         date: currentDate,
         publishMode: "publish",
         publishAttemptCount: 1,
@@ -659,10 +671,10 @@ export default {
       }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
       const platforms = checked.filter(
-        (item) => item.url && String(item.pt || "").trim() === "掘金"
+        (item) => item.url && String(item.pt || "").trim() === this.articlePlatform
       );
       if (platforms.length === 0) {
-        this.$message.warning("请选择掘金账号");
+        this.$message.warning(`请选择${this.articlePlatform}账号`);
         return;
       }
 
@@ -705,7 +717,7 @@ export default {
           taskId,
           ...article,
           publishMode: "publish",
-          url: this.ptConfig[p.pt].upload,
+          url: p.pt === "头条" ? this.ptConfig[p.pt].articleUpload : this.ptConfig[p.pt].upload,
           show: shouldShow,
           closeWindowAfterPublish: shouldCloseWindowAfterPublish,
           useragent: this.ptConfig[p.pt].useragent,
@@ -760,8 +772,8 @@ export default {
         ipcRenderer.send("scheduledPublish:refresh");
       }
       const successMessage = this.scheduledPublish
-        ? `已创建 ${platforms.length} 个掘金账号定时发布任务`
-        : `已提交 ${platforms.length} 个掘金账号发布`;
+        ? `已创建 ${platforms.length} 个${this.articlePlatform}账号定时发布任务`
+        : `已提交 ${platforms.length} 个${this.articlePlatform}账号发布`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();

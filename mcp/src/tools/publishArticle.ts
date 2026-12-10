@@ -1,10 +1,6 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-export function derivePartition(phone: string): string {
-  return `persist:${phone}掘金`;
-}
-
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
     return null;
@@ -39,30 +35,30 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金文章，需要已登录掘金账号。账号会通过 phone 自动推导 session partition。',
+  description: '发布掘金文章或导入头条 Word 文章。头条从文档导入标题和正文，标题最多 30 字；会先预览并在确认页发布。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin'],
-        description: '目标平台，目前仅支持 juejin。',
+        enum: ['juejin', 'tt'],
+        description: '目标平台：juejin 或 tt。头条使用 .docx/.pdf/.txt 文档。',
       },
       phone: {
         type: 'string',
-        description: '已登录掘金账号的手机号，用于推导 session partition。',
+        description: '目标平台已登录账号的手机号，用于推导 session partition。',
       },
       title: {
         type: 'string',
-        description: '文章标题。',
+        description: '文章标题。掘金必填；头条从文档导入，不能超过 30 字。',
       },
       content: {
         type: 'string',
-        description: '文章正文内容。content 和 file 至少提供一个。',
+        description: '文章正文内容。掘金使用；头条从 Word 文档自动导入。',
       },
       file: {
         type: 'string',
-        description: '文章 Markdown 文件路径。content 和 file 至少提供一个。',
+        description: '文章文件路径。掘金支持 Markdown；头条支持 .docx/.pdf/.txt（最大 15 MB）。',
       },
       cover: {
         type: 'string',
@@ -89,13 +85,14 @@ export const publishArticleTool: Tool = {
         description: '如果为 true，显示底层浏览器窗口。',
       },
     },
-    required: ['platform', 'phone', 'title'],
+    additionalProperties: false,
+    required: ['platform', 'phone'],
   },
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin') {
-    throw new Error('platform must be juejin');
+  if (args.platform !== 'juejin' && args.platform !== 'tt') {
+    throw new Error('platform must be juejin or tt');
   }
 
   const phone = getNonEmptyString(args.phone);
@@ -104,13 +101,15 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   }
 
   const title = getNonEmptyString(args.title);
-  if (title === null) {
-    throw new Error('title must be non-empty string');
-  }
-
   const content = getNonEmptyString(args.content);
   const file = getNonEmptyString(args.file);
-  if (content === null && file === null) {
+  if (args.platform === 'juejin' && title === null) throw new Error('title must be non-empty string');
+  if (args.platform === 'tt') {
+    for (const key of ['title', 'content', 'cover', 'category', 'tags', 'summary', 'publishAt', 'draft']) {
+      if (args[key] != null) throw new Error(`头条文档导入不接受 ${key}`);
+    }
+    if (file === null || !/\.(docx|pdf|txt)$/i.test(file)) throw new Error('头条 file 必须是 .docx、.pdf 或 .txt');
+  } else if (content === null && file === null) {
     throw new Error('content or file must be non-empty string');
   }
 
@@ -123,18 +122,16 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const cliArgs: string[] = [
     'publish-article',
     '-p',
-    'juejin',
-    '-t',
-    title,
-    '--partition',
-    derivePartition(phone),
+    args.platform,
+    ...(title !== null ? ['-t', title] : []),
+    '--phone', phone,
     ...(content !== null ? ['--content', content] : []),
     ...(file !== null ? ['--file', file] : []),
-    ...(cover !== null ? ['--cover', cover] : []),
-    ...(category !== null ? ['--category', category] : []),
-    ...(tags !== null ? ['--tags', tags] : []),
-    ...(summary !== null ? ['--summary', summary] : []),
-    ...(publishAt !== null ? ['--publish-at', publishAt] : []),
+    ...(args.platform === 'juejin' && cover !== null ? ['--cover', cover] : []),
+    ...(args.platform === 'juejin' && category !== null ? ['--category', category] : []),
+    ...(args.platform === 'juejin' && tags !== null ? ['--tags', tags] : []),
+    ...(args.platform === 'juejin' && summary !== null ? ['--summary', summary] : []),
+    ...(args.platform === 'juejin' && publishAt !== null ? ['--publish-at', publishAt] : []),
     ...(args.show === true ? ['--show'] : []),
   ];
 
@@ -161,9 +158,14 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
 
     return JSON.stringify({
       status: 'success',
+      ...(lastJson.publishVerified === true && typeof lastJson.publishWorkUrl === 'string' ? { publishVerified:true, publishWorkUrl:lastJson.publishWorkUrl } : {}),
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
       message: getCliMessage(result, '文章发布成功'),
     });
+  }
+
+  if (result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
+    return JSON.stringify({ status: result.lastJson.resultStatus, id: result.lastJson.id, message: result.lastJson.message });
   }
 
   if (result.exitCode === 5) {

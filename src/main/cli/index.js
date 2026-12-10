@@ -1,5 +1,7 @@
 "use strict";
 
+import { validateToutiaoArticleFile } from "../services/toutiaoArticleFile.js";
+import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import path from "path";
 import fs from "fs";
 import xlsx from "xlsx";
@@ -720,15 +722,19 @@ export async function runCliMain(argv = process.argv) {
 
     const resolvedArticleFile = v.file ? path.resolve(v.file) : "";
     const resolvedCover = v.cover ? path.resolve(v.cover) : "";
+    if (v.platform === "头条") {
+      const doc = validateToutiaoArticleFile(resolvedArticleFile);
+      if (!doc.ok) { console.error(doc.message); return 2; }
+    }
     // partition 按账号记录的 accountKey 规整（新分组模型，见 accountLookup）
     v.partition = resolveTaskPartition({
       partition: v.partition,
       phone: v.phone,
       pt: v.platform,
     });
-    const title = String(v.title).trim();
-    const category = String(v.category || "前端").trim() || "前端";
-    const tags = String(v.tags || "前端 Electron").trim() || "前端 Electron";
+    const title = v.platform === "头条" ? path.basename(resolvedArticleFile) : String(v.title).trim();
+    const category = v.platform === "头条" ? "" : String(v.category || "前端").trim() || "前端";
+    const tags = v.platform === "头条" ? "" : String(v.tags || "前端 Electron").trim() || "前端 Electron";
     const summary = String(v.summary || "");
     const content = String(v.content || "");
     const selectedFile = articleFileName(resolvedArticleFile);
@@ -749,7 +755,7 @@ export async function runCliMain(argv = process.argv) {
       },
       textOtherName: title,
       selectedFile,
-      url: cfg.upload,
+      url: v.platform === "头条" ? cfg.articleUpload : cfg.upload,
       show: v.show,
       mmCliSuppressWindow: true,
       closeWindowAfterPublish: true,
@@ -779,7 +785,7 @@ export async function runCliMain(argv = process.argv) {
       phone,
       partition: v.partition,
       url: cfg.listIndex,
-      uploadUrl: cfg.upload,
+      uploadUrl: v.platform === "头条" ? cfg.articleUpload : cfg.upload,
       date: recordDate,
       publishAttemptCount: 1,
       republishCount: 0,
@@ -855,7 +861,8 @@ export async function runCliMain(argv = process.argv) {
     taskPayload.recordDate = recordDate;
     taskPayload.selectedFile = selectedFile;
 
-    const updateRecord = (status, message) => {
+    let importedArticleTitle = "";
+    const updateRecord = (status, message, verified = {}) => {
       if (!recordId) return;
       try {
         changeData({
@@ -864,6 +871,8 @@ export async function runCliMain(argv = process.argv) {
           item: {
             id: recordId,
             date: recordDate,
+            ...(importedArticleTitle ? { bt: importedArticleTitle, bookName: importedArticleTitle, textOtherName: importedArticleTitle } : {}),
+            ...verified,
             publishStatus: status,
             publishSuccessCount: status === "success" ? 1 : 0,
             publishFailCount:
@@ -915,6 +924,7 @@ export async function runCliMain(argv = process.argv) {
 
           const transport = {
             reply(channel, payload) {
+              if (payload && payload.title) importedArticleTitle = String(payload.title);
               if (channel === "puppeteerFile-done") {
                 if (
                   payload &&
@@ -939,22 +949,27 @@ export async function runCliMain(argv = process.argv) {
                   finish(6);
                   return;
                 }
-                const ok = payload && payload.status === true;
+                const completion = resolvePublishCompletion(payload);
+                const ok = completion.exitCode === 0;
+                const verified = payload && payload.publishVerified && payload.publishWorkUrl
+                  ? { publishVerified:true, publishWorkUrl:payload.publishWorkUrl } : {};
                 console.log(
                   JSON.stringify({
                     channel,
                     status: ok,
-                    resultStatus: ok ? "success" : "failed",
+                    resultStatus: completion.status,
+                    ...verified,
                     id: recordId ?? null,
                     message: payload && payload.message,
                   })
                 );
                 updateRecord(
-                  ok ? "success" : "failed",
+                  completion.recordStatus,
                   (payload && payload.message) ||
-                    (ok ? "文章发布成功" : "文章发布失败")
+                    (ok ? "文章发布成功" : "文章发布失败"),
+                  verified
                 );
-                finish(ok ? 0 : 3);
+                finish(completion.exitCode);
               } else if (channel === "puppeteer-noLogin") {
                 if (
                   payload &&

@@ -7,6 +7,7 @@ import pie from "puppeteer-in-electron";
 import { installSameSitePopupPolicy } from "./windowNavigationGuard.js";
 import path from "path";
 import fs from "fs";
+import publishToutiaoArticle from "./upLoad/ttArticle.js";
 import Type from "./Type";
 import { UPLOAD_WINDOW_AUTO_CLOSE_MS } from "./upLoad/uploadTimeouts.js";
 import { skipCloseConfirmation } from "./upLoad/closeWindow.js";
@@ -364,6 +365,13 @@ function isExpectedPublishUrl(data, currentUrl) {
       );
     }
   }
+  if (data && data.pt === "头条" && data.textType === "article") {
+    try {
+      const current = new URL(currentUrl);
+      const expected = new URL(data.url);
+      return current.origin === expected.origin && current.pathname === expected.pathname;
+    } catch (_) { return false; }
+  }
   // 百家号上传页 baidu 经常追加/重排 query（app_id、登录态参数等），strict === 会一直
   // 走 URL 不匹配的重试关窗分支，导致 bjh handler 一次都进不去、日志也不会出现。
   // 改成 origin + /builder/rc/edit 前缀匹配。
@@ -494,7 +502,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       return;
     }
   }
-  const maxRetries = getPublishAttemptLimit(data, 5);
+  const maxRetries = data.pt === "头条" && data.textType === "article" ? 1 : getPublishAttemptLimit(data, 5);
   let currentAttempt = 0;
   let finished = false;
   let activeBrowser = null;
@@ -1291,7 +1299,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           const currentUrl = page.url();
           if (isExpectedPublishUrl(data, currentUrl)) {
-            const action = Type[data.pt];
+            const action = data.pt === "头条" && data.textType === "article" ? publishToutiaoArticle : Type[data.pt];
             if (typeof action !== "function") {
               // pt 没注册处理器属于配置/调用方错误，重试 5 次也变不出来 handler，
               // 反而会反复打开同一个 URL，触发站点重复登录（典型例子：账号管理

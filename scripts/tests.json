@@ -371,6 +371,11 @@
       "description": "主题 token 纯函数：resolveTheme（system 跟随/手动覆盖/非法值回退 dark）、外观偏好归一化与默认值、mm-appearance 存储读写、三态循环"
     },
     {
+      "name": "toutiao-article",
+      "file": "scripts/test-toutiao-article.js",
+      "description": "验证头条文章文档类型、存在性和 15 MB 上限"
+    },
+    {
       "name": "toutiao-stats",
       "file": "scripts/test-toutiao-stats.js",
       "description": "验证头条作品列表采集行为（dataStats/adapters.js → ADAPTERS.头条.collectScript）："
