@@ -109,6 +109,16 @@ export function parsePublishImageArgs(subArgv) {
       out.show = true;
     } else if (a === "--no-close-window") {
       out.closeWindowAfterPublish = false;
+    } else if (a === "--no-download") {
+      return {
+        ok: false,
+        error: "快手图文发布页不支持「禁止下载」选项（--no-download 仅适用于快手视频）",
+      };
+    } else {
+      return {
+        ok: false,
+        error: `publish-image 不支持的参数: ${a}`,
+      };
     }
   }
 

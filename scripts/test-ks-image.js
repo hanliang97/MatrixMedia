@@ -243,6 +243,53 @@ async function run() {
   }
   assert.strictEqual(missingCaught, true);
 
+  // 严格拒绝 --no-download 与未知/视频专用参数，绝不静默放行
+  const noDownloadRes = parsePublishImageArgs([
+    "-p",
+    "ks",
+    "--phone",
+    "1-快手",
+    "-t",
+    "测试标题",
+    "-i",
+    "./1.png",
+    "--no-download",
+  ]);
+  assert.strictEqual(noDownloadRes.ok, false);
+  assert.ok(/不支持「禁止下载」/.test(noDownloadRes.error), noDownloadRes.error);
+
+  for (const badArg of [
+    ["--publish-at", "2026-12-30 10:00:00"],
+    ["--creative-statement", "ai_generated"],
+    ["--cover", "./cover.jpg"],
+    ["--collection", "示例合集"],
+    ["--unknown-flag"],
+  ]) {
+    const res = parsePublishImageArgs([
+      "-p",
+      "ks",
+      "--phone",
+      "1-快手",
+      "-t",
+      "测试标题",
+      "-i",
+      "./1.png",
+      ...badArg,
+    ]);
+    assert.strictEqual(res.ok, false, `预期拒绝参数: ${badArg.join(" ")}`);
+    assert.ok(/不支持的参数/.test(res.error), res.error);
+  }
+
+  // videoManager syncPublishProgress 必须放行 image 回写
+  const vmSrc = fs.readFileSync(
+    path.join(__dirname, "..", "src", "renderer", "views", "videoManager", "index.vue"),
+    "utf8"
+  );
+  assert.match(
+    vmSrc,
+    /syncPublishProgress\s*\(donePayload\)\s*\{[\s\S]{0,160}\["local",\s*"article",\s*"image"\]\.includes\(donePayload\.textType\)/
+  );
+
   console.log("test-ks-image passed");
 }
 
