@@ -33,6 +33,7 @@ const {
   resolveXhsArticlePlan,
   isXhsArticleUploadUrl,
   parseXhsLongDraftCount,
+  resolveXhsArticlePublishTarget,
 } = require("../src/main/services/upLoad/xhsArticle");
 
 const {
@@ -261,6 +262,76 @@ assert.strictEqual(
 assert.strictEqual(
   hasWordContentConflict(["小红书"], "已有正文", "C:/docs/post.md"),
   false
+);
+
+// 6. 第二步发布按钮坐标与状态拦截校验
+assert.deepStrictEqual(resolveXhsArticlePublishTarget(null), {
+  ready: false,
+  reason: "not-found",
+});
+assert.deepStrictEqual(
+  resolveXhsArticlePublishTarget({
+    host: {
+      attrs: {
+        "is-publish": "true",
+        "is-save-draft": "true",
+        "submit-text": "发布",
+        "submit-disabled": "true",
+      },
+      rect: { x: 214, y: 810, width: 680, height: 90 },
+    },
+  }),
+  { ready: false, reason: "submit-disabled" }
+);
+assert.deepStrictEqual(
+  resolveXhsArticlePublishTarget({
+    host: {
+      attrs: {
+        "is-publish": "false",
+        "submit-disabled": "false",
+      },
+      rect: { x: 214, y: 810, width: 680, height: 90 },
+    },
+  }),
+  { ready: false, reason: "not-publish-host" }
+);
+const hostTarget = resolveXhsArticlePublishTarget({
+  host: {
+    attrs: {
+      "is-publish": "true",
+      "is-save-draft": "true",
+      "submit-text": "发布",
+      "submit-disabled": "false",
+      "submit-loading": "false",
+    },
+    rect: { x: 214, y: 810, width: 680, height: 90 },
+  },
+});
+assert.strictEqual(hostTarget.ready, true);
+assert.ok(hostTarget.x > 214 + 680 * 0.56, "双按钮宿主应点击右侧发布区");
+assert.deepStrictEqual(
+  resolveXhsArticlePublishTarget({
+    button: {
+      text: "发布",
+      disabled: false,
+      rect: { x: 500, y: 800, width: 120, height: 40 },
+    },
+  }),
+  { ready: true, kind: "button", x: 560, y: 820 }
+);
+
+// 7. GUI openRepublish 保留草稿模式 & resetState 重置为 false
+const vueSrc = fs.readFileSync(
+  path.join(__dirname, "../src/renderer/components/LocalArticlePublish.vue"),
+  "utf8"
+);
+assert.match(
+  vueSrc,
+  /openRepublish\s*\([\s\S]{0,400}this\.saveAsDraft\s*=\s*sample\.publishMode\s*===\s*"draft"\s*\|\|\s*sample\.publishToDraft\s*===\s*true/
+);
+assert.match(
+  vueSrc,
+  /resetState\s*\(\)\s*\{[\s\S]{0,800}this\.saveAsDraft\s*=\s*false;/
 );
 
 console.log("test-xhs-article passed");

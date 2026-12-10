@@ -376,7 +376,8 @@ export default {
       this.thisShow = false;
       this.closeWindow = true;
       this.scheduledPublish = false;
-      this.saveAsDraft = false;
+      this.saveAsDraft =
+        sample.publishMode === "draft" || sample.publishToDraft === true;
       this.publishAt = "";
       this.republishContext = {
         records: Array.isArray(payload.records) ? payload.records : [],

@@ -3,7 +3,7 @@
 import fs from "fs";
 import path from "path";
 import maybeClosePublishWindow, { skipCloseConfirmation } from "./closeWindow.js";
-import { replyPublishOutcome, replyPublishFailure } from "./publishOutcome.js";
+import { readPageText, readPageUrl, replyPublishOutcome, replyPublishFailure } from "./publishOutcome.js";
 import {
   WAIT_SELECTOR_APPEAR_MS,
   pollPageUntil,
@@ -31,6 +31,63 @@ export function isXhsArticleUploadUrl(currentUrl) {
     url.includes("creator.xiaohongshu.com/publish/publish") &&
     url.includes("target=article")
   );
+}
+
+export function resolveXhsArticlePublishTarget(step2Info) {
+  if (!step2Info || typeof step2Info !== "object") {
+    return { ready: false, reason: "not-found" };
+  }
+  const host = step2Info.host;
+  if (host && typeof host === "object") {
+    const r = host.rect;
+    if (!r || !(r.width > 0) || !(r.height > 0)) {
+      return { ready: false, reason: "missing-box" };
+    }
+    const attrs = host.attrs && typeof host.attrs === "object" ? host.attrs : {};
+    if (attrs["is-publish"] === "false") {
+      return { ready: false, reason: "not-publish-host" };
+    }
+    if (attrs["submit-text"] && !String(attrs["submit-text"]).includes("发布")) {
+      return { ready: false, reason: "not-publish-host" };
+    }
+    if (attrs["submit-disabled"] === "true" || attrs["submit-loading"] === "true") {
+      return { ready: false, reason: "submit-disabled" };
+    }
+    const ratio = attrs["is-save-draft"] === "false" ? 0.5 : 0.75;
+    const rawX = Math.round(r.x + r.width * ratio);
+    const minX =
+      attrs["is-save-draft"] === "false"
+        ? Math.round(r.x + 8)
+        : Math.round(r.x + r.width * 0.56);
+    const maxX = Math.round(r.x + r.width - 8);
+    const x = Math.max(minX, Math.min(maxX, rawX));
+    const y = Math.round(r.y + r.height / 2);
+    return { ready: true, kind: "xhs-publish-btn", x, y };
+  }
+
+  const btn = step2Info.button;
+  if (btn && typeof btn === "object") {
+    const r = btn.rect;
+    const txt = String(btn.text || "").replace(/\s+/g, "").trim();
+    if (
+      !btn.disabled &&
+      r &&
+      r.width > 0 &&
+      r.height > 0 &&
+      (txt === "发布" || txt === "发布笔记")
+    ) {
+      return {
+        ready: true,
+        kind: "button",
+        x: Math.round(r.x + r.width / 2),
+        y: Math.round(r.y + r.height / 2),
+      };
+    }
+    if (btn.disabled) {
+      return { ready: false, reason: "submit-disabled" };
+    }
+  }
+  return { ready: false, reason: "not-found" };
 }
 
 export function parseXhsLongDraftCount(text) {
@@ -518,7 +575,15 @@ async function verifyLongDraftInBox(page, expectedTitle) {
 export default async function (page, data, window, event) {
   let cdp = null;
   try {
-    const plan = resolveXhsArticlePlan(data);
+    let plan;
+    try {
+      plan = resolveXhsArticlePlan(data);
+    } catch (validationErr) {
+      if (validationErr && typeof validationErr === "object") {
+        validationErr.noRetry = true;
+      }
+      throw validationErr;
+    }
     await ensureLandingView(page);
 
     if (plan.mode === "docx") {
@@ -606,20 +671,17 @@ export default async function (page, data, window, event) {
           draftVerified,
         },
         draftVerdictOverride: verdict,
+        closeWindowData: { ...data, closeWindowAfterPublish: true },
         waitMs: 500,
       });
     }
 
-    // 正式发布分支：先点「下一步」进入发布确认流（不回退为草稿）
-    const urlBefore = page.url();
-    const textBefore = await page
-      .evaluate(() => (document.body && document.body.innerText) || "")
-      .catch(() => "");
+    // 正式发布分支：先点「下一步」等待长文渲染封面与发布按钮完全就绪，再紧贴点击前采集判定基线
     const nextClicked = await clickButtonByExactText(page, "下一步");
     if (!nextClicked) {
       throw new Error("未找到小红书长文「下一步」按钮");
     }
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(1500);
 
     const blockHint = await page.evaluate(() => {
       const body = String((document.body && document.body.innerText) || "");
@@ -627,32 +689,62 @@ export default async function (page, data, window, event) {
       return m ? m[0] : "";
     });
     if (blockHint) {
-      throw new Error(`小红书长文校验未通过：${blockHint}`);
+      const err = new Error(`小红书长文校验未通过：${blockHint}`);
+      err.noRetry = true;
+      throw err;
     }
 
-    // 检查是否存在最终发布按钮 / xhs-publish-btn
-    const pubClicked = await page.evaluate(() => {
-      const host = document.querySelector("xhs-publish-btn");
-      if (host) {
-        const r = host.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          return { x: Math.round(r.left + r.width * 0.72), y: Math.round(r.top + r.height / 2) };
+    const readStep2Target = async () => {
+      const info = await page.evaluate(() => {
+        const host = document.querySelector("xhs-publish-btn");
+        if (host) {
+          const r = host.getBoundingClientRect();
+          const attrs = {};
+          for (let i = 0; i < host.attributes.length; i++) {
+            attrs[host.attributes[i].name] = host.attributes[i].value;
+          }
+          return {
+            host: {
+              attrs,
+              rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+            },
+          };
         }
-      }
-      const btn = Array.from(document.querySelectorAll("button")).find((b) => {
-        if (b.disabled) return false;
-        const t = String(b.innerText || "").replace(/\s+/g, "").trim();
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && (t === "发布" || t === "发布笔记");
+        const btn = Array.from(document.querySelectorAll("button")).find((b) => {
+          const t = String(b.innerText || "").replace(/\s+/g, "").trim();
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && (t === "发布" || t === "发布笔记");
+        });
+        if (!btn) return null;
+        const r = btn.getBoundingClientRect();
+        return {
+          button: {
+            text: String(btn.innerText || "").trim(),
+            disabled: Boolean(btn.disabled || btn.getAttribute("aria-disabled") === "true"),
+            rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+          },
+        };
       });
-      if (!btn) return null;
-      const r = btn.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-    });
-    if (!pubClicked) {
-      throw new Error("点击「下一步」后未检测到小红书长文最终发布按钮");
+      return resolveXhsArticlePublishTarget(info);
+    };
+
+    let pubTarget = { ready: false, reason: "not-found" };
+    const step2Deadline = Date.now() + PUBLISH_SIGNAL_TIMEOUT_MS;
+    while (Date.now() < step2Deadline) {
+      pubTarget = await readStep2Target();
+      if (pubTarget.ready) break;
+      await page.waitForTimeout(600);
     }
-    await page.mouse.click(pubClicked.x, pubClicked.y);
+    if (!pubTarget.ready) {
+      throw new Error(
+        `点击「下一步」后小红书长文发布按钮未就绪（原因: ${pubTarget.reason || "未知"}）`
+      );
+    }
+
+    // 紧贴最终点击「发布」前再采集 urlBefore 与含同源 iframe 的 textBefore
+    const urlBefore = readPageUrl(page);
+    const textBefore = await readPageText(page);
+    await page.mouse.click(pubTarget.x, pubTarget.y);
 
     return await replyPublishOutcome({
       page,
@@ -676,6 +768,7 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: getErrMsg(err),
+      extraPayload: err && err.noRetry ? { noRetry: true } : {},
     });
   } finally {
     if (cdp) {

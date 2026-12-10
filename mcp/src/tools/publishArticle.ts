@@ -1,14 +1,6 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-export function derivePartition(
-  phone: string,
-  platform: 'juejin' | 'xhs' = 'juejin'
-): string {
-  const ptName = platform === 'xhs' ? '小红书' : '掘金';
-  return `persist:${phone}${ptName}`;
-}
-
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
     return null;
