@@ -30,6 +30,7 @@ const {
   resolveBlblArticlePlan,
   isBlblArticleUploadUrl,
   isBlblArticleDraftSavedSignal,
+  evaluateBlblPublishDelta,
 } = require("../src/main/services/upLoad/blblArticle");
 
 const {
@@ -232,6 +233,35 @@ const ptCfgSrc = fs.readFileSync(
 assert.match(
   ptCfgSrc,
   /articleUpload\s*:\s*"https:\/\/member\.bilibili\.com\/platform\/upload\/text\/new-edit"/
+);
+
+// 5. iframe 发布前后差量判定：静态原本就有的词汇必须忽略，防止重复发布重试或假成功
+const staticBefore = "请填写标题 正文里提到发布成功和失败字样";
+assert.deepStrictEqual(evaluateBlblPublishDelta(staticBefore, staticBefore), {
+  kind: "none",
+  matched: "",
+});
+assert.deepStrictEqual(
+  evaluateBlblPublishDelta(staticBefore, staticBefore + "\n审核中"),
+  { kind: "success", matched: "审核中" }
+);
+assert.deepStrictEqual(
+  evaluateBlblPublishDelta(staticBefore, staticBefore + "\n包含敏感词"),
+  { kind: "abnormal", matched: "敏感词" }
+);
+
+// 6. GUI openRepublish 保留草稿模式 & resetState 重置为 false
+const vueSrc = fs.readFileSync(
+  path.join(__dirname, "../src/renderer/components/LocalArticlePublish.vue"),
+  "utf8"
+);
+assert.match(
+  vueSrc,
+  /openRepublish\s*\([\s\S]{0,400}this\.saveAsDraft\s*=\s*sample\.publishMode\s*===\s*"draft"\s*\|\|\s*sample\.publishToDraft\s*===\s*true/
+);
+assert.match(
+  vueSrc,
+  /resetState\s*\(\)\s*\{[\s\S]{0,800}this\.saveAsDraft\s*=\s*false;/
 );
 
 console.log("test-blbl-article passed");

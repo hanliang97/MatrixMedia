@@ -3,7 +3,7 @@
 import fs from "fs";
 import path from "path";
 import maybeClosePublishWindow, { skipCloseConfirmation } from "./closeWindow.js";
-import { replyPublishOutcome, replyPublishFailure } from "./publishOutcome.js";
+import { readPageText, replyPublishOutcome, replyPublishFailure } from "./publishOutcome.js";
 import { WAIT_SELECTOR_APPEAR_MS } from "./uploadTimeouts.js";
 import {
   getFileExtension,
@@ -27,6 +27,39 @@ const PUBLISH_BTN_TEXT = "发布";
 const IMAGE_UPLOAD_TIMEOUT_MS = 90000;
 const DRAFT_SIGNAL_TIMEOUT_MS = 20000;
 const PUBLISH_SIGNAL_TIMEOUT_MS = 30000;
+
+export const BLBL_SUCCESS_PHRASES = ["发布成功", "提交成功", "已发布", "审核中"];
+export const BLBL_ABNORMAL_PHRASES = [
+  "请填写",
+  "不能为空",
+  "违规",
+  "敏感词",
+  "上限",
+  "已达上限",
+  "失败",
+];
+
+/**
+ * 对比点击「发布」前后 iframe 文本差量，避免把编辑器原本已存在的静态文案
+ * （或折叠设置区词条）误当成点击后新出现的成功/失败信号（防止重复公开发布）。
+ */
+export function evaluateBlblPublishDelta(textBefore, textAfter) {
+  const before = String(textBefore || "");
+  const after = String(textAfter || "");
+  if (!after) return { kind: "none", matched: "" };
+
+  for (const phrase of BLBL_SUCCESS_PHRASES) {
+    if (after.includes(phrase) && !before.includes(phrase)) {
+      return { kind: "success", matched: phrase };
+    }
+  }
+  for (const phrase of BLBL_ABNORMAL_PHRASES) {
+    if (after.includes(phrase) && !before.includes(phrase)) {
+      return { kind: "abnormal", matched: phrase };
+    }
+  }
+  return { kind: "none", matched: "" };
+}
 
 export function isBlblArticleUploadUrl(currentUrl) {
   const url = String(currentUrl || "");
@@ -408,7 +441,15 @@ async function verifyBlblDraftInBox(page, window, expectedTitle) {
 export default async function (page, data, window, event) {
   let cdp = null;
   try {
-    const plan = resolveBlblArticlePlan(data);
+    let plan;
+    try {
+      plan = resolveBlblArticlePlan(data);
+    } catch (validationErr) {
+      if (validationErr && typeof validationErr === "object") {
+        validationErr.noRetry = true;
+      }
+      throw validationErr;
+    }
     const editorFrame = await waitForSubFrame(
       page,
       BLBL_EDITOR_FRAME_SUBSTR,
@@ -535,7 +576,8 @@ export default async function (page, data, window, event) {
 
     // 正式发布分支（不回退为草稿）
     const urlBefore = page.url();
-    const textBefore = await page
+    const textBefore = await readPageText(page);
+    const frameTextBefore = await editorFrame
       .evaluate(() => (document.body && document.body.innerText) || "")
       .catch(() => "");
     const pubClicked = await clickFrameButtonByText(
@@ -548,6 +590,7 @@ export default async function (page, data, window, event) {
     }
 
     let frameSuccessEvidence = "";
+    let frameAbnormalEvidence = "";
     const deadline = Date.now() + PUBLISH_SIGNAL_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const curUrl = page.url();
@@ -558,12 +601,15 @@ export default async function (page, data, window, event) {
       const frameTxt = await editorFrame
         .evaluate(() => (document.body && document.body.innerText) || "")
         .catch(() => "");
-      if (/发布成功|提交成功|已发布|审核中/.test(frameTxt)) {
-        frameSuccessEvidence = "编辑器 iframe 内检测到发布成功/审核提示";
+      const delta = evaluateBlblPublishDelta(frameTextBefore, frameTxt);
+      if (delta.kind === "success") {
+        frameSuccessEvidence = `编辑器 iframe 内检测到新提示「${delta.matched}」`;
         break;
       }
-      if (/请填写|不能为空|违规|敏感词|上限|已达上限|失败/.test(frameTxt)) {
-        throw new Error("B站专栏发布提示异常，请检查页面提示");
+      if (delta.kind === "abnormal") {
+        // 点击发布后的异常严禁 throw 触发自动重试，按 needs_attention(退出码4) 上报防止重复发布
+        frameAbnormalEvidence = `编辑器内出现新异常提示「${delta.matched}」，请人工核对`;
+        break;
       }
       await page.waitForTimeout(800);
     }
@@ -596,11 +642,15 @@ export default async function (page, data, window, event) {
       successMessage: "哔哩哔哩专栏发布成功",
       extraPayload: {
         effectiveTitle: plan.effectiveTitle,
+        ...(frameAbnormalEvidence
+          ? { publishBlockHint: frameAbnormalEvidence }
+          : {}),
       },
-      waitMs: 5000,
+      waitMs: frameAbnormalEvidence ? 500 : 5000,
       verifyPublishOutcome: async () => ({
         verified: false,
-        evidence: "未在预期时间内确认发布成功信号",
+        evidence:
+          frameAbnormalEvidence || "未在预期时间内确认发布成功信号",
       }),
     });
   } catch (err) {
@@ -611,6 +661,7 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: getErrMsg(err),
+      extraPayload: err && err.noRetry ? { noRetry: true } : {},
     });
   } finally {
     if (cdp) {
