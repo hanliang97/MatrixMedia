@@ -1,9 +1,17 @@
 "use strict";
 
+import {
+  isSupportedArticlePlatform,
+  validateXhsArticleTitle,
+} from "../../shared/articleContent.js";
+
 const PLATFORM_ALIASES = {
   juejin: "掘金",
   jj: "掘金",
   掘金: "掘金",
+  xhs: "小红书",
+  xiaohongshu: "小红书",
+  小红书: "小红书",
 };
 
 function normalizePlatform(platform) {
@@ -51,6 +59,7 @@ export function parsePublishArticleArgs(subArgv) {
     tags: "前端 Electron",
     summary: "",
     publishAt: null,
+    draft: false,
     show: false,
     closeWindowAfterPublish: true,
   };
@@ -112,6 +121,8 @@ export function parsePublishArticleArgs(subArgv) {
       if (!read.ok) return { ok: false, error: read.error };
       out.publishAt = read.value;
       i = read.nextIndex;
+    } else if (a === "--draft") {
+      out.draft = true;
     } else if (a === "--show") {
       out.show = true;
     } else if (a === "--no-close-window") {
@@ -120,14 +131,25 @@ export function parsePublishArticleArgs(subArgv) {
   }
 
   if (!out.platform) {
-    return { ok: false, error: "缺少 --platform（或 -p），掘金文章发布请使用 juejin / jj / 掘金" };
+    return {
+      ok: false,
+      error:
+        "缺少 --platform（或 -p），支持 juejin / jj / 掘金 或 xhs / xiaohongshu / 小红书",
+    };
   }
 
   const pt = normalizePlatform(out.platform);
-  if (pt !== "掘金") {
+  if (!isSupportedArticlePlatform(pt)) {
     return { ok: false, error: `未知平台: ${out.platform}` };
   }
   out.platform = pt;
+
+  if (out.draft && out.publishAt) {
+    return { ok: false, error: "--draft 与 --publish-at 不能同时使用" };
+  }
+  if (out.draft && pt === "掘金") {
+    return { ok: false, error: "当前仅小红书长文支持 --draft 保存草稿" };
+  }
 
   if (!hasNonBlank(out.partition)) {
     if (!hasNonBlank(out.phone)) {
@@ -144,6 +166,13 @@ export function parsePublishArticleArgs(subArgv) {
 
   if (!out.title || !String(out.title).trim()) {
     return { ok: false, error: "缺少 --title（或 -t）文章标题" };
+  }
+  if (out.platform === "小红书") {
+    try {
+      validateXhsArticleTitle(out.title);
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
   }
 
   if (!String(out.content || "").trim() && !hasNonBlank(out.file)) {
@@ -163,24 +192,27 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金（当前仅支持掘金）
-  -t, --title <text>    文章标题（必填）
+  -p, --platform <id>   平台：juejin | jj | 掘金 | xhs | xiaohongshu | 小红书
+  -t, --title <text>    文章标题（必填；小红书长文上限 64 字）
       --content <text>  文章正文；与 --file 至少提供一个
-  -f, --file <path>     Markdown 正文文件路径；与 --content 至少提供一个
-      --cover <path>    封面图片路径
-      --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
+  -f, --file <path>     正文文件路径（掘金支持 .md/.txt；小红书长文支持 .md/.txt/.docx）
+                        （小红书长文传入 .docx 时原生导入 Word；.md/.txt 仅按段落和本地插图 ![alt](路径) 解析，不渲染 Markdown 语法）
+      --cover <path>    封面图片路径（仅掘金使用）
+      --phone <id>      账号手机号或分组名（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金
-      --category <name> 分类，默认 "前端"
-      --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔
-      --summary <text>  文章摘要
-      --publish-at <t>  一次性定时发布，格式 "YYYY-MM-DD HH:mm:ss"
+      --category <name> 分类，默认 "前端"（仅掘金使用）
+      --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔（仅掘金使用）
+      --summary <text>  文章摘要（仅掘金使用）
+      --publish-at <t>  一次性定时发布，格式 "YYYY-MM-DD HH:mm:ss"（与 --draft 互斥）
+      --draft           仅保存到平台草稿箱，不点击发布（当前支持小红书长文）
       --show            （已忽略）CLI 不显示浏览器窗口
       --no-close-window 发布后不自动关窗（仅 GUI 显示窗口时有效）
   -h, --help            显示帮助
 
 示例:
   matrixmedia cli publish-article -p juejin --phone 13800138000 -t "标题" --content "正文"
-  matrixmedia cli publish-article -p jj --phone 13800138000 -t "标题" -f ./article.md --tags "前端 Electron"
+  matrixmedia cli publish-article -p xhs --phone 1-小红书 -t "长文标题" -f ./article.md --draft
+  matrixmedia cli publish-article -p xhs --phone 1-小红书 -t "长文标题" -f ./article.docx --draft
   matrixmedia cli publish-article -p 掘金 --partition persist:13800138000掘金 -t "标题" --content "正文" --publish-at "2026-05-13 10:00:00"
 `.trim();
 }

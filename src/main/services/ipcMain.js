@@ -566,7 +566,7 @@ export default {
           filters: [
             {
               name: "Article",
-              extensions: ["md", "txt"],
+              extensions: ["md", "txt", "docx"],
             },
           ],
         }

@@ -1,0 +1,131 @@
+"use strict";
+
+export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "小红书"];
+
+export const ARTICLE_FILE_EXTENSIONS = {
+  掘金: [".md", ".txt"],
+  小红书: [".md", ".txt", ".docx"],
+};
+
+export const INLINE_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
+
+export const XHS_ARTICLE_TITLE_MAX_LEN = 64;
+
+export function isSupportedArticlePlatform(platform) {
+  return SUPPORTED_ARTICLE_PLATFORMS.includes(String(platform || "").trim());
+}
+
+export function resolveArticleUploadUrl(platform, cfg) {
+  if (!cfg || typeof cfg !== "object") return "";
+  return String(cfg.articleUpload || cfg.upload || "").trim();
+}
+
+export function getFileExtension(filePath) {
+  const raw = String(filePath || "").trim();
+  if (!raw) return "";
+  const normalized = raw.replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  const base = lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+  const dotIdx = base.lastIndexOf(".");
+  if (dotIdx <= 0) return "";
+  return base.slice(dotIdx).toLowerCase();
+}
+
+export function isSupportedArticleFileExt(platform, filePath) {
+  const allowed = ARTICLE_FILE_EXTENSIONS[String(platform || "").trim()];
+  if (!allowed) return false;
+  const ext = getFileExtension(filePath);
+  return allowed.includes(ext);
+}
+
+export function isWordArticleFile(filePath) {
+  return getFileExtension(filePath) === ".docx";
+}
+
+export function stripLeadingMarkdownH1(rawText) {
+  const normalized = String(rawText || "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  if (/^#\s+.+/.test(lines[0] || "")) {
+    lines.shift();
+    while (lines.length > 0 && lines[0].trim() === "") {
+      lines.shift();
+    }
+    return lines.join("\n");
+  }
+  return normalized;
+}
+
+export function parseArticleBlocks(rawText, resolvePathFn) {
+  const text = String(rawText || "").replace(/\r\n/g, "\n");
+  const blocks = [];
+  const imgRe =
+    /!\[([^\]\r\n]*)\]\(\s*(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\)/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = imgRe.exec(text)) !== null) {
+    const before = text.slice(lastIndex, match.index).trim();
+    if (before) {
+      blocks.push({ type: "text", text: before });
+    }
+    const alt = String(match[1] || "").trim();
+    const rawSrc = String(match[2] || match[3] || "").trim();
+    const isRemote = /^https?:\/\//i.test(rawSrc);
+    const resolvedPath = isRemote
+      ? rawSrc
+      : typeof resolvePathFn === "function"
+      ? resolvePathFn(rawSrc)
+      : rawSrc;
+    blocks.push({
+      type: "image",
+      alt,
+      rawSrc,
+      resolvedPath,
+      isRemote,
+    });
+    lastIndex = match.index + match[0].length;
+  }
+
+  const tail = text.slice(lastIndex).trim();
+  if (tail) {
+    blocks.push({ type: "text", text: tail });
+  }
+  return blocks;
+}
+
+export function validateLocalArticleImages(blocks, existsFn) {
+  const list = Array.isArray(blocks) ? blocks : [];
+  for (const block of list) {
+    if (!block || block.type !== "image" || block.isRemote) continue;
+    const ext = getFileExtension(block.resolvedPath);
+    if (!INLINE_IMAGE_EXTENSIONS.includes(ext)) {
+      throw new Error(
+        `不支持的正文图片格式（${ext || "无扩展名"}）: ${block.resolvedPath}`
+      );
+    }
+    if (typeof existsFn === "function" && !existsFn(block.resolvedPath)) {
+      throw new Error(`正文插图文件不存在: ${block.resolvedPath}`);
+    }
+  }
+}
+
+export function validateXhsArticleTitle(title) {
+  const trimmed = String(title || "").trim();
+  if (!trimmed) {
+    throw new Error("请填写文章标题");
+  }
+  const len = Array.from(trimmed).length;
+  if (len > XHS_ARTICLE_TITLE_MAX_LEN) {
+    throw new Error(
+      `小红书长文标题长度不能超过 ${XHS_ARTICLE_TITLE_MAX_LEN} 字（当前 ${len} 字）`
+    );
+  }
+  return trimmed;
+}
+
+export function formatMarkdownImageInsert(imagePath) {
+  const trimmed = String(imagePath || "").trim();
+  if (!trimmed) return "";
+  const wrapped = /\s/.test(trimmed) ? `<${trimmed}>` : trimmed;
+  return `\n![图片](${wrapped})\n`;
+}

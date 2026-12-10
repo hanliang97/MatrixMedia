@@ -390,6 +390,11 @@
       "description": "主窗口导航守卫回归测试（Issue #35「安全审计 · Electron 安全配置」）"
     },
     {
+      "name": "xhs-article",
+      "file": "scripts/test-xhs-article.js",
+      "description": "小红书长文文章发布、正文插图、Word 导入与 CLI 参数回归测试"
+    },
+    {
       "name": "xhs-collection",
       "file": "scripts/test-xhs-collection.js",
       "description": "小红书视频合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"
