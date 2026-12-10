@@ -184,4 +184,38 @@ try {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
+// 4. 未知参数严格拒绝（防止 --publish-at / --cover / --no-download 等被静默吞掉）
+for (const badArg of [
+  ["--publish-at", "2026-12-30 10:00:00"],
+  ["--cover", "./cover.jpg"],
+  ["--no-download"],
+  ["--collection", "示例合集"],
+  ["--creative-statement", "ai_generated"],
+  ["--unknown-flag"],
+]) {
+  const res = parsePublishImageArgs([
+    "-p",
+    "dy",
+    "--phone",
+    "1-抖音",
+    "-t",
+    "测试标题",
+    "-i",
+    "./1.png",
+    ...badArg,
+  ]);
+  assert.strictEqual(res.ok, false, `预期拒绝参数: ${badArg.join(" ")}`);
+  assert.ok(/不支持的参数/.test(res.error), res.error);
+}
+
+// 5. videoManager/index.vue syncPublishProgress 必须放行 textType: "image" 回写
+const vmSrc = fs.readFileSync(
+  path.join(__dirname, "../src/renderer/views/videoManager/index.vue"),
+  "utf8"
+);
+assert.match(
+  vmSrc,
+  /syncPublishProgress\s*\(donePayload\)\s*\{[\s\S]{0,160}\["local",\s*"article",\s*"image"\]\.includes\(donePayload\.textType\)/
+);
+
 console.log("test-dy-image passed");
