@@ -1,0 +1,814 @@
+import fs from "fs";
+import path from "path";
+import maybeClosePublishWindow from "./closeWindow.js";
+import {
+  readPageUrl,
+  replyPublishFailure,
+  replyPublishOutcome,
+} from "./publishOutcome.js";
+import { WAIT_SELECTOR_APPEAR_MS } from "./uploadTimeouts.js";
+import {
+  INLINE_IMAGE_EXTENSIONS,
+  getFileExtension,
+  isDocumentImportFile,
+  isSupportedArticleFileExt,
+  parseArticleBlocks,
+  stripLeadingMarkdownH1,
+  textBlockToParagraphHtml,
+  validateBjhTitle,
+  validateLocalArticleImages,
+} from "../../../shared/articleContent.js";
+
+const TITLE_EDITOR_SELECTOR =
+  '[data-testid="news-title-input"] [contenteditable="true"][data-lexical-editor="true"], [data-testid="news-title-input"] [contenteditable="true"]';
+const EDITOR_IFRAME_SELECTOR = "iframe#ueditor_0";
+const INSERT_IMAGE_BTN_SELECTOR = "#edui28, .edui-for-insertimage";
+const IMAGE_MODAL_SELECTOR = ".cheetah-ui-pro-image-modal";
+const INSERT_DRAWER_SELECTOR = ".edui-for-bjhInsertionDrawer";
+const IMPORT_DOC_MODAL_SELECTOR = ".import-doc-modal";
+
+function getErrorMessage(error) {
+  if (!error) return "未知错误";
+  return error.message || (typeof error === "string" ? error : String(error));
+}
+
+function firstText() {
+  for (let i = 0; i < arguments.length; i++) {
+    const text = String(arguments[i] || "").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+function normalizeCompact(text) {
+  return String(text || "")
+    .replace(/\s+/g, "")
+    .trim();
+}
+
+export function isBjhDraftSavedToast(text) {
+  const normalized = String(text || "").trim();
+  if (!normalized || normalized.indexOf("导入") !== -1) return false;
+  return /草稿已保存|保存成功|存草稿成功|已保存至草稿|已保存到草稿/.test(normalized);
+}
+
+export function resolveBjhArticlePlan(data) {
+  const safeData = data && typeof data === "object" ? data : {};
+  const article = safeData.data && typeof safeData.data === "object" ? safeData.data : {};
+  const directContent = String(article.content || "");
+  if (directContent.trim()) {
+    const stripped = stripLeadingMarkdownH1(directContent);
+    const blocks = parseArticleBlocks(stripped, function (rawSrc) {
+      return path.resolve(rawSrc);
+    });
+    for (const block of blocks) {
+      if (block.type === "image" && block.isRemote) {
+        throw new Error(
+          `百家号正文插图暂不支持远程图片链接，请使用本地图片路径: ${block.resolvedPath}`
+        );
+      }
+    }
+    validateLocalArticleImages(blocks, fs.existsSync);
+    if (!blocks.length) {
+      throw new Error("文章正文为空");
+    }
+    return { mode: "blocks", blocks };
+  }
+
+  const articleFilePath = firstText(article.articleFilePath, safeData.articleFilePath);
+  if (!articleFilePath) {
+    throw new Error("请填写正文或选择文章文件");
+  }
+
+  const absolutePath = path.resolve(articleFilePath);
+  if (!isSupportedArticleFileExt("百家号", absolutePath)) {
+    throw new Error("百家号文章文件仅支持 .md、.txt、.docx 或 .pdf");
+  }
+  if (!fs.existsSync(absolutePath)) {
+    throw new Error(`文章文件不存在: ${absolutePath}`);
+  }
+
+  if (isDocumentImportFile(absolutePath)) {
+    return { mode: "doc-import", filePath: absolutePath };
+  }
+
+  const rawText = fs.readFileSync(absolutePath, "utf-8");
+  if (!rawText.trim()) {
+    throw new Error("文章正文为空");
+  }
+  const stripped = stripLeadingMarkdownH1(rawText);
+  const baseDir = path.dirname(absolutePath);
+  const blocks = parseArticleBlocks(stripped, function (rawSrc) {
+    return path.resolve(baseDir, rawSrc);
+  });
+  for (const block of blocks) {
+    if (block.type === "image" && block.isRemote) {
+      throw new Error(
+        `百家号正文插图暂不支持远程图片链接，请使用本地图片路径: ${block.resolvedPath}`
+      );
+    }
+  }
+  validateLocalArticleImages(blocks, fs.existsSync);
+  if (!blocks.length) {
+    throw new Error("文章正文为空");
+  }
+  return { mode: "blocks", blocks };
+}
+
+function validateCoverPathIfPresent(coverPath) {
+  const raw = String(coverPath || "").trim();
+  if (!raw) return "";
+  const resolved = path.resolve(raw);
+  const ext = getFileExtension(resolved);
+  if (!INLINE_IMAGE_EXTENSIONS.includes(ext)) {
+    throw new Error(`不支持的封面图片格式（${ext || "无扩展名"}）: ${resolved}`);
+  }
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`封面图片文件不存在: ${resolved}`);
+  }
+  return resolved;
+}
+
+async function readEditorState(page) {
+  return page.evaluate(function () {
+    var iframe = document.querySelector("iframe#ueditor_0");
+    var doc = iframe && iframe.contentDocument;
+    var body = doc && doc.body;
+    if (!body) {
+      return { ready: false, text: "", imgCount: 0, images: [], htmlLen: 0 };
+    }
+    var imgs = Array.prototype.slice.call(body.querySelectorAll("img"));
+    var imgStates = imgs.map(function (img) {
+      var src = String(img.getAttribute("src") || img.src || "");
+      return {
+        src: src,
+        complete: Boolean(img.complete),
+        naturalWidth: Number(img.naturalWidth || 0),
+        isPending:
+          !src ||
+          src.indexOf("blob:") === 0 ||
+          src.indexOf("data:") === 0 ||
+          src.indexOf("loading") !== -1,
+      };
+    });
+    return {
+      ready: true,
+      text: String(body.innerText || body.textContent || "").trim(),
+      imgCount: imgs.length,
+      images: imgStates,
+      htmlLen: String(body.innerHTML || "").length,
+    };
+  });
+}
+
+async function readCheetahMessageToast(page) {
+  return page.evaluate(function () {
+    var nodes = Array.prototype.slice.call(
+      document.querySelectorAll(".cheetah-message-notice, .cheetah-message")
+    );
+    for (var i = nodes.length - 1; i >= 0; i--) {
+      var el = nodes[i];
+      var s = window.getComputedStyle(el);
+      var r = el.getBoundingClientRect();
+      if (s.display === "none" || s.visibility === "hidden" || r.width <= 0 || r.height <= 0) {
+        continue;
+      }
+      var text = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      var icon = el.querySelector('span[role="img"]');
+      var iconLabel = icon ? String(icon.getAttribute("aria-label") || "") : "";
+      return { found: true, text: text, iconLabel: iconLabel };
+    }
+    return { found: false, text: "", iconLabel: "" };
+  });
+}
+
+async function focusEditorEnd(page) {
+  return page.evaluate(function () {
+    var ui = window.$EDITORUI_V2 || {};
+    var keys = Object.keys(ui);
+    var ed = null;
+    for (var i = 0; i < keys.length; i++) {
+      if (ui[keys[i]] && ui[keys[i]].editor) {
+        ed = ui[keys[i]].editor;
+        break;
+      }
+    }
+    var iframe = document.querySelector("iframe#ueditor_0");
+    var doc = iframe && iframe.contentDocument;
+    var body = doc && doc.body;
+    if (!doc || !body) return false;
+    var last = body.lastElementChild;
+    var lastText = last ? String(last.textContent || "").trim() : "";
+    var hasImg = last && last.querySelector && last.querySelector("img");
+    if (!last || lastText || hasImg) {
+      var p = doc.createElement("p");
+      p.appendChild(doc.createElement("br"));
+      body.appendChild(p);
+      last = p;
+    }
+    try {
+      var range = doc.createRange();
+      range.selectNodeContents(last);
+      range.collapse(false);
+      var sel = doc.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } catch (_) {}
+    if (ed && typeof ed.focus === "function") {
+      try {
+        ed.focus(true);
+      } catch (_) {}
+    }
+    return true;
+  });
+}
+
+async function clearEditorBody(page) {
+  const ok = await page.evaluate(function () {
+    var ui = window.$EDITORUI_V2 || {};
+    var keys = Object.keys(ui);
+    var ed = null;
+    for (var i = 0; i < keys.length; i++) {
+      if (ui[keys[i]] && ui[keys[i]].editor) {
+        ed = ui[keys[i]].editor;
+        break;
+      }
+    }
+    if (ed && typeof ed.setContent === "function") {
+      ed.setContent("");
+      return true;
+    }
+    var iframe = document.querySelector("iframe#ueditor_0");
+    var body = iframe && iframe.contentDocument && iframe.contentDocument.body;
+    if (!body) return false;
+    body.innerHTML = "<p><br></p>";
+    return true;
+  });
+  if (!ok) {
+    throw new Error("未找到百家号正文编辑器实例");
+  }
+  await page.waitForTimeout(200);
+}
+
+async function appendTextBlock(page, text) {
+  const html = textBlockToParagraphHtml(text);
+  if (!html) return;
+  await focusEditorEnd(page);
+  await page.waitForTimeout(100);
+  const inserted = await page.evaluate(function (chunkHtml) {
+    var ui = window.$EDITORUI_V2 || {};
+    var keys = Object.keys(ui);
+    var ed = null;
+    for (var i = 0; i < keys.length; i++) {
+      if (ui[keys[i]] && ui[keys[i]].editor) {
+        ed = ui[keys[i]].editor;
+        break;
+      }
+    }
+    var iframe = document.querySelector("iframe#ueditor_0");
+    var doc = iframe && iframe.contentDocument;
+    var body = doc && doc.body;
+    if (!body) return false;
+    // 直接清除末尾占位空段，再把本段 HTML 作为真实子节点按顺序追加到末尾，保证「文→图→文」顺序稳定
+    var children = Array.prototype.slice.call(body.children);
+    for (var c = children.length - 1; c >= 0; c--) {
+      var ch = children[c];
+      var hasImg = ch.querySelector && ch.querySelector("img, video, iframe");
+      if (!hasImg && String(ch.textContent || "").trim() === "") {
+        body.removeChild(ch);
+      } else {
+        break;
+      }
+    }
+    var temp = doc.createElement("div");
+    temp.innerHTML = chunkHtml;
+    while (temp.firstChild) {
+      body.appendChild(temp.firstChild);
+    }
+    if (ed) {
+      try {
+        if (typeof ed.sync === "function") ed.sync();
+        if (typeof ed.fireEvent === "function") ed.fireEvent("contentChange");
+      } catch (_) {}
+    }
+    return true;
+  }, html);
+
+  if (!inserted) {
+    throw new Error("写入百家号正文段落失败");
+  }
+  await page.waitForTimeout(250);
+  const state = await readEditorState(page);
+  const probe = normalizeCompact(text).slice(0, 16);
+  if (probe && normalizeCompact(state.text).indexOf(probe) === -1) {
+    throw new Error("百家号正文段落写入后回读校验未通过");
+  }
+}
+
+async function clickCenterBySelector(page, selector, label) {
+  const pos = await page.evaluate(function (sel) {
+    var nodes = Array.prototype.slice.call(document.querySelectorAll(sel));
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      el.scrollIntoView({ block: "center", inline: "center" });
+      var r = el.getBoundingClientRect();
+      var s = window.getComputedStyle(el);
+      if (s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0) {
+        return {
+          x: Math.round(r.left + r.width / 2),
+          y: Math.round(r.top + r.height / 2),
+        };
+      }
+    }
+    return null;
+  }, selector);
+  if (!pos) {
+    throw new Error(`未找到${label}`);
+  }
+  await page.mouse.click(pos.x, pos.y);
+}
+
+async function waitForModalUploadAndConfirm(page, modalSelector, imagePath, label, timeoutMs = 45000) {
+  await page.waitForSelector(modalSelector, { visible: true, timeout: WAIT_SELECTOR_APPEAR_MS });
+
+  // 确保在「本地图片 / 本地上传」页签
+  await page.evaluate(function (sel) {
+    var modal = document.querySelector(sel);
+    if (!modal) return;
+    var tabs = Array.prototype.slice.call(modal.querySelectorAll(".cheetah-tabs-tab"));
+    for (var i = 0; i < tabs.length; i++) {
+      var t = String(tabs[i].textContent || "").trim();
+      if (t.indexOf("本地") !== -1 && tabs[i].className.indexOf("active") === -1) {
+        tabs[i].click();
+        return;
+      }
+    }
+  }, modalSelector);
+  await page.waitForTimeout(200);
+
+  const fileInputSel = `${modalSelector} input[type="file"]`;
+  await page.waitForSelector(fileInputSel, { timeout: WAIT_SELECTOR_APPEAR_MS });
+  const fileInput = await page.$(fileInputSel);
+  if (!fileInput) {
+    throw new Error(`未找到${label}文件上传框`);
+  }
+  await fileInput.uploadFile(path.resolve(imagePath));
+
+  const deadline = Date.now() + timeoutMs;
+  let confirmed = false;
+  while (Date.now() < deadline) {
+    const toast = await readCheetahMessageToast(page);
+    if (toast.found && toast.iconLabel === "close-circle") {
+      throw new Error(`${label}失败: ${toast.text}`);
+    }
+    const status = await page.evaluate(function (sel) {
+      var modal = document.querySelector(sel);
+      if (!modal) return { open: false, ready: false, errText: "" };
+      var errEl = modal.querySelector(".error-msg, [class*='error']");
+      var errText = errEl ? String(errEl.textContent || "").trim() : "";
+      var footer = modal.querySelector(".cheetah-modal-footer") || modal;
+      var btn = footer.querySelector("button.cheetah-btn-primary");
+      var ready =
+        Boolean(btn) &&
+        !btn.disabled &&
+        !btn.hasAttribute("disabled") &&
+        btn.getAttribute("aria-disabled") !== "true";
+      return { open: true, ready: ready, errText: errText };
+    }, modalSelector);
+
+    if (status.errText) {
+      throw new Error(`${label}失败: ${status.errText}`);
+    }
+    if (!status.open) {
+      confirmed = true;
+      break;
+    }
+    if (status.ready) {
+      await page.evaluate(function (sel) {
+        var modal = document.querySelector(sel);
+        if (!modal) return;
+        var footer = modal.querySelector(".cheetah-modal-footer") || modal;
+        var btn = footer.querySelector("button.cheetah-btn-primary");
+        if (btn) btn.click();
+      }, modalSelector);
+      confirmed = true;
+      break;
+    }
+    await page.waitForTimeout(400);
+  }
+
+  if (!confirmed) {
+    throw new Error(`等待${label}上传完成超时`);
+  }
+
+  // 等待弹窗关闭
+  const closeDeadline = Date.now() + 15000;
+  while (Date.now() < closeDeadline) {
+    const stillOpen = await page.evaluate(function (sel) {
+      var modal = document.querySelector(sel);
+      if (!modal) return false;
+      var s = window.getComputedStyle(modal);
+      var r = modal.getBoundingClientRect();
+      return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+    }, modalSelector);
+    if (!stillOpen) break;
+    await page.waitForTimeout(300);
+  }
+}
+
+async function insertInlineImage(page, imagePath) {
+  const before = await readEditorState(page);
+  await focusEditorEnd(page);
+  await page.waitForTimeout(150);
+
+  await clickCenterBySelector(page, INSERT_IMAGE_BTN_SELECTOR, "百家号工具栏插图按钮");
+  await waitForModalUploadAndConfirm(page, IMAGE_MODAL_SELECTOR, imagePath, "正文插图");
+
+  // 轮询编辑器 iframe，确认新增了 <img> 且非 pending
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const state = await readEditorState(page);
+    if (state.imgCount > before.imgCount) {
+      const added = state.images.slice(before.imgCount);
+      const allSettled = added.every(function (img) {
+        return !img.isPending;
+      });
+      if (allSettled) {
+        await focusEditorEnd(page);
+        await page.waitForTimeout(200);
+        return;
+      }
+    }
+    await page.waitForTimeout(400);
+  }
+  throw new Error(`插图确认后未在正文检测到图片节点: ${imagePath}`);
+}
+
+async function importDocumentToBody(page, filePath) {
+  await clickCenterBySelector(page, INSERT_DRAWER_SELECTOR, "百家号工具栏「插入」入口");
+  await page.waitForTimeout(400);
+
+  const importItemPos = await page.evaluate(function () {
+    var pops = Array.prototype.slice.call(
+      document.querySelectorAll(".cheetah-popover-content, .cheetah-popover")
+    );
+    for (var i = pops.length - 1; i >= 0; i--) {
+      var items = Array.prototype.slice.call(pops[i].querySelectorAll("*")).reverse();
+      for (var j = 0; j < items.length; j++) {
+        if (String(items[j].textContent || "").trim() === "导入文档") {
+          var r = items[j].getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            return {
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2),
+            };
+          }
+        }
+      }
+    }
+    return null;
+  });
+  if (!importItemPos) {
+    throw new Error("未找到百家号「导入文档」菜单项");
+  }
+  await page.mouse.click(importItemPos.x, importItemPos.y);
+
+  await page.waitForSelector(IMPORT_DOC_MODAL_SELECTOR, {
+    visible: true,
+    timeout: WAIT_SELECTOR_APPEAR_MS,
+  });
+  const docInputSel = `${IMPORT_DOC_MODAL_SELECTOR} input[type="file"]`;
+  await page.waitForSelector(docInputSel, { timeout: WAIT_SELECTOR_APPEAR_MS });
+  const docInput = await page.$(docInputSel);
+  if (!docInput) {
+    throw new Error("未找到导入文档文件选择框");
+  }
+  await docInput.uploadFile(path.resolve(filePath));
+
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const toast = await readCheetahMessageToast(page);
+    if (toast.found && toast.iconLabel === "close-circle") {
+      throw new Error(`导入文档失败: ${toast.text}`);
+    }
+    const modalInfo = await page.evaluate(function (sel) {
+      var modal = document.querySelector(sel);
+      if (!modal) return { open: false, errText: "", confirmReady: false };
+      var s = window.getComputedStyle(modal);
+      var r = modal.getBoundingClientRect();
+      var open = s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+      if (!open) return { open: false, errText: "", confirmReady: false };
+      var errEl = modal.querySelector(".error-msg");
+      var errText = errEl ? String(errEl.textContent || "").trim() : "";
+      var btns = Array.prototype.slice.call(modal.querySelectorAll("button"));
+      var confirmBtn = null;
+      for (var i = 0; i < btns.length; i++) {
+        var t = String(btns[i].textContent || "").trim();
+        if (t === "确认" || t === "确定" || t === "开始导入") {
+          confirmBtn = btns[i];
+          break;
+        }
+      }
+      if (confirmBtn && !confirmBtn.disabled) {
+        confirmBtn.click();
+      }
+      return { open: true, errText: errText };
+    }, IMPORT_DOC_MODAL_SELECTOR);
+
+    if (modalInfo.errText) {
+      throw new Error(`导入文档失败: ${modalInfo.errText}`);
+    }
+
+    const edState = await readEditorState(page);
+    const hasContent = edState.text.length > 0 || edState.imgCount > 0;
+    const imgsReady = edState.images.every(function (img) {
+      return !img.isPending;
+    });
+    if (!modalInfo.open && hasContent && imgsReady) {
+      const toastClearDeadline = Date.now() + 4000;
+      while (Date.now() < toastClearDeadline) {
+        const toastNow = await readCheetahMessageToast(page);
+        if (!toastNow.found || toastNow.text.indexOf("导入") === -1) {
+          break;
+        }
+        await page.waitForTimeout(300);
+      }
+      await page.waitForTimeout(300);
+      return;
+    }
+    await page.waitForTimeout(500);
+  }
+
+  throw new Error(`等待文档导入结果超时: ${filePath}`);
+}
+
+async function fillBjhArticleTitle(page, title) {
+  await page.waitForSelector(TITLE_EDITOR_SELECTOR, {
+    visible: true,
+    timeout: WAIT_SELECTOR_APPEAR_MS,
+  });
+  const titleHandle = await page.$(TITLE_EDITOR_SELECTOR);
+  if (!titleHandle) {
+    throw new Error("未找到百家号文章标题输入框");
+  }
+  await titleHandle.evaluate(function (el) {
+    el.scrollIntoView({ block: "center", inline: "center" });
+  });
+  await titleHandle.focus();
+  await titleHandle.click({ clickCount: 3 });
+  await page.waitForTimeout(100);
+  const isMac = process.platform === "darwin";
+  await page.keyboard.down(isMac ? "Meta" : "Control");
+  await page.keyboard.press("KeyA");
+  await page.keyboard.up(isMac ? "Meta" : "Control");
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(150);
+
+  const remain = await titleHandle.evaluate(function (el) {
+    return String(el.textContent || "").trim();
+  });
+  if (remain) {
+    await page.keyboard.down(isMac ? "Meta" : "Control");
+    await page.keyboard.press("KeyA");
+    await page.keyboard.up(isMac ? "Meta" : "Control");
+    await page.keyboard.press("Backspace");
+    await page.waitForTimeout(120);
+  }
+
+  await page.keyboard.type(title, { delay: 30 });
+  await page.waitForTimeout(300);
+
+  const readBack = await titleHandle.evaluate(function (el) {
+    return String(el.innerText || el.textContent || "").trim();
+  });
+  if (normalizeCompact(readBack) !== normalizeCompact(title)) {
+    throw new Error(`文章标题回读不一致（期望 "${title}"，实际 "${readBack}"）`);
+  }
+}
+
+async function uploadArticleCover(page, coverPath) {
+  const boxPos = await page.evaluate(function () {
+    var radios = Array.prototype.slice.call(document.querySelectorAll("span, label"));
+    for (var i = 0; i < radios.length; i++) {
+      if (String(radios[i].textContent || "").trim() === "单图") {
+        radios[i].click();
+        break;
+      }
+    }
+    var items = Array.prototype.slice.call(document.querySelectorAll("div"));
+    for (var j = 0; j < items.length; j++) {
+      var el = items[j];
+      if (String(el.innerText || "").trim() === "选择封面") {
+        var r = el.getBoundingClientRect();
+        if (r.width > 120 && r.width < 300 && r.height > 80) {
+          el.scrollIntoView({ block: "center", inline: "center" });
+          r = el.getBoundingClientRect();
+          return {
+            x: Math.round(r.left + r.width / 2),
+            y: Math.round(r.top + r.height / 2),
+          };
+        }
+      }
+    }
+    return null;
+  });
+  if (!boxPos) {
+    throw new Error("未找到百家号「选择封面」上传区");
+  }
+  await page.mouse.click(boxPos.x, boxPos.y);
+  await waitForModalUploadAndConfirm(page, IMAGE_MODAL_SELECTOR, coverPath, "文章封面");
+  await page.waitForTimeout(500);
+
+  const hasCoverPreview = await page.evaluate(function () {
+    var imgs = Array.prototype.slice.call(document.querySelectorAll("img"));
+    for (var i = 0; i < imgs.length; i++) {
+      var r = imgs[i].getBoundingClientRect();
+      var src = String(imgs[i].src || "");
+      if (r.width > 80 && r.height > 60 && src && src.indexOf("svg") === -1) {
+        var cls = String(imgs[i].closest("[class*='cover']") || "");
+        if (imgs[i].closest(".form-item-cover, [class*='FeEditorApp']")) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+  if (!hasCoverPreview) {
+    console.warn("[bjhArticle] 封面弹窗已确认，继续后续提交流程");
+  }
+}
+
+async function clickArticleFooterAction(page, actionText) {
+  const deadline = Date.now() + WAIT_SELECTOR_APPEAR_MS;
+  let btnPos = null;
+  while (Date.now() < deadline) {
+    btnPos = await page.evaluate(function (targetText) {
+      var buttons = Array.prototype.slice.call(document.querySelectorAll("button"));
+      for (var i = buttons.length - 1; i >= 0; i--) {
+        var btn = buttons[i];
+        var txt = String(btn.innerText || btn.textContent || "")
+          .replace(/\s+/g, "")
+          .trim();
+        if (txt !== targetText) continue;
+        var r = btn.getBoundingClientRect();
+        var s = window.getComputedStyle(btn);
+        var visible =
+          s.display !== "none" &&
+          s.visibility !== "hidden" &&
+          r.width > 0 &&
+          r.height > 0;
+        if (!visible) continue;
+        var disabled =
+          btn.disabled ||
+          btn.hasAttribute("disabled") ||
+          btn.getAttribute("aria-disabled") === "true";
+        if (disabled) return { found: true, disabled: true };
+        btn.scrollIntoView({ block: "center", inline: "center" });
+        r = btn.getBoundingClientRect();
+        return {
+          found: true,
+          disabled: false,
+          x: Math.round(r.left + r.width / 2),
+          y: Math.round(r.top + r.height / 2),
+        };
+      }
+      return { found: false, disabled: false };
+    }, actionText);
+    if (btnPos && btnPos.found && !btnPos.disabled) break;
+    await page.waitForTimeout(500);
+  }
+
+  if (!btnPos || !btnPos.found) {
+    throw new Error(`未找到百家号「${actionText}」按钮`);
+  }
+  if (btnPos.disabled) {
+    throw new Error(`百家号「${actionText}」按钮不可点击`);
+  }
+  await page.mouse.click(btnPos.x, btnPos.y, { delay: 60 });
+}
+
+export default async function (page, data, window, event) {
+  const isDraftMode =
+    data.publishMode === "draft" || data.publishToDraft === true;
+  let publishStage = "初始化";
+
+  try {
+    const currentUrl = readPageUrl(page);
+    if (
+      !currentUrl ||
+      currentUrl.indexOf("https://baijiahao.baidu.com/builder/rc/edit") !== 0
+    ) {
+      throw new Error(`当前页面未进入百家号图文编辑页（${currentUrl || "未知地址"}）`);
+    }
+
+    const article = data.data || {};
+    publishStage = "校验标题与素材";
+    const title = validateBjhTitle(firstText(article.title, article.bt1, data.bt));
+    const coverPath = validateCoverPathIfPresent(
+      firstText(article.coverPath, data.coverPath)
+    );
+    const plan = resolveBjhArticlePlan(data);
+
+    publishStage = "等待编辑器就绪";
+    await page.waitForSelector(TITLE_EDITOR_SELECTOR, {
+      visible: true,
+      timeout: WAIT_SELECTOR_APPEAR_MS,
+    });
+    await page.waitForSelector(EDITOR_IFRAME_SELECTOR, {
+      visible: true,
+      timeout: WAIT_SELECTOR_APPEAR_MS,
+    });
+    await page.waitForTimeout(800);
+
+    // 先写入正文（再填标题），避免「导入文档」覆盖用户传入的文章标题
+    if (plan.mode === "doc-import") {
+      publishStage = "导入文档";
+      await importDocumentToBody(page, plan.filePath);
+    } else {
+      publishStage = "清空初始正文";
+      await clearEditorBody(page);
+      for (let i = 0; i < plan.blocks.length; i++) {
+        const block = plan.blocks[i];
+        if (block.type === "text") {
+          publishStage = `写入正文段落(${i + 1}/${plan.blocks.length})`;
+          await appendTextBlock(page, block.text);
+        } else if (block.type === "image") {
+          publishStage = `插入正文图片(${i + 1}/${plan.blocks.length})`;
+          await insertInlineImage(page, block.resolvedPath);
+        }
+      }
+    }
+
+    publishStage = "填写标题";
+    await fillBjhArticleTitle(page, title);
+
+    if (coverPath) {
+      publishStage = "上传封面";
+      await uploadArticleCover(page, coverPath);
+    }
+
+    publishStage = isDraftMode ? "点击存草稿" : "点击发布";
+    const urlBefore = readPageUrl(page);
+    const textBefore = await page.evaluate(function () {
+      return String(document.body.innerText || "");
+    });
+
+    await clickArticleFooterAction(page, isDraftMode ? "存草稿" : "发布");
+
+    let draftVerdictOverride = null;
+    if (isDraftMode) {
+      publishStage = "校验草稿保存结果";
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const urlNow = readPageUrl(page);
+        if (urlBefore && urlNow && urlNow !== urlBefore && urlNow.indexOf("article_id=") !== -1) {
+          draftVerdictOverride = {
+            outcome: "verified",
+            evidence: `地址已生成草稿 ID: ${urlNow}`,
+          };
+          break;
+        }
+        const toast = await readCheetahMessageToast(page);
+        if (toast.found) {
+          if (toast.iconLabel === "close-circle" || /失败|错误|异常|不能|必填/.test(toast.text)) {
+            throw new Error(`存草稿提示错误: ${toast.text}`);
+          }
+          if (isBjhDraftSavedToast(toast.text)) {
+            draftVerdictOverride = {
+              outcome: "verified",
+              evidence: `弹窗提示「${toast.text}」`,
+            };
+            break;
+          }
+        }
+        await page.waitForTimeout(350);
+      }
+    }
+
+    await replyPublishOutcome({
+      page,
+      data,
+      window,
+      event,
+      urlBefore,
+      textBefore,
+      isDraftMode,
+      draftVerdictOverride,
+      successMessage: isDraftMode ? "百家号文章保存草稿成功" : "百家号文章发布成功",
+    });
+  } catch (error) {
+    const detail = getErrorMessage(error);
+    console.error(`百家号文章发布失败，阶段：${publishStage}`, error);
+    await replyPublishFailure({
+      page,
+      data,
+      window,
+      event,
+      message: `百家号文章${isDraftMode ? "存草稿" : "发布"}失败：${publishStage} - ${detail}`,
+    });
+  }
+}

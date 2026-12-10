@@ -210,30 +210,36 @@ electron . cli publish -p sph --phone 13800138000 -f /path/to/video.mp4 \
 6. **定时发布**：`--publish-at "YYYY-MM-DD HH:mm:ss"` 只支持一次性明确时间点，不支持每日/每周/每月。定时任务会写入发布历史，状态为“等待定时发布”；如果应用关闭导致错过执行时间，下次启动会标记为“任务过期”，可在视频管理中重新发布。
 7. **Linux 打包**：使用 `yarn build:linux` 生成 AppImage（需在本机构建环境安装相应依赖）。
 
-## 发布掘金文章
+## 发布文章（掘金 / 百家号）
 
-掘金文章发布复用 GUI 中已登录的掘金账号会话，`--phone` / `--partition` 需要与界面里的掘金账号一致。正文可以直接传入 `--content`，也可以通过 `--file` / `-f` 读取本地 `.md` / `.txt` 文件；至少提供一个，同时提供时优先使用 `--content`。
+文章发布复用 GUI 中已登录的对应平台账号会话，`--phone` / `--partition` 需要与界面里的账号一致。正文可以直接传入 `--content`，也可以通过 `--file` / `-f` 读取本地文件；至少提供一个，同时提供时优先使用 `--content`。
+
+- **掘金**：支持 `.md` / `.txt` 正文文件，支持分类/标签/摘要与定时发布。
+- **百家号**：支持 `.md` / `.txt`（按段落和 Markdown 本地插图 `![alt](本地路径)` 顺序自动图文混排）以及 `.docx` / `.pdf`（通过编辑器「导入文档」原生导入，保留 Word 内置图文顺序），支持 `--draft` 保存草稿，标题长度要求 2–64 字。
 
 ```bash
 electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" --file ./post.md
 electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" --content "正文内容" --tags "前端 electron"
 electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" --file ./post.md --publish-at "2026-05-13 10:00:00"
+electron . cli publish-article -p bjh --phone 13800138000 -t "百家号图文测试" --file ./post.md --draft
+electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导入" --file ./article.docx --draft
 ```
 
 ### 参数摘要
 
-| 参数                      | 说明                                                                                 |
-| ------------------------- | ------------------------------------------------------------------------------------ |
-| `-p` / `--platform`       | 发布平台，当前支持 `juejin` / `jj` / `掘金`                                          |
-| `--phone` / `--partition` | 会话分区，与 GUI 掘金账号一致                                                        |
-| `-t` / `--title`          | 文章标题                                                                             |
-| `--content`               | 文章正文，至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content`            |
-| `-f` / `--file`           | `.md` / `.txt` 正文文件，至少与 `--content` 提供一个；同时提供时优先使用 `--content` |
-| `--cover`                 | 可选封面图片                                                                         |
-| `--category`              | 分类，默认“前端”                                                                     |
-| `--tags`                  | 空格分隔标签，默认“前端 electron”                                                    |
-| `--summary`               | 可选摘要，不传则由掘金自动生成                                                       |
-| `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                           |
+| 参数                      | 说明                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `-p` / `--platform`       | 发布平台：`juejin` / `jj` / `掘金` 或 `bjh` / `baijiahao` / `百家号`                              |
+| `--phone` / `--partition` | 会话分区，与 GUI 对应账号一致                                                                     |
+| `-t` / `--title`          | 文章标题（百家号要求 2–64 字）                                                                    |
+| `--content`               | 文章正文（百家号支持 Markdown 本地插图），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
+| `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`），至少与 `--content` 提供一个 |
+| `--cover`                 | 可选本地封面图片                                                                                  |
+| `--category`              | 分类，默认“前端”（仅掘金）                                                                        |
+| `--tags`                  | 空格分隔标签，默认“前端 electron”（仅掘金）                                                       |
+| `--summary`               | 可选摘要，不传则由掘金自动生成（仅掘金）                                                          |
+| `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                                        |
+| `--draft`                 | 仅保存为平台草稿，不公开发布（仅百家号支持，不能与 `--publish-at` 同用）                          |
 
 ## 构建命令
 

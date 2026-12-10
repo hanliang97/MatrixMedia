@@ -1,9 +1,18 @@
 "use strict";
 
+import { buildAccountPartition } from "../../shared/accountPartition.js";
+import {
+  isSupportedArticleFileExt,
+  isSupportedArticlePlatform,
+} from "../../shared/articleContent.js";
+
 const PLATFORM_ALIASES = {
   juejin: "掘金",
   jj: "掘金",
   掘金: "掘金",
+  bjh: "百家号",
+  baijiahao: "百家号",
+  百家号: "百家号",
 };
 
 function normalizePlatform(platform) {
@@ -51,6 +60,7 @@ export function parsePublishArticleArgs(subArgv) {
     tags: "前端 Electron",
     summary: "",
     publishAt: null,
+    draft: false,
     show: false,
     closeWindowAfterPublish: true,
   };
@@ -112,6 +122,8 @@ export function parsePublishArticleArgs(subArgv) {
       if (!read.ok) return { ok: false, error: read.error };
       out.publishAt = read.value;
       i = read.nextIndex;
+    } else if (a === "--draft") {
+      out.draft = true;
     } else if (a === "--show") {
       out.show = true;
     } else if (a === "--no-close-window") {
@@ -120,11 +132,15 @@ export function parsePublishArticleArgs(subArgv) {
   }
 
   if (!out.platform) {
-    return { ok: false, error: "缺少 --platform（或 -p），掘金文章发布请使用 juejin / jj / 掘金" };
+    return {
+      ok: false,
+      error:
+        "缺少 --platform（或 -p），文章发布支持 juejin / jj / 掘金 或 bjh / baijiahao / 百家号",
+    };
   }
 
   const pt = normalizePlatform(out.platform);
-  if (pt !== "掘金") {
+  if (!isSupportedArticlePlatform(pt)) {
     return { ok: false, error: `未知平台: ${out.platform}` };
   }
   out.platform = pt;
@@ -138,8 +154,7 @@ export function parsePublishArticleArgs(subArgv) {
     }
     // 历史规则先拼兜底 partition；执行层（cli publish-article）会按账号
     // 记录的 accountKey 重算标准 partition（传完整 --phone 也可命中）
-    const phoneSeg = String(out.phone).split("-")[0];
-    out.partition = `persist:${phoneSeg}${out.platform}`;
+    out.partition = buildAccountPartition(out.phone, out.platform);
   }
 
   if (!out.title || !String(out.title).trim()) {
@@ -147,7 +162,23 @@ export function parsePublishArticleArgs(subArgv) {
   }
 
   if (!String(out.content || "").trim() && !hasNonBlank(out.file)) {
-    return { ok: false, error: "缺少 --content 或 --file（至少提供正文或 Markdown 文件路径）" };
+    return { ok: false, error: "缺少 --content 或 --file（至少提供正文或文章文件路径）" };
+  }
+
+  if (out.draft && out.platform === "掘金") {
+    return { ok: false, error: "掘金文章发布暂不支持 --draft 草稿模式" };
+  }
+
+  if (out.draft && hasNonBlank(out.publishAt)) {
+    return { ok: false, error: "--draft 与 --publish-at 不能同时使用" };
+  }
+
+  if (hasNonBlank(out.file) && !isSupportedArticleFileExt(out.platform, out.file)) {
+    const allowedText =
+      out.platform === "掘金"
+        ? "掘金文章文件仅支持 .md 或 .txt"
+        : "百家号文章文件仅支持 .md、.txt、.docx 或 .pdf";
+    return { ok: false, error: allowedText };
   }
 
   if (out.show) {
@@ -163,17 +194,18 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金（当前仅支持掘金）
+  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号
   -t, --title <text>    文章标题（必填）
-      --content <text>  文章正文；与 --file 至少提供一个
-  -f, --file <path>     Markdown 正文文件路径；与 --content 至少提供一个
+      --content <text>  文章正文（百家号支持 Markdown 本地插图 ![alt](path)）；与 --file 至少提供一个
+  -f, --file <path>     正文文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf）
       --cover <path>    封面图片路径
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金
-      --category <name> 分类，默认 "前端"
-      --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔
-      --summary <text>  文章摘要
+      --category <name> 分类，默认 "前端"（仅掘金）
+      --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔（仅掘金）
+      --summary <text>  文章摘要（仅掘金）
       --publish-at <t>  一次性定时发布，格式 "YYYY-MM-DD HH:mm:ss"
+      --draft           仅保存草稿，不公开发布（仅百家号支持）
       --show            （已忽略）CLI 不显示浏览器窗口
       --no-close-window 发布后不自动关窗（仅 GUI 显示窗口时有效）
   -h, --help            显示帮助
@@ -181,6 +213,7 @@ export function publishArticleHelpText() {
 示例:
   matrixmedia cli publish-article -p juejin --phone 13800138000 -t "标题" --content "正文"
   matrixmedia cli publish-article -p jj --phone 13800138000 -t "标题" -f ./article.md --tags "前端 Electron"
+  matrixmedia cli publish-article -p bjh --phone 13800138000 -t "文章标题" -f ./article.docx --draft
   matrixmedia cli publish-article -p 掘金 --partition persist:13800138000掘金 -t "标题" --content "正文" --publish-at "2026-05-13 10:00:00"
 `.trim();
 }
