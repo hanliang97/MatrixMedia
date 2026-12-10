@@ -89,14 +89,16 @@ export function dyProductLinkDom(request) {
     if (!productTitle) throw new Error("抖音挂车：无法读取本次商品原标题");
     return { input, root, productTitle, button: only(exact(root, "完成编辑"), "完成编辑按钮") };
   };
-  if (request.action === "prepareCart") {
-    cleanStart();
-    if (inputs("粘贴商品链接").length) return { ready: true, selected: true };
+  const controls = (root) => all(root).filter((el) => el.tagName === "SELECT" ||
+    el.getAttribute("role") === "combobox" || ["listbox", "menu"].includes(el.getAttribute("aria-haspopup")) || isSemiSelect(el));
+  // 「添加标签」分区内的全部下拉。平台会在同一分区并排多个标签下拉
+  // （位置 / 影视演艺 / 购物车…），挂车只使用带「购物车」选项的那一个。
+  const tagControls = () => {
     const label = only(exact(document, "添加标签"), "添加标签字段");
-    const controls = (root) => all(root).filter((el) => el.tagName === "SELECT" ||
-      el.getAttribute("role") === "combobox" || ["listbox", "menu"].includes(el.getAttribute("aria-haspopup")) || isSemiSelect(el));
     const row = containing(label, (node) => controls(node).length > 0, "添加标签下拉行");
-    const control = only(controls(row), "添加标签语义下拉控件");
+    return { label, row, found: controls(row) };
+  };
+  const checkTagControl = (label, row, control) => {
     const rects = [label, control].map((el) => el.getBoundingClientRect());
     if (text(row).length > 600) throw new Error("抖音挂车：添加标签范围过大");
     if (isSemiSelect(control)) {
@@ -111,6 +113,17 @@ export function dyProductLinkDom(request) {
       throw new Error("抖音挂车：无法确认添加标签与下拉控件在同一行");
     }
     if (!usable(control, row)) throw new Error("抖音挂车：添加标签下拉不可用");
+  };
+  // Semi 下拉展开后的选项弹层渲染在 body 下；用「序号 + id + 文案」识别本次点击新出现的那个
+  const listboxes = () => all(document).filter((el) => el.getAttribute("role") === "listbox")
+    .map((el, index) => ({ el, key: `${index}:${el.getAttribute("id") || ""}:${text(el).slice(0, 200)}` }));
+  if (request.action === "prepareCart") {
+    cleanStart();
+    if (inputs("粘贴商品链接").length) return { ready: true, selected: true };
+    const { label, row, found } = tagControls();
+    if (found.length > 1) return { ready: true, multi: found.length };
+    const control = only(found, "添加标签语义下拉控件");
+    checkTagControl(label, row, control);
     if (control.tagName === "SELECT") {
       const option = only(Array.from(control.options).filter((el) => text(el) === "购物车"), "购物车原生选项");
       if (option.disabled) throw new Error("抖音挂车：购物车选项不可用");
@@ -128,6 +141,38 @@ export function dyProductLinkDom(request) {
     }
     control.click();
     return { ready: true, popupId, semi };
+  }
+  if (request.action === "openTagOptions") {
+    // 多个下拉时逐个展开找购物车：index 为本次尝试的下拉序号
+    const { label, row, found } = tagControls();
+    const control = found[request.index];
+    if (found.length !== request.multi || !control) {
+      throw new Error("抖音挂车：添加标签下拉数量在操作期间发生变化");
+    }
+    checkTagControl(label, row, control);
+    const before = listboxes().map(({ key }) => key);
+    control.click();
+    return { ready: true, before };
+  }
+  if (request.action === "pickTagCart") {
+    const current = listboxes();
+    const opened = (request.before.length ? current.filter(({ key }) => !request.before.includes(key)) : current)
+      .map(({ el }) => el);
+    if (!opened.length) return { ready: false };
+    const popup = only(opened, "添加标签选项弹出层");
+    const options = all(popup).filter((el) => el.getAttribute("role") === "option" && text(el) === "购物车");
+    // popup: 弹层已展开但没有购物车选项，调用方关掉它再试下一个下拉
+    if (!options.length) return { ready: false, popup: true };
+    const option = only(options, "可见购物车语义选项");
+    if (!usable(option, popup)) throw new Error("抖音挂车：购物车选项不可用");
+    option.click();
+    return { ready: true };
+  }
+  if (request.action === "closeTagOptions") {
+    const control = tagControls().found[request.index];
+    // Semi 下拉再点一次收起；收不起也不影响下一个下拉的识别（按新出现的弹层判断）
+    if (control) control.click();
+    return { ready: true };
   }
   if (request.action === "chooseCart") {
     if (request.semi && !request.popupId) {
@@ -166,7 +211,8 @@ export function dyProductLinkDom(request) {
     const cart = only(exact(row, "购物车"), "购物车选项");
     const semiControls = all(row).filter(isSemiSelect);
     if (semiControls.length) {
-      const control = only(semiControls, "购物车 Semi 下拉控件");
+      // 分区内可能并排多个标签下拉，选中值显示「购物车」的那个才是挂车用的
+      const control = only(semiControls.filter((el) => text(el) === "购物车"), "购物车 Semi 下拉控件");
       const anchor = only(all(document).filter((el) => el.getAttribute("id") === "douyin_creator_pc_anchor_jump"), "购物车链接容器");
       if (!within(cart, control) || cart.getAttribute("data-code") !== "-10" ||
           anchor.parentElement !== control.parentElement || !within(input, anchor) || !within(button, anchor)) {
@@ -232,6 +278,25 @@ async function waitForStep(page, request, timeoutMs) {
   throw new Error(`抖音挂车：等待 ${request.action} 超时，已停止发布`);
 }
 
+// 「添加标签」下并排多个下拉时，逐个展开找「购物车」选项并选中
+async function chooseCartFromTagControls(page, multi, timeoutMs) {
+  for (let index = 0; index < multi; index++) {
+    const { before } = await page.evaluate(dyProductLinkDom, { action: "openTagOptions", index, multi });
+    const deadline = Date.now() + timeoutMs;
+    let picked = false;
+    do {
+      const result = await page.evaluate(dyProductLinkDom, { action: "pickTagCart", before });
+      if (result.ready) { picked = true; break; }
+      if (result.popup) break;
+      await page.waitForTimeout(250);
+    } while (Date.now() < deadline);
+    if (picked) return;
+    await page.evaluate(dyProductLinkDom, { action: "closeTagOptions", index });
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`抖音挂车：添加标签的 ${multi} 个下拉中均未找到购物车选项`);
+}
+
 export async function attachDyProductLink(page, link, options = {}) {
   if (!link || link.enabled === false || link.enabled == null) return { attached: false };
   if (link.enabled !== true || link.type !== "product") throw new Error("抖音挂车：链接配置类型不正确");
@@ -244,7 +309,8 @@ export async function attachDyProductLink(page, link, options = {}) {
   const timeoutMs = options.timeoutMs == null ? 30000 : options.timeoutMs;
   const cart = await page.evaluate(dyProductLinkDom, { action: "prepareCart" });
   if (!cart.selected) {
-    if (!cart.native) await waitForStep(page, { action: "chooseCart", popupId: cart.popupId, semi: cart.semi }, timeoutMs);
+    if (cart.multi) await chooseCartFromTagControls(page, cart.multi, timeoutMs);
+    else if (!cart.native) await waitForStep(page, { action: "chooseCart", popupId: cart.popupId, semi: cart.semi }, timeoutMs);
     await waitForStep(page, { action: "inspectCart" }, timeoutMs);
   }
   await page.evaluate(dyProductLinkDom, { action: "fillLink", value: checked.value });

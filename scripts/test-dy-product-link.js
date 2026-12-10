@@ -177,7 +177,7 @@ function customerFixture(mode = "selected") {
   input.onEvent = () => {
     if (mode !== "disabledAdd") button.attrs.class = "cart-mybtn-enabled-fixture";
   };
-  if (["initial", "duplicateOption", "wrongCode", "existingOption"].includes(mode)) {
+  if (["initial", "duplicateOption", "wrongCode", "existingOption", "multiTag", "multiTagNoCart"].includes(mode)) {
     // 明确派生的未选状态：客户原始快照是已选购物车，日志来自先前未选状态。
     const cartPart = anchor.children[0]; cartPart.remove();
     selected.label = "无"; selected.attrs["data-code"] = "-1";
@@ -194,11 +194,34 @@ function customerFixture(mode = "selected") {
       f.document.body.append(popup);
     };
     if (mode === "existingOption") f.document.body.append(new Element("div", "购物车", { "data-code": "-10", class: "select-dropdown-option-video" }));
+    if (["multiTag", "multiTagNoCart"].includes(mode)) {
+      // 平台新结构：同一分区并排 3 个标签下拉，购物车选项在中间那个里
+      const extras = [1, 2].map(() => new Element("div", "无", { class: "semi-select select-lJTtRL semi-select-single" }));
+      control.parentElement.append(...extras);
+      [control, ...extras].forEach((el, index) => {
+        let popup = null;
+        el.onClick = () => {
+          if (popup) { popup.remove(); popup = null; return; } // Semi 再点一次收起
+          f.trace.push(`openTag${index}`);
+          popup = new Element("div", "", { role: "listbox" });
+          for (const name of ["位置", "购物车", "影视演艺"].filter((v) => v !== "购物车" || (index === 1 && mode === "multiTag"))) {
+            const option = new Element("div", name, { role: "option" });
+            option.onClick = () => {
+              f.trace.push("chooseCartOption"); popup.remove(); popup = null; anchor.append(cartPart);
+              el.children = []; el.label = ""; el.append(new Element("div", name, { "data-code": "-10" })); // 选中值回显
+            };
+            popup.append(option);
+          }
+          f.document.body.append(popup);
+        };
+      });
+    }
   }
   if (mode === "wrongAnchor") anchor.attrs.id = "unrelated-anchor";
   if (mode === "wrongSelectedCode") selected.attrs["data-code"] = "other";
   if (mode === "duplicateInput") anchor.append(new Input("粘贴商品链接"));
-  if (mode === "duplicateControl") control.parentElement.append(new Element("div", "其他", { class: "semi-select" }));
+  // 并排多个标签下拉属正常结构；但显示「购物车」的下拉必须唯一，否则无法确认挂车用哪一个
+  if (mode === "duplicateControl") control.parentElement.append(new Element("div", "购物车", { class: "semi-select" }));
   if (mode === "separatedControl") { control.remove(); label.parentElement.append(control); }
   if (mode === "orphanControl") {
     anchor.children[0].remove(); selected.label = "无"; selected.attrs["data-code"] = "-1";
@@ -269,10 +292,24 @@ async function main() {
     assert.deepEqual(f.trace.filter((step) => ["add", "complete"].includes(step)), ["add", "complete"]);
     if (mode === "initial") assert.deepEqual(f.trace.filter((step) => ["openCart", "chooseCartOption"].includes(step)), ["openCart", "chooseCartOption"]);
   }
+  {
+    // 多个标签下拉：跳过没有购物车的，在第二个下拉里选中购物车后照常挂车
+    const f = customerFixture("multiTag");
+    assert.deepEqual(await attachDyProductLink(f.page, link, { timeoutMs: 0 }),
+      { attached: true, productTitle: originalTitle, shortTitle: link.shortTitle }, "multiTag");
+    assert.equal(f.input.value, link.value);
+    assert.deepEqual(f.trace.filter((step) => /^openTag\d$/.test(step) || step === "chooseCartOption" || step === "openCart"),
+      ["openTag0", "openTag1", "chooseCartOption"], "第一个下拉无购物车应跳过，且不走单下拉的旧路径");
+    // 每个下拉都没有购物车：停止发布，不点「添加链接」
+    const g = customerFixture("multiTagNoCart");
+    await assert.rejects(attachDyProductLink(g.page, link, { timeoutMs: 0 }), /均未找到购物车选项/, "multiTagNoCart");
+    assert.deepEqual(g.trace.filter((step) => /^openTag\d$/.test(step)), ["openTag0", "openTag1", "openTag2"]);
+    assert.deepEqual(g.trace.filter((step) => ["add", "complete"].includes(step)), []);
+  }
   const customerFailures = [
     ["disabledAdd", /超时/], ["wrongAnchor", /购物车链接容器/],
     ["wrongSelectedCode", /代码或链接容器/], ["duplicateInput", /必须唯一/],
-    ["duplicateControl", /必须唯一/], ["orphanControl", /内容分区/], ["separatedControl", /代码或链接容器/],
+    ["duplicateControl", /无法确认购物车链接行/], ["orphanControl", /内容分区/], ["separatedControl", /代码或链接容器/],
     ["duplicateOption", /必须唯一/], ["wrongCode", /超时/], ["existingOption", /缺少链接输入/],
   ];
   for (const [mode, error] of customerFailures) {
