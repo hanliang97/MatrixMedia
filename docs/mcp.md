@@ -61,6 +61,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金文章（后台任务，需已登录掘金账号）     |
+| `publish_image`   | `cli publish-image ...`   | 发布小红书图文多图作品（后台任务，1-18 张图片） |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -182,6 +183,21 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `summary`   | 否     | 摘要                   |
 | `publishAt` | 否     | 定时发布时间           |
 | `show`      | 否     | 是否显示底层浏览器窗口 |
+
+### publish_image
+
+发布小红书多图图文作品（底层执行 `cli publish-image`）。支持上传 1–18 张本地图片，填写标题（1–20 字）、正文（≤ 1000 字）及话题标签；`draft: true` 时点击「暂存离开」保存至平台草稿箱并校验结果。
+
+| 参数          | 必填 | 说明                                                           |
+| ------------- | ---- | -------------------------------------------------------------- |
+| `platform`    | 是   | 目标平台，目前支持 `xhs`（小红书）                             |
+| `phone`       | 是   | 已登录小红书账号手机号或分组名（推导 session partition）       |
+| `title`       | 是   | 图文标题（1–20 字）                                            |
+| `images`      | 是   | 本地图片路径数组（1–18 张，支持 `.png`/`.jpg`/`.jpeg`/`.webp`） |
+| `description` | 否   | 正文描述（上限 1000 字）                                       |
+| `tags`        | 否   | 话题标签，空格或逗号分隔                                       |
+| `draft`       | 否   | `true` 时点击「暂存离开」保存草稿，不公开发布                  |
+| `show`        | 否   | 是否显示底层浏览器窗口                                         |
 
 ## 登录说明
 

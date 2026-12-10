@@ -236,6 +236,28 @@ electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" -
 | `--summary`               | 可选摘要，不传则由掘金自动生成                                                       |
 | `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                           |
 
+## 发布小红书图文（多图）
+
+`cli publish-image` 复用 GUI 中已登录的小红书账号会话，支持按顺序上传 1–18 张本地图片（`.png` / `.jpg` / `.jpeg` / `.webp`），填写标题（1–20 字）、正文（≤ 1000 字）及 `#话题`。`--draft` 会点击「暂存离开」保存到平台草稿箱并校验草稿箱计数更新。
+
+```bash
+electron . cli publish-image -p xhs --phone 13800138000 -t "图文标题" -d "正文描述" --tags "标签1,标签2" -i ./1.png -i ./2.png --draft
+electron . cli publish-image -p xhs --phone 13800138000 -t "图文标题" --images ./1.png,./2.jpg --tags "测试"
+```
+
+### 参数摘要
+
+| 参数                      | 说明                                                                |
+| ------------------------- | ------------------------------------------------------------------- |
+| `-p` / `--platform`       | 发布平台，目前支持 `xhs` / `xiaohongshu` / `小红书`                 |
+| `--phone` / `--partition` | 会话分区，与 GUI 小红书账号一致                                     |
+| `-t` / `--title`          | 图文标题（必填，1–20 字）                                           |
+| `-i` / `--image`          | 本地图片路径（可重复传多个，或用 `--images` 逗号/分号分隔，1–18 张） |
+| `--images`                | 多张本地图片路径，逗号或分号分隔                                    |
+| `-d` / `--description`    | 正文描述（选填，上限 1000 字）                                      |
+| `--tags`                  | 话题标签，空格或逗号分隔                                            |
+| `--draft`                 | 点击「暂存离开」保存至草稿箱，不公开发布                            |
+
 ## 构建命令
 
 - `yarn build`：Windows x64 NSIS

@@ -393,6 +393,11 @@
       "name": "xhs-collection",
       "file": "scripts/test-xhs-collection.js",
       "description": "小红书视频合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"
+    },
+    {
+      "name": "xhs-image",
+      "file": "scripts/test-xhs-image.js",
+      "description": "小红书图文多图发布纯函数、参数校验与按钮坐标回归测试"
     }
   ]
 }
