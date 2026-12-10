@@ -226,6 +226,7 @@ async function runSingleFilePublishInner(
       coverPath,
       horizontalCoverPath,
       noDownload: v.noDownload === true,
+      collection: String(v.collection || "").trim(),
     },
     url: cfg.upload,
     show: v.show,
@@ -266,6 +267,7 @@ async function runSingleFilePublishInner(
     coverPath,
     horizontalCoverPath,
     noDownload: v.noDownload === true,
+    collection: String(v.collection || "").trim(),
     filePath:
       v.publishAt && isRemotePublishFile(sourceFile)
         ? sourceFile

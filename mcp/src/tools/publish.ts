@@ -79,6 +79,11 @@ export const publishVideoTool: Tool = {
         description:
           "Kuaishou (ks) only: uncheck 允许下载此作品 (disallow downloads for this work) and verify the final checkbox state before submitting; the publish aborts if it cannot be confirmed. Ignored on other platforms.",
       },
+      collection: {
+        type: "string",
+        description:
+          "Xiaohongshu (xhs) only: attach the video to an existing collection by exact full name and verify the selected readback before submitting. Aborts if the account has no collections, no matching collection exists, duplicate names cause ambiguity, or readback mismatches. Ignored on other platforms.",
+      },
       creativeStatement: {
         type: "string",
         description:
@@ -198,6 +203,7 @@ export async function handlePublishVideo(
   const show = args.show;
   const draft = args.draft;
   const noDownload = args.noDownload === true;
+  const collection = args.collection == null ? "" : String(args.collection).trim();
   const creativeStatement =
     args.creativeStatement == null ? "" : String(args.creativeStatement).trim();
   const cover = args.cover == null ? "" : String(args.cover).trim();
@@ -348,6 +354,7 @@ export async function handlePublishVideo(
     ...(show ? ["--show"] : []),
     ...(draft ? ["--draft"] : []),
     ...(noDownload ? ["--no-download"] : []),
+    ...(collection ? ["--collection", collection] : []),
     ...(creativeStatement ? ["--creative-statement", creativeStatement] : []),
     ...(cover ? ["--cover", cover] : []),
     ...(horizontalCover ? ["--horizontal-cover", horizontalCover] : []),

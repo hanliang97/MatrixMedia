@@ -121,6 +121,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `sphDramaId`        | 否   | 视频号小程序短剧挂载（**短剧名称**，如 `泳陷错恋`）                          |
 | `sphSeriesId`       | 否   | 视频号剧集挂载（**剧集名称**，视频号原生剧集）                          |
 | `sphLink`           | 否   | 视频号链接对象（`type` 支持 `none` / `product` / `mini_drama` / `sph_series`）；与 `sphProductId` / `sphDramaId` / `sphSeriesId` 同时传时优先快捷字段 |
+| `collection`        | 否   | 小红书合集名称（仅 `xhs` 生效）：按完整名称精确匹配已有合集并回读校验，无合集、未找到、同名歧义或回读不一致时中止发布 |
 
 视频号商品上架草稿调用参数示例：
 

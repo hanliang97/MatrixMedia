@@ -54,6 +54,7 @@ export function parsePublishArgs(subArgv) {
     creativeStatement: null,
     draft: false,
     noDownload: false,
+    collection: null,
     sphLinkType: null,
     sphLinkValue: null,
     dyLinkType: null,
@@ -107,6 +108,17 @@ export function parsePublishArgs(subArgv) {
       out.draft = true;
     } else if (a === "--no-download") {
       out.noDownload = true;
+    } else if (a === "--collection") {
+      if (i + 1 >= args.length || !String(args[i + 1] || "").trim()) {
+        return { ok: false, error: "--collection 必须提供非空合集名称" };
+      }
+      out.collection = String(args[++i]).trim();
+    } else if (a.startsWith("--collection=")) {
+      const val = a.slice("--collection=".length).trim();
+      if (!val) {
+        return { ok: false, error: "--collection 必须提供非空合集名称" };
+      }
+      out.collection = val;
     } else if (a === "--sph-link-type") {
       out.sphLinkType = args[++i];
     } else if (a === "--sph-link-value") {
@@ -522,6 +534,14 @@ export function publishBodyToArgv(body) {
     argv.push("--prefer-native-schedule");
   if (body.noDownload === true || body["no-download"] === true)
     argv.push("--no-download");
+  const collectionName = pickBodyValue(body, [
+    "collection",
+    "collectionName",
+    "collection-name",
+  ]);
+  if (collectionName != null && String(collectionName).trim()) {
+    argv.push("--collection", String(collectionName).trim());
+  }
 
   // 抖音 / 快手商品挂车：与视频号同构，支持平台专属字段与 platformOptions.<pt>.link 两种写法。
   const pushProductLink = (ptKey, extraKeys, quickFlag) => {
@@ -609,6 +629,9 @@ const SHARED_PUBLISH_BODY_KEYS = [
   "draft",
   "noDownload",
   "no-download",
+  "collection",
+  "collectionName",
+  "collection-name",
   "platformOptions",
   "sphLink",
   "sphProductId",
@@ -864,6 +887,8 @@ export function publishHelpText() {
                             里开启了「默认发布到草稿」，即使不加该参数也会自动走草稿。
       --no-download     快手专用：取消勾选「允许下载此作品」并校验终态（其它平台忽略；
                             取消未确认会中止发布，宁可不发不可漏禁下载红线）
+      --collection <name>  小红书专用：将视频添加到指定已有合集（按完整名称精确匹配并回读校验，
+                           其它平台忽略；无合集/未找到/同名歧义/回读不一致时中止发布）
       --sph-product-id <id>   视频号商品上架（快捷参数，等价于 product + 商品编号）
       --sph-drama-id <name>   视频号挂载小程序短剧。值为短剧「名称」而非编号（发布页按名称搜索），
                                 如 --sph-drama-id 泳陷错恋；传数字编号会搜不到。

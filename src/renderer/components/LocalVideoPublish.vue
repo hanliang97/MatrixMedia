@@ -279,6 +279,13 @@
             >禁止下载此作品（仅快手生效：取消勾选「允许下载此作品」并校验终态，未确认会中止发布）</el-checkbox
           >
         </el-form-item>
+        <el-form-item label="添加合集">
+          <el-input
+            v-model="form.collection"
+            clearable
+            placeholder="选填，输入已有合集完整名称（当前仅小红书生效，匹配不到或同名歧义时中止发布）"
+          />
+        </el-form-item>
       </el-form>
 
       <el-divider content-position="left">账号平台选择</el-divider>
@@ -868,6 +875,7 @@ export default {
         // 横版封面绝对路径（4:3，如 1440×1080；B 站优先使用）
         horizontalCoverPath: "",
         noDownload: false,
+        collection: "",
       },
       thisShow: false,
       closeWindow: true,
@@ -1130,6 +1138,7 @@ export default {
         coverPath: "",
         horizontalCoverPath: "",
         noDownload: false,
+        collection: "",
       };
       this.thisShow = false;
       this.closeWindow = true;
@@ -1177,6 +1186,7 @@ export default {
         coverPath: (form.coverPath || "").trim(),
         horizontalCoverPath: (form.horizontalCoverPath || "").trim(),
         noDownload: form.noDownload === true,
+        collection: String(form.collection || "").trim(),
       };
       this.bqTags = parseBqToTags(form.tags || form.bq);
       this.resetPlatformStatementState();
@@ -1294,6 +1304,7 @@ export default {
           coverPath: (this.form.coverPath || "").trim(),
           horizontalCoverPath: (this.form.horizontalCoverPath || "").trim(),
           noDownload: this.form.noDownload === true,
+          collection: String(this.form.collection || "").trim(),
         },
       };
     },
@@ -1936,6 +1947,7 @@ export default {
       this.republishContext = null;
       this.republishTextOtherName = "";
       this.form.noDownload = false;
+      this.form.collection = "";
       this.dirBatchFiles = [];
       this.attrsVisible = false;
     },
@@ -2198,6 +2210,7 @@ export default {
                 bq: video.data.bq,
                 creativeStatement: video.data.creativeStatement,
                 noDownload: video.data.noDownload === true,
+                collection: video.data.collection || "",
                 publishOptions: video.publishOptions,
                 coverPath: video.data.coverPath || "",
                 horizontalCoverPath: video.data.horizontalCoverPath || "",
@@ -2282,6 +2295,7 @@ export default {
               bq: video.data.bq,
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
+              collection: video.data.collection || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
@@ -2321,6 +2335,7 @@ export default {
               bq: video.data.bq,
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
+              collection: video.data.collection || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
@@ -2712,6 +2727,7 @@ export default {
                   creativeStatement,
                   coverPath: fileRow.coverResolved || "",
                   noDownload: this.form.noDownload === true,
+                  collection: String(this.form.collection || "").trim(),
                   filePath,
                   useragent: this.ptConfig[p.pt].useragent,
                   phone: p.phone,
@@ -2766,6 +2782,7 @@ export default {
               creativeStatement,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
+              collection: String(this.form.collection || "").trim(),
             },
             textOtherName,
             selectedFile,
@@ -2802,6 +2819,7 @@ export default {
               creativeStatement,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
+              collection: String(this.form.collection || "").trim(),
               filePath,
               useragent: this.ptConfig[p.pt].useragent,
               phone: p.phone,
