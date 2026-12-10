@@ -13,20 +13,20 @@
       <div
         class="file-field-row"
         @dragover.prevent
-        @drop.prevent="onFileLineDrop"
+        @drop.stop.prevent="onFileLineDrop"
       >
         <div
           class="file-thumb"
           :title="localFilePath ? '点击预览播放' : '点击选择或拖入视频文件'"
-          @click="localFilePath ? (previewVisible = true) : reselectVideoFile()"
+          @click="localFilePath ? openVideoPreview() : reselectVideoFile()"
         >
-          <video
-            v-if="localFilePath"
-            :src="localFileUrl"
-            class="file-thumb-video"
-            muted
-            preload="metadata"
+          <img
+            v-if="thumbnailUrl"
+            :src="thumbnailUrl"
+            class="file-thumb-image"
+            alt="视频缩略图"
           />
+          <i v-else-if="localFilePath" class="el-icon-video-play" />
           <i v-else class="el-icon-upload" />
         </div>
         <div class="file-meta">
@@ -46,7 +46,7 @@
             <el-button
               type="text"
               size="mini"
-              @click="previewVisible = true"
+              @click="openVideoPreview"
               >预览播放</el-button
             >
           </div>
@@ -60,11 +60,19 @@
         width="640px"
         append-to-body
       >
+        <el-alert
+          v-if="previewFailed"
+          title="无法预览此视频，请检查文件位置或视频编码。"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
         <video
-          v-if="previewVisible && localFilePath"
+          v-else-if="previewVisible && localFilePath"
           :src="localFileUrl"
           controls
           autoplay
+          @error="previewFailed = true"
           style="width: 100%; max-height: 70vh; background: #000"
         />
       </el-dialog>
@@ -738,7 +746,8 @@
 </template>
 
 <script>
-import { ipcRenderer } from "electron";
+import { ipcRenderer, nativeImage } from "electron";
+import { getLocalVideoUrl, getVideoThumbnail } from "@/utils/localVideoPreview";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
 import ptConfig from "@/utils/configUrl";
@@ -836,6 +845,9 @@ export default {
       platformVisible: false,
       attrsVisible: false,
       previewVisible: false,
+      previewFailed: false,
+      thumbnailUrl: "",
+      thumbnailRequest: 0,
       localFilePath: "",
       bqTags: [],
       bqComposing: false,
@@ -897,12 +909,8 @@ export default {
     displayFileName() {
       return fileBaseName(this.localFilePath);
     },
-    // 本地视频 file:// 地址（webSecurity:false 下渲染进程可直接播放）；
-    // 路径逐段 encode，避免文件名里的 #/& 等字符破坏 URL
     localFileUrl() {
-      if (!this.localFilePath) return "";
-      const p = String(this.localFilePath).replace(/\\/g, "/");
-      return "file://" + p.split("/").map(encodeURIComponent).join("/");
+      return getLocalVideoUrl(this.localFilePath);
     },
     coverFileName() {
       return this.form.coverPath ? fileBaseName(this.form.coverPath) : "";
@@ -1114,9 +1122,22 @@ export default {
       }
       return "";
     },
+    async setLocalVideo(filePath) {
+      const request = ++this.thumbnailRequest;
+      this.localFilePath = filePath || "";
+      this.previewVisible = false;
+      this.thumbnailUrl = "";
+      if (!filePath) return;
+      const url = await getVideoThumbnail(filePath, nativeImage);
+      if (request === this.thumbnailRequest) this.thumbnailUrl = url;
+    },
+    openVideoPreview() {
+      this.previewFailed = false;
+      this.previewVisible = true;
+    },
     // filePath 为空时直接弹窗、由拖入区选文件；有值则带入并重置表单
     open(filePath) {
-      this.localFilePath = filePath || "";
+      this.setLocalVideo(filePath);
       const defaultTitle = fileStem(filePath);
       this.bqTags = [];
       this.bqComposing = false;
@@ -1166,7 +1187,7 @@ export default {
         this.$message.warning("缺少历史视频路径，无法重发");
         return false;
       }
-      this.localFilePath = filePath;
+      this.setLocalVideo(filePath);
       const defaultTitle = fileStem(filePath);
       const form = payload.form || {};
       this.form = {
@@ -1915,7 +1936,7 @@ export default {
     },
 
     resetState() {
-      this.localFilePath = "";
+      this.setLocalVideo("");
       this.bqTags = [];
       this.bqComposing = false;
       this.resetPlatformStatementState();
@@ -2909,15 +2930,14 @@ export default {
 .file-thumb:hover {
   border-color: #409eff;
 }
-.file-thumb .el-icon-upload {
+.file-thumb i {
   font-size: 48px;
   color: #c0c4cc;
 }
-.file-thumb-video {
+.file-thumb-image {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  background: #000;
+  object-fit: contain;
   pointer-events: none;
 }
 .file-meta {
