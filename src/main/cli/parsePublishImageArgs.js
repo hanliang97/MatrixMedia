@@ -108,6 +108,11 @@ export function parsePublishImageArgs(subArgv) {
       out.show = true;
     } else if (a === "--no-close-window") {
       out.closeWindowAfterPublish = false;
+    } else {
+      return {
+        ok: false,
+        error: `publish-image 不支持的参数: ${a}`,
+      };
     }
   }
 

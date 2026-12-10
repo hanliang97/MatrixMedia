@@ -952,7 +952,10 @@ export default {
       return null;
     },
     async syncPublishProgress(donePayload) {
-      if (!donePayload || !["local", "article"].includes(donePayload.textType))
+      if (
+        !donePayload ||
+        !["local", "article", "image"].includes(donePayload.textType)
+      )
         return;
       if (donePayload.interrupted && !donePayload.nativeSubmitAttempted) return;
       if (

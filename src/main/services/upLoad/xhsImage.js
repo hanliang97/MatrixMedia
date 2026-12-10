@@ -283,6 +283,39 @@ async function fillXhsImageBodyAndTags(page, description, tags) {
   }
 }
 
+/**
+ * 严格评估小红书图文草稿保存结果（单测可直接调用）：
+ * 仅当「草稿箱计数增加」或「出现明确保存成功提示」时才判为 verified；
+ * 禁止仅凭“URL 跳转离开编辑器”判定成功，避免误点「发布」被记成草稿已保存。
+ */
+export function evaluateXhsImageDraftVerdict({
+  draftCountBefore = null,
+  draftCountAfter = null,
+  bodyText = "",
+} = {}) {
+  if (
+    draftCountBefore !== null &&
+    draftCountAfter !== null &&
+    draftCountAfter > draftCountBefore
+  ) {
+    return {
+      outcome: "verified",
+      evidence: `草稿箱计数由 ${draftCountBefore} 增至 ${draftCountAfter}`,
+    };
+  }
+  const body = String(bodyText || "");
+  if (/保存成功|暂存成功|草稿已保存/.test(body)) {
+    return {
+      outcome: "verified",
+      evidence: "暂存离开后出现明确保存成功提示",
+    };
+  }
+  return {
+    outcome: "unverified",
+    evidence: "已点击暂存离开但未能确认草稿箱计数增加或保存成功提示，请手动核对",
+  };
+}
+
 export default async function xhsImage(page, data, window, event) {
   const isDraftMode =
     data.publishMode === "draft" || data.publishToDraft === true;
@@ -435,20 +468,11 @@ export default async function xhsImage(page, data, window, event) {
         clickedOk = true;
         if (isDraftMode) {
           const draftCountAfter = parseXhsDraftCountText(state.body);
-          if (
-            draftCountBefore !== null &&
-            draftCountAfter !== null &&
-            draftCountAfter > draftCountBefore
-          ) {
-            draftVerifiedEvidence = `草稿箱计数由 ${draftCountBefore} 增至 ${draftCountAfter}`;
-          } else if (
-            /保存成功|暂存成功|已保存|草稿/.test(state.body) &&
-            /草稿箱/.test(state.body)
-          ) {
-            draftVerifiedEvidence = "暂存离开后已回到发布入口且草稿箱更新";
-          } else if (state.url !== urlBefore) {
-            draftVerifiedEvidence = `页面已离开编辑器跳转至 ${state.url}`;
-          }
+          draftVerifiedEvidence = evaluateXhsImageDraftVerdict({
+            draftCountBefore,
+            draftCountAfter,
+            bodyText: state.body,
+          });
         }
         break;
       }
@@ -458,14 +482,7 @@ export default async function xhsImage(page, data, window, event) {
       throw new Error(`未能成功点击「${targetText}」按钮`);
     }
 
-    const draftVerdictOverride = isDraftMode
-      ? draftVerifiedEvidence
-        ? { outcome: "verified", evidence: draftVerifiedEvidence }
-        : {
-            outcome: "unverified",
-            evidence: "已点击暂存离开但未能确认草稿箱计数增加，请手动核对",
-          }
-      : undefined;
+    const draftVerdictOverride = isDraftMode ? draftVerifiedEvidence : undefined;
 
     await replyPublishOutcome({
       page,
@@ -477,7 +494,11 @@ export default async function xhsImage(page, data, window, event) {
       isDraftMode,
       successMessage: isDraftMode ? "小红书图文已保存草稿" : "小红书图文上传成功",
       extraPayload: isDraftMode
-        ? { draftVerified: Boolean(draftVerifiedEvidence) }
+        ? {
+            draftVerified: Boolean(
+              draftVerdictOverride && draftVerdictOverride.outcome === "verified"
+            ),
+          }
         : {},
       draftVerdictOverride,
       closeWindowData: isDraftMode

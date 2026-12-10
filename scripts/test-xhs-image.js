@@ -28,6 +28,7 @@ const {
   parseXhsImageCountText,
   parseXhsDraftCountText,
   computeXhsPublishButtonPoint,
+  evaluateXhsImageDraftVerdict,
 } = require("../src/main/services/upLoad/xhsImage.js");
 const ptConfig = require("../src/main/config/ptConfig.js").default;
 
@@ -194,5 +195,72 @@ try {
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
+
+// 4. 严格收紧草稿确认判据：仅跳转或页面自带「草稿箱」静态文字不得判 verified
+assert.strictEqual(
+  evaluateXhsImageDraftVerdict({
+    draftCountBefore: 2,
+    draftCountAfter: 2,
+    bodyText: "草稿箱(2) 暂存草稿",
+  }).outcome,
+  "unverified"
+);
+assert.strictEqual(
+  evaluateXhsImageDraftVerdict({
+    draftCountBefore: null,
+    draftCountAfter: null,
+    bodyText: "已离开编辑器，无成功提示",
+  }).outcome,
+  "unverified"
+);
+assert.strictEqual(
+  evaluateXhsImageDraftVerdict({
+    draftCountBefore: 1,
+    draftCountAfter: 2,
+    bodyText: "图文笔记(2)",
+  }).outcome,
+  "verified"
+);
+assert.strictEqual(
+  evaluateXhsImageDraftVerdict({
+    draftCountBefore: null,
+    draftCountAfter: null,
+    bodyText: "保存成功",
+  }).outcome,
+  "verified"
+);
+
+// 5. 未知参数严格拒绝
+for (const badArg of [
+  ["--publish-at", "2026-12-30 10:00:00"],
+  ["--cover", "./cover.jpg"],
+  ["--collection", "示例合集"],
+  ["--no-download"],
+  ["--unknown-flag"],
+]) {
+  const res = parsePublishImageArgs([
+    "-p",
+    "xhs",
+    "--phone",
+    "1-小红书",
+    "-t",
+    "测试标题",
+    "-i",
+    "./1.png",
+    ...badArg,
+  ]);
+  assert.strictEqual(res.ok, false, `预期拒绝参数: ${badArg.join(" ")}`);
+  assert.ok(/不支持的参数/.test(res.error), res.error);
+}
+
+// 6. videoManager syncPublishProgress 必须放行 image 回写
+const vmSrc = fs.readFileSync(
+  path.join(__dirname, "..", "src", "renderer", "views", "videoManager", "index.vue"),
+  "utf8"
+);
+assert.match(
+  vmSrc,
+  /syncPublishProgress\s*\(donePayload\)\s*\{[\s\S]{0,160}\["local",\s*"article",\s*"image"\]\.includes\(donePayload\.textType\)/
+);
 
 console.log("test-xhs-image passed");
