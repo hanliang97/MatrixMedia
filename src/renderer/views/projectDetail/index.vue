@@ -497,7 +497,7 @@ export default {
         },
         {
           name: "publish_article",
-          desc: "发布掘金文章（需已登录掘金账号）",
+          desc: "发布掘金文章或头条 Word 文章（头条标题最多 30 字）",
           cli: "cli publish-article ...",
         },
         {
@@ -524,7 +524,7 @@ export default {
         },
         {
           cmd: "publish-article",
-          desc: "发布掘金文章，支持 --content 或 --file",
+          desc: "发布掘金文章或头条 Word 文档（--file）",
         },
         { cmd: "accounts", desc: "查看本机账号与登录态，--json 输出稳定 JSON" },
         { cmd: "history", desc: "查看发布历史，--json 输出稳定 JSON" },
@@ -740,7 +740,7 @@ matrixmedia cli history --json --days 7`,
         },
         {
           file: "mcp/src/tools/publishArticle.ts",
-          desc: "publish_article 工具定义（掘金专用，非文章平台可忽略）",
+          desc: "publish_article 工具定义（掘金 / 头条）",
         },
         {
           file: "mcp/src/tools/accounts.ts",

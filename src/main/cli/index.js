@@ -1,5 +1,7 @@
 "use strict";
 
+import { validateToutiaoArticleFile } from "../services/toutiaoArticleFile.js";
+import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import path from "path";
 import fs from "fs";
 import xlsx from "xlsx";
@@ -723,15 +725,19 @@ export async function runCliMain(argv = process.argv) {
     const resolvedCover = v.cover ? path.resolve(v.cover) : "";
     const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
     const publishMode = v.draft ? "draft" : "publish";
+    if (v.platform === "头条") {
+      const doc = validateToutiaoArticleFile(resolvedArticleFile);
+      if (!doc.ok) { console.error(doc.message); return 2; }
+    }
     // partition 按账号记录的 accountKey 规整（新分组模型，见 accountLookup）
     v.partition = resolveTaskPartition({
       partition: v.partition,
       phone: v.phone,
       pt: v.platform,
     });
-    const title = String(v.title).trim();
-    const category = String(v.category || "前端").trim() || "前端";
-    const tags = String(v.tags || "前端 Electron").trim() || "前端 Electron";
+    const title = v.platform === "头条" ? path.basename(resolvedArticleFile) : String(v.title).trim();
+    const category = v.platform === "头条" ? "" : String(v.category || "前端").trim() || "前端";
+    const tags = v.platform === "头条" ? "" : String(v.tags || "前端 Electron").trim() || "前端 Electron";
     const summary = String(v.summary || "");
     const content = String(v.content || "");
     const selectedFile = articleFileName(resolvedArticleFile);
@@ -861,7 +867,8 @@ export async function runCliMain(argv = process.argv) {
     taskPayload.recordDate = recordDate;
     taskPayload.selectedFile = selectedFile;
 
-    const updateRecord = (status, message) => {
+    let importedArticleTitle = "";
+    const updateRecord = (status, message, verified = {}) => {
       if (!recordId) return;
       try {
         changeData({
@@ -870,6 +877,8 @@ export async function runCliMain(argv = process.argv) {
           item: {
             id: recordId,
             date: recordDate,
+            ...(importedArticleTitle ? { bt: importedArticleTitle, bookName: importedArticleTitle, textOtherName: importedArticleTitle } : {}),
+            ...verified,
             publishStatus: status,
             publishSuccessCount: status === "success" ? 1 : 0,
             publishFailCount:
@@ -921,6 +930,7 @@ export async function runCliMain(argv = process.argv) {
 
           const transport = {
             reply(channel, payload) {
+              if (payload && payload.title) importedArticleTitle = String(payload.title);
               if (channel === "puppeteerFile-done") {
                 if (
                   payload &&
@@ -954,11 +964,15 @@ export async function runCliMain(argv = process.argv) {
                   : needsAttention
                   ? "needs_attention"
                   : "success";
+                const completion = resolvePublishCompletion(payload);
+                const verified = payload && payload.publishVerified && payload.publishWorkUrl
+                  ? { publishVerified:true, publishWorkUrl:payload.publishWorkUrl } : {};
                 console.log(
                   JSON.stringify({
                     channel,
-                    status: ok,
-                    resultStatus,
+                    status: v.platform === "头条" ? completion.exitCode === 0 : ok,
+                    resultStatus: v.platform === "头条" ? completion.status : resultStatus,
+                    ...verified,
                     publishMode,
                     ...(typeof payload?.draftVerified === "boolean"
                       ? { draftVerified: payload.draftVerified }
@@ -979,10 +993,10 @@ export async function runCliMain(argv = process.argv) {
                     : "文章发布成功"
                   : "文章发布失败";
                 updateRecord(
-                  ok ? (needsAttention ? "abnormal" : "success") : "failed",
-                  (payload && payload.message) || defaultMsg
+                  v.platform === "头条" ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
+                  (payload && payload.message) || defaultMsg, verified
                 );
-                finish(!ok ? 3 : needsAttention ? 4 : 0);
+                finish(v.platform === "头条" ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {
                 if (
                   payload &&
