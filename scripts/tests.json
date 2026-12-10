@@ -190,6 +190,11 @@
       "description": "只验证离线控制流与发布门禁，不是快手真实 DOM、账号权限或实际发布验收"
     },
     {
+      "name": "local-video-preview",
+      "file": "scripts/test-local-video-preview.js",
+      "description": "本地视频预览路径编码、系统缩略图与缺图回退"
+    },
+    {
       "name": "login-health-check",
       "file": "scripts/test-login-health-check.js",
       "description": "登录态体检与失效告警状态机：转变只通知一次、恢复不通知、连续 2 轮判失效、发布中跳过、持久化读写"
