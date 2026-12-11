@@ -113,9 +113,6 @@ export default {
       return Boolean(this.item.meta && this.item.meta.sidebarLeaf);
     },
   },
-  methods: {
-    accountDisplayLabel,
-  },
   created() {
     try {
       this._ptIcons = require.context("./ptcion", false, /\.(png|jpe?g|svg)$/i);
@@ -126,6 +123,8 @@ export default {
     }
   },
   methods: {
+    // 模板里用到的展示名拼装（分组 - 账号名），必须在 methods 里注册才能被模板访问
+    accountDisplayLabel,
     resolvePath(...paths) {
       return this.basePath + "/" + paths[0];
     },

@@ -306,6 +306,11 @@
       "description": "内置 HTTP 服务（127.0.0.1:30088）访问守卫回归测试"
     },
     {
+      "name": "sidebar-item-methods",
+      "file": "scripts/test-sidebar-item-methods.js",
+      "description": "侧边栏账号项回归：options 不允许重复键、模板用到的 accountDisplayLabel 必须注册进 methods（v0.15.6 分组列表空白）"
+    },
+    {
       "name": "socks-bridge",
       "file": "scripts/test-socks-bridge.js",
       "description": "---------- 参考实现：带 Basic 认证的 HTTP 代理 ----------"

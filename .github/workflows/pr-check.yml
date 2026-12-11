@@ -32,6 +32,8 @@ jobs:
           #     native-schedule native-schedule-batch native-schedule-guard native-schedule-service dy-native-schedule sph-native-schedule
           #   内置 HTTP 服务的访问守卫（Origin 精确比对 + 写接口必须有守卫）：
           #     server-request-guard
+          #   侧边栏分组列表渲染回归（v0.15.6 methods 重复键导致分组整行空白）：
+          #     sidebar-item-methods
           #   登记与历史：
           #     pushdata-dedupe history-status history-args publish-history-csv
           #   平台适配逻辑：
@@ -52,6 +54,7 @@ jobs:
             dy-dual-cover-slot \
             native-schedule native-schedule-batch native-schedule-guard native-schedule-service dy-native-schedule sph-native-schedule \
             server-request-guard \
+            sidebar-item-methods \
             pushdata-dedupe history-status history-args publish-history-csv \
             cover-compat blbl-cover sph-cover-dialog ks-description ks-no-download dy-description \
             video-metadata-tags sph-video-product sph-video-drama sph-video-series sph-entity-options \
