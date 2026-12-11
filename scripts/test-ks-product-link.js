@@ -6,7 +6,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const root = path.join(__dirname, "..");
 const url = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const moduleSource = fs.readFileSync(path.join(root, "src/main/services/upLoad/ksProductLink.js"), "utf8");
+const textReadbackSource = fs.readFileSync(
+  path.join(root, "src/main/services/upLoad/textReadback.js"),
+  "utf8"
+);
+const moduleSource = fs
+  .readFileSync(path.join(root, "src/main/services/upLoad/ksProductLink.js"), "utf8")
+  .replace('"./textReadback.js"', `"${url(textReadbackSource)}"`);
 const link = { enabled: true, type: "product", inputKind: "product_name", value: "完整商品名称 60ml" };
 
 function pageFor(failurePhase, reason) {
@@ -156,6 +162,7 @@ async function main() {
   // 原样执行 ks.js 的发布分支，只替换外部系统依赖；挂车模块使用真实实现。
   const imports = {
     "./ksProductLink.js": url(moduleSource),
+    "./textReadback.js": url(textReadbackSource),
     "../coverCompat.js": url(`export const normalizeCoverForUpload=async(p)=>p;`),
     "./publishOutcome.js": url(`
       export const readPageUrl=()=>"https://offline.invalid/publish";

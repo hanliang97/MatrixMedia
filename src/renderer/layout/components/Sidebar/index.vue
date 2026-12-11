@@ -105,6 +105,7 @@ import {
   buildCompatPhone,
   recordGroupOf,
 } from "../../../../shared/accountIdentity.js";
+import { resolveRouteModuleKey } from "../../../../shared/routeModuleKey.js";
 
 defineComponent({
   name: "Sidebar",
@@ -267,12 +268,9 @@ const syncVisibleRoutes = () => {
 
 const affixWeight = (route) => (route.meta && route.meta.affix ? 1 : 0);
 
-const routeModuleKey = (item) =>
-  item.redirect || (item.meta && item.meta.navModule);
-
 const updateRoutes = () => {
   routes_list.value = permissionStore.routers.map((item) => {
-    if (routeModuleKey(item) != useAppStore().isRoute) {
+    if (resolveRouteModuleKey(item) != useAppStore().isRoute) {
       return { ...item, hidden: true };
     }
     return { ...item, hidden: false };
