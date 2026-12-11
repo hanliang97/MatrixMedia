@@ -65,6 +65,11 @@
       "description": "百家号（baijiahao.baidu.com）数据接口验证脚本"
     },
     {
+      "name": "blbl-article",
+      "file": "scripts/test-blbl-article.js",
+      "description": "哔哩哔哩专栏文章发布、正文插图解析与 CLI 参数回归测试"
+    },
+    {
       "name": "blbl-cover",
       "file": "scripts/test-blbl-cover.js"
     },

@@ -21,6 +21,7 @@ export default {
   哔哩哔哩: {
     index: "https://member.bilibili.com/platform/home",
     upload: "https://member.bilibili.com/platform/upload/video/frame/",
+    articleUpload: "https://member.bilibili.com/platform/upload/text/new-edit",
     useragent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
     listIndex: "https://member.bilibili.com/platform/upload-manager/article",
   },

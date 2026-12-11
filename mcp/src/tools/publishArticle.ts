@@ -1,8 +1,12 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-export function derivePartition(phone: string): string {
-  return `persist:${phone}掘金`;
+export function derivePartition(
+  phone: string,
+  platform: 'juejin' | 'blbl' = 'juejin'
+): string {
+  const ptName = platform === 'blbl' ? '哔哩哔哩' : '掘金';
+  return `persist:${phone}${ptName}`;
 }
 
 function getNonEmptyString(value: unknown): string | null {
@@ -39,50 +43,55 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金文章，需要已登录掘金账号。账号会通过 phone 自动推导 session partition。',
+  description:
+    '发布文章到掘金或哔哩哔哩（B站专栏），需要对应平台账号已登录。支持直接传入正文或 .md/.txt 文件；B站专栏仅按段落和本地插图 ![alt](路径) 解析，不渲染 Markdown 语法，标题上限 50 字，并支持 draft 仅存草稿。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin'],
-        description: '目标平台，目前仅支持 juejin。',
+        enum: ['juejin', 'blbl'],
+        description: '目标平台：juejin（掘金）或 blbl（哔哩哔哩专栏）。',
       },
       phone: {
         type: 'string',
-        description: '已登录掘金账号的手机号，用于推导 session partition。',
+        description: '已登录账号手机号或分组名（如 1-bilibili），由 CLI 自动解析对应 session partition。',
       },
       title: {
         type: 'string',
-        description: '文章标题。',
+        description: '文章标题（哔哩哔哩专栏上限 50 字）。',
       },
       content: {
         type: 'string',
-        description: '文章正文内容。content 和 file 至少提供一个。',
+        description: '文章正文内容。content 和 file 至少提供一个；B站专栏支持段落与 ![alt](路径) 本地插图。',
       },
       file: {
         type: 'string',
-        description: '文章 Markdown 文件路径。content 和 file 至少提供一个。',
+        description: '本地 .md/.txt 文章文件路径。content 和 file 至少提供一个；B站专栏仅按段落和本地插图 ![alt](路径) 解析，不渲染 Markdown 语法。',
       },
       cover: {
         type: 'string',
-        description: '可选本地封面图片路径。',
+        description: '可选本地封面图片路径（仅掘金使用）。',
       },
       category: {
         type: 'string',
-        description: '可选文章分类。',
+        description: '可选文章分类（仅掘金使用）。',
       },
       tags: {
         type: 'string',
-        description: '可选标签字符串。',
+        description: '可选标签字符串（仅掘金使用）。',
       },
       summary: {
         type: 'string',
-        description: '可选文章摘要。',
+        description: '可选文章摘要（仅掘金使用）。',
       },
       publishAt: {
         type: 'string',
-        description: '可选定时发布时间，格式由 CLI 校验。',
+        description: '可选定时发布时间（与 draft 互斥），格式由 CLI 校验。',
+      },
+      draft: {
+        type: 'boolean',
+        description: '如果为 true，仅保存到平台草稿箱，不点击发布（当前仅 blbl 哔哩哔哩专栏支持）。',
       },
       show: {
         type: 'boolean',
@@ -94,9 +103,10 @@ export const publishArticleTool: Tool = {
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin') {
-    throw new Error('platform must be juejin');
+  if (args.platform !== 'juejin' && args.platform !== 'blbl') {
+    throw new Error('platform must be juejin or blbl');
   }
+  const platform = args.platform;
 
   const phone = getNonEmptyString(args.phone);
   if (phone === null) {
@@ -106,6 +116,12 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const title = getNonEmptyString(args.title);
   if (title === null) {
     throw new Error('title must be non-empty string');
+  }
+  if (platform === 'blbl') {
+    const titleLen = Array.from(title).length;
+    if (titleLen > 50) {
+      throw new Error(`参数错误: 哔哩哔哩专栏标题不能超过 50 字（当前 ${titleLen} 字）`);
+    }
   }
 
   const content = getNonEmptyString(args.content);
@@ -119,15 +135,23 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const tags = getNonEmptyString(args.tags);
   const summary = getNonEmptyString(args.summary);
   const publishAt = getNonEmptyString(args.publishAt);
+  const draft = args.draft === true;
+
+  if (draft && platform === 'juejin') {
+    throw new Error('当前仅 blbl（哔哩哔哩专栏）支持 draft 保存草稿');
+  }
+  if (draft && publishAt !== null) {
+    throw new Error('draft 与 publishAt 不能同时使用');
+  }
 
   const cliArgs: string[] = [
     'publish-article',
     '-p',
-    'juejin',
+    platform,
     '-t',
     title,
-    '--partition',
-    derivePartition(phone),
+    '--phone',
+    phone,
     ...(content !== null ? ['--content', content] : []),
     ...(file !== null ? ['--file', file] : []),
     ...(cover !== null ? ['--cover', cover] : []),
@@ -135,6 +159,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     ...(tags !== null ? ['--tags', tags] : []),
     ...(summary !== null ? ['--summary', summary] : []),
     ...(publishAt !== null ? ['--publish-at', publishAt] : []),
+    ...(draft ? ['--draft'] : []),
     ...(args.show === true ? ['--show'] : []),
   ];
 
@@ -159,11 +184,49 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
       throw new Error(getCliMessage(result, '文章发布失败'));
     }
 
-    return JSON.stringify({
+    const out: Record<string, unknown> = {
       status: 'success',
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
+      ...((lastJson as any)?.publishMode != null
+        ? { publishMode: (lastJson as any).publishMode }
+        : {}),
+      ...((lastJson as any)?.draftVerified !== undefined
+        ? { draftVerified: (lastJson as any).draftVerified }
+        : {}),
+      ...((lastJson as any)?.effectiveTitle != null
+        ? { effectiveTitle: (lastJson as any).effectiveTitle }
+        : {}),
       message: getCliMessage(result, '文章发布成功'),
-    });
+    };
+    return JSON.stringify(out);
+  }
+
+  if (result.exitCode === 4) {
+    const lastJson = (isObject(result.lastJson) ? result.lastJson : {}) as Record<
+      string,
+      unknown
+    >;
+    const out: Record<string, unknown> = {
+      status: 'needs_attention',
+      publishMode:
+        typeof lastJson.publishMode === 'string'
+          ? lastJson.publishMode
+          : lastJson.outcome === 'draft_unverified'
+            ? 'draft'
+            : 'publish',
+      outcome: lastJson.outcome ?? 'needs_attention',
+      resultStatus: lastJson.resultStatus ?? 'abnormal',
+      id: lastJson.id ?? null,
+      needsAttention: true,
+      ...(lastJson.draftVerified !== undefined
+        ? { draftVerified: lastJson.draftVerified }
+        : {}),
+      ...(typeof lastJson.failScreenshot === 'string' && lastJson.failScreenshot
+        ? { failScreenshot: lastJson.failScreenshot }
+        : {}),
+      message: getCliMessage(result, '发布状态待人工核对，请检查平台作品管理或草稿箱'),
+    };
+    return JSON.stringify(out);
   }
 
   if (result.exitCode === 5) {
