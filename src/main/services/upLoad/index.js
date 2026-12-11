@@ -4,6 +4,7 @@ export { default as blbl } from "./blbl.js";
 export { default as sph } from "./sph.js";
 export { default as tt } from "./tt.js";
 export { default as ks } from "./ks.js";
+export { default as ksImage } from "./ksImage.js";
 export { default as xhs } from "./xhs.js";
 export { default as juejin } from "./juejin.js";
 export { default as fqsp } from "./fqsp.js";

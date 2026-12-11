@@ -236,6 +236,28 @@ electron . cli publish-article -p juejin --phone 13800138000 -t "文章标题" -
 | `--summary`               | 可选摘要，不传则由掘金自动生成                                                       |
 | `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                           |
 
+## 发布快手图文（多图）
+
+`cli publish-image` 复用 GUI 中已登录的快手账号会话，支持按顺序上传 1–31 张本地图片（`.png` / `.jpg` / `.jpeg` / `.webp`）。快手无独立标题输入框，CLI 会自动将标题、作品描述和 `#标签` 合写进作品描述（总上限 500 字，超长提前拦截报错）。
+
+```bash
+electron . cli publish-image -p ks --phone 13800138000 -t "图文标题" -d "作品描述" --tags "标签1,标签2" -i ./1.png -i ./2.png --draft
+electron . cli publish-image -p ks --phone 13800138000 -t "图文标题" --images ./1.png,./2.jpg --tags "测试"
+```
+
+### 参数摘要
+
+| 参数                       | 说明                                                                 |
+| -------------------------- | -------------------------------------------------------------------- |
+| `-p` / `--platform`        | 发布平台，目前支持 `ks` / `kuaishou` / `快手`                        |
+| `--phone` / `--partition`  | 会话分区，与 GUI 快手账号一致                                        |
+| `-t` / `--title`           | 图文标题（必填，与描述、话题合写进快手作品描述，总上限 500 字）      |
+| `-i` / `--image`           | 本地图片路径（可重复传多个，或用 `--images` 逗号/分号分隔，1–31 张） |
+| `--images`                 | 多张本地图片路径，逗号或分号分隔                                     |
+| `-d` / `--description`     | 作品描述（选填）                                                     |
+| `--tags`                   | 话题标签，空格或逗号分隔                                             |
+| `--draft`                  | 点击「取消」退出图文编辑，不公开发布（快手网页端无草稿箱，无法核验，返回 `needs_attention` / 退出码 `4`） |
+
 ## 构建命令
 
 - `yarn build`：Windows x64 NSIS

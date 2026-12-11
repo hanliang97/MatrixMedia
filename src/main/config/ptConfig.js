@@ -43,6 +43,7 @@ export default {
   快手: {
     index: "https://cp.kuaishou.com/profile",
     upload: "https://cp.kuaishou.com/article/publish/video?tabType=1",
+    imageUpload: "https://cp.kuaishou.com/article/publish/video?tabType=2",
     useragent:
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
     listIndex: "https://cp.kuaishou.com/article/manage/video",
