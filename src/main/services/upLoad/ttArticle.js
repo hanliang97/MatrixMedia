@@ -1,5 +1,5 @@
 import { validateToutiaoArticleFile } from "../toutiaoArticleFile.js";
-import { createArticleListReader, newPublishedArticle } from "./ttArticleReceipt.js";
+import { createArticleListReader, newSubmittedArticle } from "./ttArticleReceipt.js";
 import maybeClosePublishWindow from "./closeWindow.js";
 
 const IMPORT_BUTTON = '.syl-toolbar-tool.doc-import button.syl-toolbar-button';
@@ -55,8 +55,12 @@ function previewState() {
   return 'unknown';
 }
 
-async function openArticlePreview(page) {
-  const clickPreview = async () => (await waitForAction(page, '预览并发布')).evaluate(el => el.click());
+async function openArticlePreview(page, beforeClick) {
+  const clickPreview = async () => {
+    const button = await waitForAction(page, '预览并发布');
+    beforeClick();
+    await button.evaluate(el => el.click());
+  };
   await clickPreview();
   const deadline = Date.now() + 45000;
   let sawCoverBlock = false, retried = false;
@@ -71,8 +75,8 @@ async function openArticlePreview(page) {
     await page.waitForTimeout(200);
   } while (Date.now() < deadline);
   throw new Error(sawCoverBlock
-    ? '头条提示「请完成封面图设置」，未进入确认界面。请核对封面后重试，尚未发布'
-    : '编辑页未进入确认发布界面，请核对页面校验提示，尚未发布');
+    ? '头条提示「请完成封面图设置」，未进入确认界面'
+    : '等待确认发布界面超时');
 }
 
 // Electron 的后台窗口可能没有可靠的鼠标命中坐标。只激活已识别的控件，
@@ -102,19 +106,22 @@ async function openImportPanel(page) {
   }
 }
 
-export async function prepareToutiaoArticlePreview(page, data) {
+async function importToutiaoDocument(page, data) {
   const doc = validateToutiaoArticleFile(data.data && data.data.articleFilePath);
   if (!doc.ok) throw new Error(doc.message);
   if (data.publishToDraft || data.publishMode === 'draft') throw new Error('头条文章不支持仅存草稿，未提交');
   let stage = '等待文章编辑器';
   let importedTitle = '';
+  let checkDraft = false;
   try {
     const editor = await page.waitForFunction(readEditor, { timeout: 30000 }, false);
     const initial = await editor.jsonValue();
-    if (initial.title || initial.hasBody) throw new Error('文章编辑器已有内容，为避免覆盖草稿，未导入文档');
+    checkDraft = Boolean(initial.title || initial.hasBody);
+    if (checkDraft) throw new Error('文章编辑器已有内容，为避免覆盖草稿，未导入文档');
     stage = '打开文档导入弹窗';
     const input = await openImportPanel(page);
     stage = '上传并解析文档';
+    checkDraft = true;
     await input.uploadFile(doc.filePath);
     const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true);
     const {title, length} = await parsed.jsonValue();
@@ -138,23 +145,20 @@ export async function prepareToutiaoArticlePreview(page, data) {
     if ((await saveState.jsonValue()) !== '草稿已保存') {
       throw new Error('Word 已导入，但头条提示「保存失败」。请在同一账号的头条创作中心核对草稿，未提交发布');
     }
-    stage = '打开发布预览';
-    const confirm = await openArticlePreview(page);
-    return {title, confirm};
+    return title;
   } catch (error) {
-    const failure = new Error(`${stage}：${error.message || error}`);
+    const hint = checkDraft ? '请在该账号的头条号草稿箱检查自动保存的草稿，处理后从空白编辑器重新导入。' : '';
+    const failure = new Error(`${stage}：${error.message || error} ${hint}`.trim());
     failure.title = importedTitle;
     throw failure;
   }
 }
 
 export default async function publishToutiaoArticle(page, data, window, event) {
-  let title = '', confirming = false;
+  let title = '';
   let receipt, reader, baseline, submittedAt;
   try {
-    const preview = await prepareToutiaoArticlePreview(page, data);
-    const confirm = preview.confirm;
-    title = preview.title;
+    title = await importToutiaoDocument(page, data);
     const feedback = '[role=status],[role=alert],.byte-message-content,[class*=success-message]';
     const successFeedback = selector => Array.from(document.querySelectorAll(selector)).some(el =>
       el.getClientRects().length && /^(文章)?(发布成功|提交成功)[！!。]?$/.test(el.innerText.trim()));
@@ -164,24 +168,25 @@ export default async function publishToutiaoArticle(page, data, window, event) {
       reader = createArticleListReader(window, title);
       baseline = reader && await reader.snapshot();
     } catch (_) {}
-    submittedAt = Date.now();
-    confirming = true; // 点击后断网/跳转也可能已成功，不得重发。
+    // 从首次预览点击起，任何跳转或超时都可能意味着平台已受理。
+    const confirm = await openArticlePreview(page, () => { submittedAt ??= Date.now(); });
+    if (await page.evaluate(successFeedback, feedback)) throw new Error('预览后已出现成功提示，跳过确认');
     await confirm.evaluate(el => el.click());
     await page.waitForFunction(successFeedback, { timeout: reader && baseline ? 6000 : 30000 }, feedback);
     receipt = { status: true, message: '头条已提示文章提交成功' };
   } catch (error) {
     title = title || error.title || '';
-    receipt = confirming
-      ? { status: true, publishAbnormal: true, needsAttention: true, outcome: 'publish_abnormal', message: '已尝试确认发布，但未取得成功回执。请先到头条内容管理核对，不要直接重发。' }
+    receipt = submittedAt
+      ? { status: true, publishAbnormal: true, needsAttention: true, outcome: 'publish_abnormal', message: `已点击预览，发布结果待核对（${error.message || error}）。请先查看头条作品管理；若未找到作品，再检查草稿箱。请勿直接重发。` }
       : { status: false, noRetry: true, message: String(error.message || error) };
   }
-  if (confirming && receipt.publishAbnormal && Array.isArray(baseline)) {
+  if (receipt.publishAbnormal && Array.isArray(baseline)) {
     // 最终按钮绝不重试。成功提示可能很短或被跳转吞掉，只重新读取作品列表。
     try {
       for (let i=0; i<3; i++) {
-        const workUrl = newPublishedArticle(baseline, await reader.snapshot(), submittedAt, Date.now());
-        if (workUrl) {
-          receipt = { status:true, publishVerified:true, publishWorkUrl:workUrl, message:'已在头条作品管理核实：文章已发布' };
+        const submission = newSubmittedArticle(baseline, await reader.snapshot(), submittedAt, Date.now());
+        if (submission) {
+          receipt = { status: true, ...submission };
           break;
         }
         if (i<2) await new Promise(resolve => setTimeout(resolve,2000));

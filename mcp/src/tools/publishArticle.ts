@@ -35,7 +35,7 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金文章或导入头条 Word 文章。头条从文档导入标题和正文，标题最多 30 字；会先预览并在确认页发布。',
+  description: '发布掘金文章或导入头条 Word 文章。头条从文档导入标题和正文，标题最多 30 字；将自动预览并确认公开发布，账号的默认草稿设置仅适用于视频。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -158,6 +158,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
 
     return JSON.stringify({
       status: 'success',
+      ...(lastJson.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
       ...(lastJson.publishVerified === true && typeof lastJson.publishWorkUrl === 'string' ? { publishVerified:true, publishWorkUrl:lastJson.publishWorkUrl } : {}),
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
       message: getCliMessage(result, '文章发布成功'),

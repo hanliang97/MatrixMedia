@@ -502,7 +502,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       return;
     }
   }
-  const maxRetries = data.pt === "头条" && data.textType === "article" ? 1 : getPublishAttemptLimit(data, 5);
+  const isToutiaoArticle = data.pt === "头条" && data.textType === "article";
+  const maxRetries = getPublishAttemptLimit(data, 5);
   let currentAttempt = 0;
   let finished = false;
   let activeBrowser = null;
@@ -1009,8 +1010,11 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           safeReply("puppeteerFile-done", {
             ...data,
-            status: false,
-            message: `发布页面渲染进程异常崩溃（${reason}）`,
+            ...(isToutiaoArticle ? {
+              status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
+              outcome: "publish_abnormal",
+              message: "头条文章发布窗口异常关闭，请先到头条作品管理和草稿箱核对，避免重复发布。",
+            } : { status: false, message: `发布页面渲染进程异常崩溃（${reason}）` }),
           });
           finishOnce();
           if (win && !win.isDestroyed()) {
@@ -1299,7 +1303,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           const currentUrl = page.url();
           if (isExpectedPublishUrl(data, currentUrl)) {
-            const action = data.pt === "头条" && data.textType === "article" ? publishToutiaoArticle : Type[data.pt];
+            const action = isToutiaoArticle ? publishToutiaoArticle : Type[data.pt];
             if (typeof action !== "function") {
               // pt 没注册处理器属于配置/调用方错误，重试 5 次也变不出来 handler，
               // 反而会反复打开同一个 URL，触发站点重复登录（典型例子：账号管理

@@ -106,7 +106,7 @@
                     <el-tag
                       size="mini"
                       :type="publishStatusType(sub.publishStatus)"
-                      >{{ publishStatusText(sub.publishStatus) }}</el-tag
+                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus) }}</el-tag
                     >
                     <el-button
                       v-if="canInspectPublishWindow(scope.row, sub)"
@@ -606,7 +606,8 @@ export default {
       if (status === "login_required") return "danger";
       return "warning";
     },
-    publishStatusText(status) {
+    publishStatusText(status, reviewStatus) {
+      if (status === 'success' && reviewStatus === 'pending') return '已发布';
       if (status === "success") return "成功";
       if (status === "fail" || status === "failed") return "失败";
       if (status === "abnormal") return "发布异常";
@@ -1089,6 +1090,8 @@ export default {
             : "failed",
           // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
           failScreenshot: success ? "" : failScreenshot,
+          ...(donePayload.textType === 'article' && donePayload.pt === '头条'
+            ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
           ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
             ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
           ...(donePayload.textType === "article" && donePayload.pt === "头条" && donePayload.title

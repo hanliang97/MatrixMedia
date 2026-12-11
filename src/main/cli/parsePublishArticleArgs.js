@@ -177,7 +177,7 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | tt | 头条
+  -p, --platform <id>   平台：juejin | tt | 头条（头条文章将公开发布，账号默认草稿设置仅适用于视频）
   -t, --title <text>    文章标题（掘金必填；头条从导入文档读取并限制 30 字）
       --content <text>  文章正文；与 --file 至少提供一个
   -f, --file <path>     正文文件；掘金支持 Markdown，头条支持 .docx/.pdf/.txt（最大 15 MB）

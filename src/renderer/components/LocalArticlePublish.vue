@@ -180,8 +180,10 @@
       />
 
       <div slot="footer" class="dialog-footer">
+        <el-alert v-if="articlePlatform === '头条'" type="warning" :closable="false"
+          title="头条文章将公开发布，账号的「默认发布到草稿」设置仅适用于视频。" />
         <el-button @click="platformVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleBatchPublish">发布</el-button>
+        <el-button type="primary" @click="handleBatchPublish">{{ articlePlatform === '头条' ? '确认公开发布' : '发布' }}</el-button>
       </div>
 
       <!-- 旧的 <webview> 登录弹窗已迁移到主进程的独立 BrowserWindow，

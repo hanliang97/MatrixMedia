@@ -182,7 +182,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `publishAt` | 否     | 定时发布时间           |
 | `show`      | 否     | 是否显示底层浏览器窗口 |
 
-头条示例：`{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx"}`。头条不支持掘金元数据、定时或草稿选项；点击确认后结果不明返回 `publish_abnormal`，请先核对后台。
+头条示例：`{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx"}`。头条不支持掘金元数据、定时或草稿选项；文章将公开发布，账号的默认草稿设置仅适用于视频。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
 
 ## 登录说明
 
