@@ -24,6 +24,9 @@
           <el-button type="success" @click="openArticlePublish"
             >发布文章</el-button
           >
+          <el-button type="success" plain @click="openImagePublish"
+            >发布图文</el-button
+          >
         </div>
         <div class="toolbar-right">
           <el-button plain :loading="exportingHistory" @click="exportHistory"
@@ -45,6 +48,7 @@
 
     <LocalVideoPublish ref="localPublishRef" @published="loadRecords" />
     <LocalArticlePublish ref="articlePublishRef" @published="loadRecords" />
+    <LocalImagePublish ref="imagePublishRef" @published="loadRecords" />
 
     <div class="info-box">
       <template v-for="(item, index) in dataList">
@@ -227,6 +231,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import LocalImagePublish from "@/components/LocalImagePublish.vue";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   accountDisplayLabel,
@@ -246,6 +251,7 @@ export default {
   components: {
     LocalVideoPublish,
     LocalArticlePublish,
+    LocalImagePublish,
   },
   data() {
     return {
@@ -512,6 +518,7 @@ export default {
     },
     canGetStatus(row) {
       if (!row) return false;
+      if (row.textType === "image") return false;
       if (row.textType !== "article") return true;
       return (row.showAlltype || [row]).some(
         (item) => item && item.textType === "article" && item.pt === "掘金"
@@ -949,7 +956,10 @@ export default {
       return null;
     },
     async syncPublishProgress(donePayload) {
-      if (!donePayload || !["local", "article"].includes(donePayload.textType))
+      if (
+        !donePayload ||
+        !["local", "article", "image"].includes(donePayload.textType)
+      )
         return;
       if (donePayload.interrupted && !donePayload.nativeSubmitAttempted) return;
       if (
@@ -1142,6 +1152,9 @@ export default {
     openArticlePublish() {
       this.$refs.articlePublishRef.open();
     },
+    openImagePublish() {
+      this.$refs.imagePublishRef.open();
+    },
 
     loadRecords() {
       dataRequest({
@@ -1159,7 +1172,7 @@ export default {
         const tempData = {};
         const list = data[key] || [];
         list.forEach((row) => {
-          if (!["local", "article"].includes(row.textType)) return;
+          if (!["local", "article", "image"].includes(row.textType)) return;
           const mergeKey =
             row.textType === "article"
               ? this.buildArticleMergeKey(row)

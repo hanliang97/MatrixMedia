@@ -1,6 +1,7 @@
 "use strict";
 
 import xhsHandler from "./xhs.js";
+import xhsImageHandler from "./xhsImage.js";
 
 /**
  * 小红书 + 真实 Chrome 浏览器的发布处理器。
@@ -43,7 +44,9 @@ export default async function xhsChromeHandler(page, data, browser, event) {
   };
 
   try {
-    await xhsHandler(page, data, fakeWindow, event);
+    const targetHandler =
+      data && data.textType === "image" ? xhsImageHandler : xhsHandler;
+    await targetHandler(page, data, fakeWindow, event);
   } catch (err) {
     console.error("[xhs-chrome] 发布流程异常:", err?.message || err);
   } finally {
