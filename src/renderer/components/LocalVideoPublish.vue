@@ -361,7 +361,7 @@
           </template>
           <template v-else>
             <div class="platform-leaf-main">
-              <span class="platform-leaf-name">{{ data.pt }}</span>
+              <span class="platform-leaf-name">{{ accountDisplayLabel(data) }}</span>
               <span
                 v-if="data.proxyDisplay"
                 class="platform-leaf-proxy"
@@ -784,6 +784,7 @@ import {
 } from "../../shared/xhsPublishPolicy.js";
 import { resolveEffectivePublishMode } from "../../shared/accountPublishSettings.js";
 import {
+  accountDisplayLabel,
   accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
@@ -986,6 +987,7 @@ export default {
     }
   },
   methods: {
+    accountDisplayLabel,
     platformSupportsCreativeStatement,
     /** AI 生成素材：名称（默认文件名）+ 已填的标题 / 简介 / 标签 */
     getAiContext() {
@@ -3046,6 +3048,9 @@ export default {
 }
 .platform-leaf-name {
   margin-right: 4px;
+  /* 带上账号名后可能较长：在 180px 的节点内换行，不撑破布局 */
+  max-width: 100%;
+  word-break: break-all;
 }
 .platform-leaf-proxy {
   margin-right: 4px;
