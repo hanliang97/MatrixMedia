@@ -62,6 +62,12 @@ const showResult = captureWarn(() => ok([...base, "--content", "正文", "--show
 assert.strictEqual(showResult.value.show, false);
 assert.ok(showResult.warnings.some(text => text.includes("已忽略 --show")), showResult.warnings.join("\n"));
 
+// 百家号别名、--draft 与文档格式支持
+assert.strictEqual(ok(["-p", "bjh", "--phone", "1-百家号", "-t", "标题", "--content", "正文"]).platform, "百家号");
+assert.strictEqual(ok(["-p", "bjh", "--phone", "1-百家号", "-t", "标题", "--content", "正文"]).partition, "persist:1百家号");
+assert.strictEqual(ok(["-p", "baijiahao", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx", "--draft"]).draft, true);
+assert.strictEqual(ok(["-p", "百家号", "--phone", "13800138000", "-t", "标题", "-f", "./a.pdf"]).platform, "百家号");
+
 fail(["-p", "dy", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "未知平台");
 fail(["-p", "juejin", "--phone", "13800138000", "--content", "正文"], "缺少 --title");
 fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题"], "缺少 --content 或 --file");
@@ -70,5 +76,9 @@ fail([...base, "--content", "正文", "--category", "--tags", "a"], "缺少 --ca
 fail([...base, "--file", "   "], "缺少 --content 或 --file");
 fail(["-p", "juejin", "--phone", "   ", "-t", "标题", "--content", "正文"], "缺少 --phone 或完整 --partition");
 fail(["-p", "juejin", "--partition", "   ", "-t", "标题", "--content", "正文"], "缺少 --phone 或完整 --partition");
+fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--draft"], "掘金文章发布暂不支持 --draft");
+fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx"], "仅支持 .md 或 .txt");
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "-f", "./a.doc"], "仅支持 .md、.txt、.docx 或 .pdf");
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--draft", "--publish-at", "2026-05-13 10:00:00"], "不能同时使用");
 
 console.log("test-publish-article-args passed");

@@ -1,8 +1,16 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-export function derivePartition(phone: string): string {
-  return `persist:${phone}掘金`;
+const ARTICLE_PLATFORM_NAMES = {
+  juejin: '掘金',
+  bjh: '百家号',
+} as const;
+
+type ArticlePlatform = keyof typeof ARTICLE_PLATFORM_NAMES;
+
+export function derivePartition(phone: string, platform: ArticlePlatform = 'juejin'): string {
+  const key = String(phone || '').split('-')[0];
+  return `persist:${key}${ARTICLE_PLATFORM_NAMES[platform]}`;
 }
 
 function getNonEmptyString(value: unknown): string | null {
@@ -39,30 +47,30 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金文章，需要已登录掘金账号。账号会通过 phone 自动推导 session partition。',
+  description: '发布掘金或百家号文章，需要已登录对应平台账号。账号会通过 phone 自动推导 session partition。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin'],
-        description: '目标平台，目前仅支持 juejin。',
+        enum: ['juejin', 'bjh'],
+        description: '目标平台：juejin（掘金）或 bjh（百家号）。',
       },
       phone: {
         type: 'string',
-        description: '已登录掘金账号的手机号，用于推导 session partition。',
+        description: '已登录账号手机号/分组名，用于推导 session partition。',
       },
       title: {
         type: 'string',
-        description: '文章标题。',
+        description: '文章标题（百家号要求 2-64 字）。',
       },
       content: {
         type: 'string',
-        description: '文章正文内容。content 和 file 至少提供一个。',
+        description: '文章正文内容（百家号仅按段落与本地插图 ![alt](本地图片路径) 解析，不渲染 Markdown 语法）。content 和 file 至少提供一个。',
       },
       file: {
         type: 'string',
-        description: '文章 Markdown 文件路径。content 和 file 至少提供一个。',
+        description: '文章文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法）。content 和 file 至少提供一个。',
       },
       cover: {
         type: 'string',
@@ -70,19 +78,23 @@ export const publishArticleTool: Tool = {
       },
       category: {
         type: 'string',
-        description: '可选文章分类。',
+        description: '可选文章分类（仅掘金）。',
       },
       tags: {
         type: 'string',
-        description: '可选标签字符串。',
+        description: '可选标签字符串（仅掘金）。',
       },
       summary: {
         type: 'string',
-        description: '可选文章摘要。',
+        description: '可选文章摘要（仅掘金）。',
       },
       publishAt: {
         type: 'string',
         description: '可选定时发布时间，格式由 CLI 校验。',
+      },
+      draft: {
+        type: 'boolean',
+        description: '是否保存为草稿（仅 bjh 支持）。',
       },
       show: {
         type: 'boolean',
@@ -94,9 +106,10 @@ export const publishArticleTool: Tool = {
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin') {
-    throw new Error('platform must be juejin');
+  if (args.platform !== 'juejin' && args.platform !== 'bjh') {
+    throw new Error('platform must be juejin or bjh');
   }
+  const platform: ArticlePlatform = args.platform;
 
   const phone = getNonEmptyString(args.phone);
   if (phone === null) {
@@ -114,20 +127,29 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     throw new Error('content or file must be non-empty string');
   }
 
+  const draft = args.draft === true;
+  if (draft && platform === 'juejin') {
+    throw new Error('juejin does not support draft mode');
+  }
+
   const cover = getNonEmptyString(args.cover);
   const category = getNonEmptyString(args.category);
   const tags = getNonEmptyString(args.tags);
   const summary = getNonEmptyString(args.summary);
   const publishAt = getNonEmptyString(args.publishAt);
 
+  if (draft && publishAt !== null) {
+    throw new Error('draft and publishAt cannot be used together');
+  }
+
   const cliArgs: string[] = [
     'publish-article',
     '-p',
-    'juejin',
+    platform,
+    '--phone',
+    phone,
     '-t',
     title,
-    '--partition',
-    derivePartition(phone),
     ...(content !== null ? ['--content', content] : []),
     ...(file !== null ? ['--file', file] : []),
     ...(cover !== null ? ['--cover', cover] : []),
@@ -135,6 +157,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     ...(tags !== null ? ['--tags', tags] : []),
     ...(summary !== null ? ['--summary', summary] : []),
     ...(publishAt !== null ? ['--publish-at', publishAt] : []),
+    ...(draft ? ['--draft'] : []),
     ...(args.show === true ? ['--show'] : []),
   ];
 
@@ -159,11 +182,20 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
       throw new Error(getCliMessage(result, '文章发布失败'));
     }
 
+    const draftVerified =
+      typeof lastJson.draftVerified === 'boolean' ? lastJson.draftVerified : undefined;
+
     return JSON.stringify({
       status: 'success',
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
-      message: getCliMessage(result, '文章发布成功'),
+      ...(draft ? { publishMode: 'draft' } : {}),
+      ...(draft && draftVerified !== undefined ? { draftVerified } : {}),
+      message: getCliMessage(result, draft ? '文章保存草稿成功' : '文章发布成功'),
     });
+  }
+
+  if (result.exitCode === 4) {
+    throw new Error('草稿/发布需人工核对: ' + getCliMessage(result, '未能确认保存结果，请到平台核对'));
   }
 
   if (result.exitCode === 5) {

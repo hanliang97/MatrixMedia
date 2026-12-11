@@ -60,7 +60,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
-| `publish_article` | `cli publish-article ...` | 发布掘金文章（后台任务，需已登录掘金账号）     |
+| `publish_article` | `cli publish-article ...` | 发布掘金或百家号文章（后台任务，支持草稿/Word导入/正文插图） |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -169,19 +169,20 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 ### publish_article
 
-| 参数        | 必填   | 说明                   |
-| ----------- | ------ | ---------------------- |
-| `platform`  | 是     | 目前仅支持 `juejin`    |
-| `phone`     | 是     | 已登录掘金账号手机号   |
-| `title`     | 是     | 文章标题               |
-| `content`   | 二选一 | 正文内容               |
-| `file`      | 二选一 | Markdown 文件路径      |
-| `cover`     | 否     | 封面图片路径           |
-| `category`  | 否     | 分类                   |
-| `tags`      | 否     | 标签                   |
-| `summary`   | 否     | 摘要                   |
-| `publishAt` | 否     | 定时发布时间           |
-| `show`      | 否     | 是否显示底层浏览器窗口 |
+| 参数        | 必填   | 说明                                                                 |
+| ----------- | ------ | -------------------------------------------------------------------- |
+| `platform`  | 是     | `juejin`（掘金）或 `bjh`（百家号）                                   |
+| `phone`     | 是     | 已登录对应平台账号的手机号/分组名                                    |
+| `title`     | 是     | 文章标题（百家号要求 2–64 字）                                       |
+| `content`   | 二选一 | 正文内容（百家号仅按段落与本地插图 `![alt](本地图片路径)` 解析，不渲染 Markdown 语法） |
+| `file`      | 二选一 | 文件路径（掘金 `.md`/`.txt`，百家号 `.md`/`.txt`/`.docx`/`.pdf`；百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法） |
+| `cover`     | 否     | 封面图片路径                                                         |
+| `category`  | 否     | 分类（仅掘金）                                                       |
+| `tags`      | 否     | 标签（仅掘金）                                                       |
+| `summary`   | 否     | 摘要（仅掘金）                                                       |
+| `publishAt` | 否     | 定时发布时间                                                         |
+| `draft`     | 否     | 是否仅保存为草稿（仅 `bjh` 支持）                                    |
+| `show`      | 否     | 是否显示底层浏览器窗口                                               |
 
 ## 登录说明
 

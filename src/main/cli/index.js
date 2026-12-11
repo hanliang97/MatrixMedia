@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import xlsx from "xlsx";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
+import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
 import { getCliSubArgv, isCliMode } from "./detectArgv";
 import { parsePublishArgs, publishHelpText } from "./parsePublishArgs";
 import {
@@ -720,6 +721,8 @@ export async function runCliMain(argv = process.argv) {
 
     const resolvedArticleFile = v.file ? path.resolve(v.file) : "";
     const resolvedCover = v.cover ? path.resolve(v.cover) : "";
+    const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
+    const publishMode = v.draft ? "draft" : "publish";
     // partition 按账号记录的 accountKey 规整（新分组模型，见 accountLookup）
     v.partition = resolveTaskPartition({
       partition: v.partition,
@@ -749,7 +752,8 @@ export async function runCliMain(argv = process.argv) {
       },
       textOtherName: title,
       selectedFile,
-      url: cfg.upload,
+      publishMode,
+      url: uploadUrl,
       show: v.show,
       mmCliSuppressWindow: true,
       closeWindowAfterPublish: true,
@@ -779,14 +783,16 @@ export async function runCliMain(argv = process.argv) {
       phone,
       partition: v.partition,
       url: cfg.listIndex,
-      uploadUrl: cfg.upload,
+      uploadUrl,
       date: recordDate,
+      publishMode,
       publishAttemptCount: 1,
       republishCount: 0,
       publishSuccessCount: 0,
       publishFailCount: 0,
       publishStatus: "publishing",
-      lastPublishMessage: "等待发布结果",
+      lastPublishMessage:
+        publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
       lastPublishAt: Date.now(),
     };
 
@@ -940,21 +946,43 @@ export async function runCliMain(argv = process.argv) {
                   return;
                 }
                 const ok = payload && payload.status === true;
+                const needsAttention = Boolean(
+                  ok && (payload.needsAttention === true || payload.resultStatus === "needs_attention")
+                );
+                const resultStatus = !ok
+                  ? "failed"
+                  : needsAttention
+                  ? "needs_attention"
+                  : "success";
                 console.log(
                   JSON.stringify({
                     channel,
                     status: ok,
-                    resultStatus: ok ? "success" : "failed",
+                    resultStatus,
+                    publishMode,
+                    ...(typeof payload?.draftVerified === "boolean"
+                      ? { draftVerified: payload.draftVerified }
+                      : {}),
+                    ...(payload && payload.draftVerified === false
+                      ? { draftUnverified: true }
+                      : {}),
+                    ...(payload && payload.failScreenshot
+                      ? { failScreenshot: payload.failScreenshot }
+                      : {}),
                     id: recordId ?? null,
                     message: payload && payload.message,
                   })
                 );
+                const defaultMsg = ok
+                  ? needsAttention
+                    ? "请到平台核对草稿/发布状态"
+                    : "文章发布成功"
+                  : "文章发布失败";
                 updateRecord(
-                  ok ? "success" : "failed",
-                  (payload && payload.message) ||
-                    (ok ? "文章发布成功" : "文章发布失败")
+                  ok ? (needsAttention ? "abnormal" : "success") : "failed",
+                  (payload && payload.message) || defaultMsg
                 );
-                finish(ok ? 0 : 3);
+                finish(!ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {
                 if (
                   payload &&

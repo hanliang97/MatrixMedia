@@ -23,10 +23,11 @@
         <el-form-item label="正文">
           <div class="ai-field-row">
             <el-input
+              ref="contentInput"
               v-model="form.content"
               type="textarea"
               :rows="8"
-              placeholder="请输入正文，或选择 .md/.txt 文章文件"
+              placeholder="请输入正文（百家号仅按段落与本地插图 ![图片](路径) 解析，不渲染 Markdown 语法），或选择 .md/.txt/.docx/.pdf 文件"
             />
             <ai-generate-button
               :active="metaVisible"
@@ -35,14 +36,30 @@
               @generated="onAiBody"
             />
           </div>
+          <div style="margin-top: 6px">
+            <el-button size="mini" @click="insertBodyImage"
+              >插入本地图片</el-button
+            >
+          </div>
         </el-form-item>
         <el-form-item label="文章文件">
           <el-button size="mini" @click="selectArticleFile"
-            >选择 .md/.txt 文件</el-button
+            >选择 .md/.txt/.docx/.pdf 文件</el-button
           >
           <span v-if="articleFilePath" class="file-name">{{
             articleFileName
           }}</span>
+          <el-button
+            v-if="articleFilePath"
+            type="text"
+            size="mini"
+            style="margin-left: 8px"
+            @click="articleFilePath = ''"
+            >清除</el-button
+          >
+          <p class="form-tip">
+            .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及「存草稿」仅支持百家号；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容；分类/标签/摘要当前仅掘金使用。
+          </p>
         </el-form-item>
         <el-form-item label="封面图片">
           <el-button size="mini" @click="selectCoverImage"
@@ -81,11 +98,20 @@
             placeholder="选填"
           />
         </el-form-item>
+        <el-form-item label="保存模式">
+          <el-switch
+            v-model="saveAsDraft"
+            active-text="存草稿（仅百家号）"
+            inactive-text="立即发布"
+            @change="onDraftSwitchChange"
+          />
+        </el-form-item>
         <el-form-item label="定时发布">
           <el-switch
             v-model="scheduledPublish"
             active-text="定时"
             inactive-text="立即"
+            @change="onScheduleSwitchChange"
           />
         </el-form-item>
         <el-form-item v-if="scheduledPublish" label="发布时间">
@@ -108,7 +134,7 @@
     </el-dialog>
 
     <el-dialog
-      title="选择掘金账号并发布"
+      title="选择文章发布账号并提交"
       :close-on-click-modal="false"
       :visible.sync="platformVisible"
       :close-on-press-escape="false"
@@ -132,7 +158,7 @@
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">掘金账号选择</el-divider>
+      <el-divider content-position="left">文章平台账号选择（掘金 / 百家号）</el-divider>
 
       <el-tree
         v-if="treeData.length > 0"
@@ -170,12 +196,14 @@
       </el-tree>
       <el-empty
         v-if="treeData.length === 0"
-        description="请先添加掘金平台账号"
+        description="请先添加掘金或百家号平台账号"
       />
 
       <div slot="footer" class="dialog-footer">
         <el-button @click="platformVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleBatchPublish">发布</el-button>
+        <el-button type="primary" @click="handleBatchPublish">{{
+          saveAsDraft ? "存草稿" : "发布"
+        }}</el-button>
       </div>
 
       <!-- 旧的 <webview> 登录弹窗已迁移到主进程的独立 BrowserWindow，
@@ -204,6 +232,14 @@ import {
   clearAccountLoginFlag,
   isAccountLoginFlagSet,
 } from "@/utils/accountLoginFlag";
+import {
+  formatMarkdownImageInsert,
+  hasDocumentContentConflict,
+  isDocumentImportFile,
+  isSupportedArticleFileExt,
+  isSupportedArticlePlatform,
+  resolveArticleUploadUrl,
+} from "../../shared/articleContent.js";
 
 function fileBaseName(p) {
   if (!p) return "";
@@ -244,6 +280,7 @@ export default {
       tags: ["前端", "Electron"],
       thisShow: false,
       closeWindow: true,
+      saveAsDraft: false,
       scheduledPublish: false,
       publishAt: "",
       showLoginDialog: false,
@@ -324,6 +361,8 @@ export default {
       this.tags = state.tags;
       this.thisShow = false;
       this.closeWindow = true;
+      this.saveAsDraft =
+        sample.publishMode === "draft" || sample.publishToDraft === true;
       this.scheduledPublish = false;
       this.publishAt = "";
       this.republishContext = {
@@ -346,9 +385,61 @@ export default {
       return true;
     },
 
+    async insertBodyImage() {
+      const imgPath = await ipcRenderer.invoke("dialog:openImageFile");
+      if (!imgPath) return;
+      const snippet = formatMarkdownImageInsert(imgPath);
+      if (!snippet) return;
+      const textarea =
+        this.$refs.contentInput &&
+        this.$refs.contentInput.$el &&
+        this.$refs.contentInput.$el.querySelector("textarea");
+      const current = String(this.form.content || "");
+      if (textarea && typeof textarea.selectionStart === "number") {
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        this.form.content =
+          current.slice(0, start) + snippet + current.slice(end);
+      } else {
+        this.form.content = current + snippet;
+      }
+    },
+
+    onDraftSwitchChange(val) {
+      if (val) {
+        this.scheduledPublish = false;
+        this.publishAt = "";
+      }
+    },
+
+    onScheduleSwitchChange(val) {
+      if (val) {
+        this.saveAsDraft = false;
+      }
+    },
+
     async selectArticleFile() {
       const path = await ipcRenderer.invoke("dialog:openArticleFile");
       if (!path) return;
+      if (
+        isDocumentImportFile(path) &&
+        String(this.form.content || "").trim()
+      ) {
+        try {
+          await this.$confirm(
+            "当前正文框已有内容，导入 .docx/.pdf 文档需清空正文框，是否清空并使用所选文档？",
+            "提示",
+            {
+              confirmButtonText: "清空并使用文档",
+              cancelButtonText: "取消",
+              type: "warning",
+            }
+          );
+          this.form.content = "";
+        } catch (_err) {
+          return;
+        }
+      }
       this.articleFilePath = path;
       if (!this.form.title || !this.form.title.trim()) {
         this.form.title = fileStem(path);
@@ -444,6 +535,7 @@ export default {
       this.tags = ["前端", "Electron"];
       this.thisShow = false;
       this.closeWindow = true;
+      this.saveAsDraft = false;
       this.scheduledPublish = false;
       this.publishAt = "";
       this.showLoginDialog = false;
@@ -471,7 +563,7 @@ export default {
               (child) =>
                 child &&
                 child.meta &&
-                String(child.meta.pt || "").trim() === "掘金"
+                isSupportedArticlePlatform(child.meta.pt)
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
@@ -617,6 +709,8 @@ export default {
     },
 
     buildPushRecord(article, p, partition, currentDate, extra = {}) {
+      const uploadUrl = resolveArticleUploadUrl(p.pt, this.ptConfig[p.pt]);
+      const publishMode = this.saveAsDraft ? "draft" : "publish";
       return {
         bookName: article.bookName,
         textOtherName: article.textOtherName,
@@ -637,15 +731,16 @@ export default {
         accountKey: p.accountKey,
         partition,
         url: this.ptConfig[p.pt].listIndex,
-        uploadUrl: this.ptConfig[p.pt].upload,
+        uploadUrl,
         date: currentDate,
-        publishMode: "publish",
+        publishMode,
         publishAttemptCount: 1,
         republishCount: 0,
         publishSuccessCount: 0,
         publishFailCount: 0,
         publishStatus: "publishing",
-        lastPublishMessage: "等待发布结果",
+        lastPublishMessage:
+          publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
         lastPublishAt: Date.now(),
         ...extra,
       };
@@ -657,15 +752,45 @@ export default {
         this.$message.warning(error);
         return;
       }
+      if (this.saveAsDraft && this.scheduledPublish) {
+        this.$message.warning("存草稿与定时发布不能同时开启");
+        return;
+      }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
       const platforms = checked.filter(
-        (item) => item.url && String(item.pt || "").trim() === "掘金"
+        (item) => item.url && isSupportedArticlePlatform(item.pt)
       );
       if (platforms.length === 0) {
-        this.$message.warning("请选择掘金账号");
+        this.$message.warning("请选择掘金或百家号账号");
+        return;
+      }
+      if (this.saveAsDraft && platforms.some((p) => p.pt === "掘金")) {
+        this.$message.warning("掘金暂不支持存草稿，请取消勾选掘金或切换为立即发布");
+        return;
+      }
+      if (
+        platforms.some((p) => p.pt === "掘金") &&
+        !String(this.form.content || "").trim() &&
+        this.articleFilePath &&
+        !isSupportedArticleFileExt("掘金", this.articleFilePath)
+      ) {
+        this.$message.warning("掘金文章仅支持 .md / .txt 文件，.docx / .pdf 请仅选择百家号账号");
+        return;
+      }
+      if (
+        hasDocumentContentConflict(
+          platforms.map((p) => p.pt),
+          this.form.content,
+          this.articleFilePath
+        )
+      ) {
+        this.$message.warning(
+          "当前同时填写了正文和 .docx/.pdf 文档，请先返回清空正文框或清除所选文档后再提交"
+        );
         return;
       }
 
+      const publishMode = this.saveAsDraft ? "draft" : "publish";
       const article = this.buildArticlePayload();
       const currentDate = moment().format("YYYY-MM-DD");
       const scheduledAtText = String(this.publishAt || "").trim();
@@ -681,6 +806,7 @@ export default {
         const shouldCloseWindowAfterPublish = shouldShow
           ? this.closeWindow
           : true;
+        const uploadUrl = resolveArticleUploadUrl(p.pt, this.ptConfig[p.pt]);
 
         if (this.scheduledPublish) {
           scheduledWritePromises.push(
@@ -704,8 +830,8 @@ export default {
           ...p,
           taskId,
           ...article,
-          publishMode: "publish",
-          url: this.ptConfig[p.pt].upload,
+          publishMode,
+          url: uploadUrl,
           show: shouldShow,
           closeWindowAfterPublish: shouldCloseWindowAfterPublish,
           useragent: this.ptConfig[p.pt].useragent,
@@ -738,11 +864,12 @@ export default {
               summary: article.data.summary,
               publishAttemptCount: oldAttempt + 1,
               republishCount: oldRepublish + 1,
-              publishMode: "publish",
+              publishMode,
               publishStatus: "publishing",
               // 重发开始即清掉上次失败截图，避免显示的是上一轮的旧画面
               failScreenshot: "",
-              lastPublishMessage: "等待发布结果",
+              lastPublishMessage:
+                publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
               lastPublishAt: Date.now(),
             },
           });
@@ -760,8 +887,10 @@ export default {
         ipcRenderer.send("scheduledPublish:refresh");
       }
       const successMessage = this.scheduledPublish
-        ? `已创建 ${platforms.length} 个掘金账号定时发布任务`
-        : `已提交 ${platforms.length} 个掘金账号发布`;
+        ? `已创建 ${platforms.length} 个账号定时文章任务`
+        : this.saveAsDraft
+        ? `已提交 ${platforms.length} 个账号保存文章草稿`
+        : `已提交 ${platforms.length} 个账号文章发布`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();

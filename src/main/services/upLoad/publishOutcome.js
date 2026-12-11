@@ -296,12 +296,19 @@ export async function readPageText(page) {
   return (await readPageTextSignals(page)).full;
 }
 
-/** 返回第一个命中的文案；无命中返回空串 */
-function matchPattern(patterns, text) {
-  if (!text) return "";
+/** 返回第一个命中的文案；若已在点击前基线文本中出现且未在弹层 overlay 中新出现，则忽略 */
+function matchNewPattern(patterns, fullText, preExisting = "", overlayText = "") {
+  if (!fullText) return "";
+  const prev = String(preExisting || "");
+  const overlay = String(overlayText || "");
   for (const p of patterns) {
-    const m = text.match(p);
-    if (m) return m[0];
+    const m = fullText.match(p);
+    if (!m) continue;
+    const hit = m[0];
+    if (prev.includes(hit) && !(overlay && overlay.includes(hit))) {
+      continue;
+    }
+    return hit;
   }
   return "";
 }
@@ -338,9 +345,10 @@ function matchPatternWithContext(patterns, text, pad = 30) {
  */
 export async function pollDraftVerdict(
   page,
-  { urlBefore, waitMs = PUBLISH_NAVIGATE_WAIT_MS } = {}
+  { urlBefore, waitMs = PUBLISH_NAVIGATE_WAIT_MS, textBefore = "" } = {}
 ) {
   const deadline = Date.now() + Math.max(waitMs, 0);
+  const preExisting = String(textBefore || "");
   let validationHint = "";
   let lastText = "";
   do {
@@ -356,13 +364,24 @@ export async function pollDraftVerdict(
         evidence: "页面跳转到了登录页，登录态可能已失效",
       };
     }
-    const text = await readPageText(page);
+    const signals = await readPageTextSignals(page);
+    const text = signals.full;
     lastText = text;
-    const failed = matchPattern(DRAFT_FAILURE_PATTERNS, text);
+    const failed = matchNewPattern(
+      DRAFT_FAILURE_PATTERNS,
+      text,
+      preExisting,
+      signals.overlay
+    );
     if (failed) {
       return { outcome: "failed", evidence: `页面提示「${failed}」` };
     }
-    const saved = matchPattern(DRAFT_SUCCESS_PATTERNS, text);
+    const saved = matchNewPattern(
+      DRAFT_SUCCESS_PATTERNS,
+      text,
+      preExisting,
+      signals.overlay
+    );
     if (saved) {
       return { outcome: "verified", evidence: `页面提示「${saved}」` };
     }
@@ -453,7 +472,7 @@ export async function replyPublishOutcome({
       draftVerdictOverride ||
       (preVerified
         ? { outcome: "verified", evidence: "调用方已通过草稿列表核对到新增草稿" }
-        : await pollDraftVerdict(page, { urlBefore, waitMs }));
+        : await pollDraftVerdict(page, { urlBefore, waitMs, textBefore }));
 
     // 明确失败：抛错走各平台 catch 的失败上报（截图 + status:false，
     // 队列 transport 由此触发重试），CLI 退出码 3

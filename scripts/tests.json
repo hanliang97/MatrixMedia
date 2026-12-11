@@ -60,6 +60,11 @@
       "description": "哔哩哔哩创作中心（member.bilibili.com）数据接口验证脚本"
     },
     {
+      "name": "bjh-article",
+      "file": "scripts/test-bjh-article.js",
+      "description": "百家号文章正文分块、本地插图校验、Word/PDF 文档导入路由与标题边界单元测试"
+    },
+    {
       "name": "bjh-stats",
       "file": "scripts/test-bjh-stats.js",
       "description": "百家号（baijiahao.baidu.com）数据接口验证脚本"
