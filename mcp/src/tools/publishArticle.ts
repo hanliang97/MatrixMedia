@@ -1,19 +1,6 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-const ARTICLE_PLATFORM_NAMES = {
-  juejin: '掘金',
-  bjh: '百家号',
-  tt: '头条',
-} as const;
-
-type ArticlePlatform = keyof typeof ARTICLE_PLATFORM_NAMES;
-
-export function derivePartition(phone: string, platform: ArticlePlatform = 'juejin'): string {
-  const key = String(phone || '').split('-')[0];
-  return `persist:${key}${ARTICLE_PLATFORM_NAMES[platform]}`;
-}
-
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
     return null;
@@ -111,7 +98,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt') {
     throw new Error('platform must be juejin or bjh or tt');
   }
-  const platform: ArticlePlatform = args.platform;
+  const platform = args.platform;
 
   const phone = getNonEmptyString(args.phone);
   if (phone === null) {
