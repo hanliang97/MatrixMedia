@@ -6,8 +6,8 @@ import {
   isAccountProxyEnabled,
   pickActiveAccountProxy,
 } from "../../shared/accountProxy.js";
-import { buildAccountPartitionOf } from "../../shared/accountIdentity.js";
-import { listAllAccountRecords } from "./accountLookup.js";
+
+import { findAccountRecordFlexible } from "./accountLookup.js";
 import { getProxyBridge } from "./socksBridge.js";
 
 export {
@@ -21,53 +21,9 @@ const partitionProxyAuth = new Map();
 /** @type {WeakSet<Electron.Session>} */
 const sessionsWithLoginHandler = new WeakSet();
 
-function normalizePhone(phone) {
-  return String(phone || "").split("-")[0];
-}
-
-/**
- * 从 account 数据源查找账号记录（新分组模型兼容版）。
- *
- * 匹配优先级：phone 全字匹配 > partition 精确匹配 > phone "-" 前缀匹配
- * （全字无歧义必须先行，详见 accountLookup.findAccountRecordFlexible）。
- * 老的 (phone, pt) 签名保留，新调用方建议直接传 partition（它由 accountKey
- * 拼出，同一平台账号跨分组共享登录态时，任意分区的代理都能正确命中
- * 同一条账号记录）。
- *
- * @param {string} phone
- * @param {string} pt
- * @param {string} [partition] 完整 partition（如 persist:旺财抖音）
- * @returns {object | null}
- */
+/** 精确身份和拆组别名与发布入口一致；未命中时兼容代理原有的分组前缀查询。 */
 export function findAccountRecord(phone, pt, partition) {
-  const platform = String(pt || "").trim();
-  if (!platform) return null;
-  const phoneStr = String(phone || "").trim();
-  const phoneSeg = normalizePhone(phoneStr);
-  if (!phoneSeg && !partition) return null;
-
-  const partitionStr = String(partition || "").trim();
-  const rows = listAllAccountRecords();
-
-  if (phoneStr) {
-    for (const item of rows) {
-      if (String(item.pt || "").trim() !== platform) continue;
-      if (String(item.phone || "").trim() === phoneStr) return item;
-    }
-  }
-  if (partitionStr) {
-    for (const item of rows) {
-      if (String(item.pt || "").trim() !== platform) continue;
-      if (buildAccountPartitionOf(item, platform) === partitionStr) return item;
-    }
-  }
-  if (phoneSeg) {
-    for (const item of rows) {
-      if (String(item.pt || "").trim() !== platform) continue;
-      if (normalizePhone(item.phone) === phoneSeg) return item;
-    }
-  }
-  return null;
+  return findAccountRecordFlexible({ phone, pt, partition }, { proxyGroupFallback: true });
 }
 
 /**

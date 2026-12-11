@@ -7,6 +7,7 @@ import { changeData } from "../server/utils.js";
 import {
   buildCompatPhone,
   normalizeAccountRecordFields,
+  recordAccountKeyOf,
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
 
@@ -66,16 +67,10 @@ function migrateStatsGroupDirs(groups) {
 
 
 /** 在首次改写账号记录前备份原始日期文件；测试/非 Electron 环境无持久数据目录时跳过。 */
-function backupAccountFilesBeforeMigration() {
-  if (!app || typeof app.getPath !== "function") return;
-  const accountDir = path.join(
-    app.getPath("documents"),
-    "MatrixMedia",
-    "data",
-    "account"
-  );
+function backupAccountFilesBeforeMigration(backupDir) {
+  if (!backupDir) return;
+  const accountDir = path.dirname(backupDir);
   if (!fs.existsSync(accountDir)) return;
-  const backupDir = path.join(accountDir, ".before-group-platform-split");
   if (fs.existsSync(backupDir)) return;
   const tempDir = `${backupDir}.tmp-${Date.now()}`;
   fs.mkdirSync(tempDir, { recursive: true });
@@ -108,12 +103,31 @@ export function ensureAccountRecordsMigrated() {
     });
     if (!result.success) throw new Error(result.message);
     const data = (result && result.data) || {};
+    const backupDir = app && typeof app.getPath === "function"
+      ? path.join(app.getPath("documents"), "MatrixMedia", "data", "account", ".before-group-platform-split")
+      : "";
     const records = [];
     for (const dateKey of Object.keys(data)) {
+      // 390559b 已拆组的记录缺少别名。用原日期文件、id、平台及登录主键核对身份。
+      const backupFile = backupDir && path.join(backupDir, dateKey + ".json");
+      const originals = new Map();
+      if (backupFile && fs.existsSync(backupFile)) {
+        for (const old of JSON.parse(fs.readFileSync(backupFile, "utf8"))) {
+          if (old && old.id) originals.set(old.id, old);
+        }
+      }
       for (const row of data[dateKey] || []) {
         if (!row || typeof row !== "object") continue;
         const normalized = normalizeAccountRecordFields(row);
-        records.push({ row, date: row.date || dateKey, needsUpdate: normalized });
+        const entry = { row, date: dateKey, needsUpdate: normalized };
+        const old = originals.get(row.id);
+        if (!row.splitFromPhone && old && old.pt === row.pt && old.phone && old.phone !== row.phone &&
+            recordAccountKeyOf(old) === recordAccountKeyOf(row) &&
+            row.group.startsWith(`${recordGroupOf(old)}（${String(row.pt).trim()}：`)) {
+          entry.splitFromPhone = old.phone;
+          entry.needsUpdate = true;
+        }
+        records.push(entry);
       }
     }
 
@@ -145,6 +159,7 @@ export function ensureAccountRecordsMigrated() {
         let suffix = 2;
         while (usedGroups.has(newGroup)) newGroup = `${base}-${suffix++}`;
         usedGroups.add(newGroup);
+        entry.splitFromPhone = row.splitFromPhone || row.phone;
         row.group = newGroup;
         row.phone = buildCompatPhone(row);
         entry.splitGroup = true;
@@ -154,10 +169,10 @@ export function ensureAccountRecordsMigrated() {
 
     if (records.some((entry) => entry.needsUpdate)) {
       // 迁移失败可在下一次启动重试；原始日期文件也保留一份恢复副本。
-      backupAccountFilesBeforeMigration();
+      backupAccountFilesBeforeMigration(backupDir);
     }
     migrateStatsGroupDirs(usedGroups);
-    for (const { row, date, splitGroup, needsUpdate } of records) {
+    for (const { row, date, splitGroup, splitFromPhone, needsUpdate } of records) {
       if (!needsUpdate) continue;
       const res = changeData({
         fileName: "account",
@@ -169,6 +184,7 @@ export function ensureAccountRecordsMigrated() {
           accountName: row.accountName,
           accountKey: row.accountKey,
           ...(splitGroup ? { phone: row.phone } : {}),
+          ...(splitFromPhone ? { splitFromPhone } : {}),
         },
       });
       if (res && res.success !== false) changed += 1;

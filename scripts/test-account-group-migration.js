@@ -81,6 +81,7 @@ fs.writeFileSync(
         group: "宠物",
         accountName: "旺财-2",
         accountKey: "旺财", // 已是新模型（模拟新版本添加的账号）
+        defaultPublishToDraft: true,
       },
     ],
     null,
@@ -92,7 +93,17 @@ fs.writeFileSync(
 const originalFiles = fs.readdirSync(dataDir).map((name) => ({
   name, content: fs.readFileSync(path.join(dataDir, name)),
 }));
+const oldQuery = { phone: "宠物-旺财", pt: "抖音", partition: "persist:宠物抖音" };
+const settings = bundle("src/main/services/accountPublishSettingsResolver.js", path.join(cache, "settings.js"));
+const proxy = bundle("src/main/services/proxyConfig.js", path.join(cache, "proxy.js"));
+function verifyIdentity(query) {
+  assert.strictEqual(lookup.resolveTaskPartition(query), "persist:旺财抖音");
+  assert.strictEqual(settings.resolveAccountPublishMode(query).publishToDraft, true);
+  assert.strictEqual(proxy.findAccountRecord(query.phone, query.pt, query.partition).id, "b2");
+}
+verifyIdentity(oldQuery);
 const res = migration.ensureAccountRecordsMigrated();
+verifyIdentity(oldQuery);
 assert.strictEqual(res.changed, 5, "应规范化 4 条老记录并拆分 1 条重复平台账号");
 // 幂等
 assert.strictEqual(migration.ensureAccountRecordsMigrated().changed, 0);
@@ -117,11 +128,42 @@ assert.strictEqual(byId.a3.accountKey, "主号组");
 assert.strictEqual(byId.b2.accountKey, "旺财");
 assert.strictEqual(byId.b2.group, "宠物（抖音：旺财-2）");
 assert.strictEqual(byId.b2.phone, "宠物（抖音：旺财-2）-旺财-2");
+verifyIdentity({ ...oldQuery, phone: byId.b2.phone });
+const parsers = bundle("src/main/cli/parsePublishArgs.js", path.join(cache, "publish-args.js"));
+const request = { platform: "dy", phone: oldQuery.phone, file: "fixture.mp4", title: "测试作品" };
+function verifyPublishArgs(parsed) {
+  assert.ok(parsed.ok, parsed.error);
+  const { platform: pt, phone, partition } = parsed.value;
+  verifyIdentity({ pt, phone, partition });
+}
+const cliArgs = ["-p", "dy", "--phone", oldQuery.phone, "--file", request.file, "--title", request.title];
+verifyPublishArgs(parsers.parsePublishArgs(cliArgs));
+verifyPublishArgs(parsers.parseMultiPublishRequest(request));
+// 在工具调用实际启动 CLI 的边界截获参数，用真实 CLI 解析器验证账号。
+const mcpSource = fs.readFileSync(path.join(root, "mcp/src/tools/publish.ts"), "utf8");
+const mcpModule = { exports: {} };
+const runner = { runCli: async ([command, ...args]) => {
+  assert.strictEqual(command, "publish");
+  verifyPublishArgs(parsers.parsePublishArgs(args));
+  return { exitCode: 0, lastJson: { status: true } };
+} };
+require("vm").runInNewContext(require("esbuild").transformSync(mcpSource, {
+  loader: "ts", format: "cjs",
+}).code, { module: mcpModule, require: () => runner });
+const mcpCheck = mcpModule.exports.handlePublishVideo(request);
+assert.strictEqual(lookup.findAccountRecordFlexible({ ...oldQuery, phone: "宠物" }).id, "a1");
+// 模拟 390559b 已完成拆分，重启时仅可从原始备份恢复旧 phone。
+delete byId.b2.splitFromPhone;
+fs.writeFileSync(path.join(dataDir, "2026-09-23.json"), JSON.stringify(day2));
+assert.throws(() => lookup.resolveTaskPartition(oldQuery), { code: "AMBIGUOUS_ACCOUNT_PHONE" });
 const groupStats = path.join(cache, "userData", "data-stats", byId.b2.group);
 fs.mkdirSync(groupStats, { recursive: true });
 fs.writeFileSync(path.join(groupStats, "latest.json"), "{}");
 const restarted = bundle("src/main/services/accountMigration.js", path.join(cache, "restart.js"));
-assert.strictEqual(restarted.ensureAccountRecordsMigrated().changed, 0, "重启后分组保持稳定");
+assert.strictEqual(restarted.ensureAccountRecordsMigrated().changed, 1, "旧版已拆组记录补回别名");
+verifyIdentity(oldQuery);
+assert.strictEqual(bundle("src/main/services/accountMigration.js", path.join(cache, "again.js"))
+  .ensureAccountRecordsMigrated().changed, 0, "重复启动无需改写");
 assert.ok(fs.existsSync(path.join(groupStats, "latest.json")), "重启不会截断带连字符的分组统计目录");
 
 /* ── 2. 检索优先级 ── */
@@ -247,5 +289,18 @@ assert.strictEqual(updateAccount({ pt: "视频号" }).success, false, "只改平
 assert.strictEqual(read("2026-09-23.json").find((r) => r.id === "b2").pt, "抖音");
 assert.strictEqual(updateAccount({ pt: "快手" }).success, true, "空闲平台允许移入");
 
-fs.rmSync(cache, { recursive: true, force: true });
-console.log("test-account-group-migration: 全部通过");
+// 其他记录重用历史标识时，分区、发布设置和代理都应停止解析。
+assert.strictEqual(serverUtils.changeData({
+  type: "add", fileName: "account", item: { pt: "快手", group: "别组", phone: oldQuery.phone },
+}).success, true);
+const ambiguous = { ...oldQuery, pt: "快手" };
+for (const run of [
+  () => lookup.resolveTaskPartition(ambiguous),
+  () => settings.resolveAccountPublishMode(ambiguous),
+  () => proxy.findAccountRecord(ambiguous.phone, ambiguous.pt),
+]) assert.throws(run, { code: "AMBIGUOUS_ACCOUNT_PHONE" });
+
+mcpCheck.then(() => {
+  fs.rmSync(cache, { recursive: true, force: true });
+  console.log("test-account-group-migration: 全部通过");
+}).catch((error) => { console.error(error); process.exitCode = 1; });

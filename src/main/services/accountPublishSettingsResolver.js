@@ -8,7 +8,7 @@ import { findAccountRecordFlexible } from "./accountLookup.js";
 
 /**
  * 从账号数据源查匹配 phone/partition + pt 的账号记录（新分组模型兼容版）。
- * 匹配优先级见 accountLookup：partition 精确 > phone 全字 > phone "-" 前缀。
+ * 匹配优先级与发布分区一致，包含迁移前的完整 phone。
  * @param {{ phone?: string, pt?: string, partition?: string }} query
  * @returns {{ defaultPublishToDraft: boolean } | null}
  */
@@ -27,6 +27,7 @@ export function findAccountPublishSettings({ phone, pt, partition } = {}) {
       };
     }
   } catch (e) {
+    if (e.code === "AMBIGUOUS_ACCOUNT_PHONE") throw e;
     console.warn(
       "[accountPublishSettingsResolver] 查询账号发布设置失败:",
       e && e.message

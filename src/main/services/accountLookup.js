@@ -11,7 +11,7 @@ import {
  * 账号记录检索（新分组模型兼容层）。
  *
  * 匹配优先级（pt 必须一致）：
- *   1. phone 全字匹配：record.phone === phone
+ *   1. phone 全字匹配（含拆组前的 splitFromPhone）
  *      —— CLI --phone 传完整 phone（如 "主号组-旺财"）时命中新账号，
  *         全字匹配无歧义，必须最先做（同一分组下老账号与新账号的
  *         历史规则兜底 partition 可能相同，partition 先行会命中错记录）；
@@ -56,7 +56,7 @@ export function listAllAccountRecords() {
  * @param {{ phone?: string, pt?: string, partition?: string }} query
  * @returns {object | null}
  */
-export function findAccountRecordFlexible({ phone, pt, partition } = {}) {
+export function findAccountRecordFlexible({ phone, pt, partition } = {}, { proxyGroupFallback = false } = {}) {
   const platform = String(pt || "").trim();
   if (!platform) return null;
   const phoneStr = String(phone || "").trim();
@@ -66,9 +66,22 @@ export function findAccountRecordFlexible({ phone, pt, partition } = {}) {
   const rows = listAllAccountRecords();
 
   if (phoneStr) {
-    for (const row of rows) {
-      if (String(row.pt || "").trim() !== platform) continue;
-      if (String(row.phone || "").trim() === phoneStr) return row;
+    const exact = rows.filter((row) => String(row.pt || "").trim() === platform &&
+      (String(row.phone || "").trim() === phoneStr || String(row.splitFromPhone || "").trim() === phoneStr));
+    if (exact.length > 1) {
+      const error = new Error(`「${platform}」账号标识「${phoneStr}」对应多条记录，请使用唯一的当前账号标识或仅指定分区`);
+      error.code = "AMBIGUOUS_ACCOUNT_PHONE";
+      throw error;
+    }
+    if (exact.length) return exact[0];
+    // 早期测试版的备份缺失时，带备注的旧标识不能安全回退到原组的登录态。
+    if (phoneStr.includes("-") && rows.some((row) =>
+      row.pt === platform && !row.splitFromPhone &&
+      String(row.group || "").startsWith(`${legacyPhoneGroup(phoneStr)}（${platform}：`)
+    )) {
+      const error = new Error(`无法确认拆组前的账号「${phoneStr}」，请使用当前完整账号标识`);
+      error.code = "AMBIGUOUS_ACCOUNT_PHONE";
+      throw error;
     }
   }
   if (partitionStr) {
@@ -82,7 +95,8 @@ export function findAccountRecordFlexible({ phone, pt, partition } = {}) {
     if (key) {
       for (const row of rows) {
         if (String(row.pt || "").trim() !== platform) continue;
-        if (recordAccountKeyOf(row) === key) return row;
+        const rowKey = proxyGroupFallback ? legacyPhoneGroup(row.phone) : recordAccountKeyOf(row);
+        if (rowKey === key) return row;
       }
     }
   }
