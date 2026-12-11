@@ -112,6 +112,11 @@
       "file": "scripts/test-dy-dual-cover-slot.js"
     },
     {
+      "name": "dy-image",
+      "file": "scripts/test-dy-image.js",
+      "description": "抖音图文多图校验、CLI publish-image 参数解析与 dyImage 纯函数单元测试"
+    },
+    {
       "name": "dy-ks-link-options",
       "file": "scripts/test-dy-ks-link-options.js"
     },

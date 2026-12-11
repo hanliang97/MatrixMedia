@@ -61,6 +61,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金文章（后台任务，需已登录掘金账号）     |
+| `publish_image`   | `cli publish-image ...`   | 发布抖音多图图文（后台任务，支持暂存离开）     |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -182,6 +183,19 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `summary`   | 否     | 摘要                   |
 | `publishAt` | 否     | 定时发布时间           |
 | `show`      | 否     | 是否显示底层浏览器窗口 |
+
+### publish_image
+
+| 参数          | 必填 | 说明                                                          |
+| ------------- | ---- | ------------------------------------------------------------- |
+| `platform`    | 是   | 目前支持 `dy`（抖音）                                         |
+| `phone`       | 是   | 已登录抖音账号手机号/分组名                                   |
+| `title`       | 是   | 图文标题（1–20 字）                                           |
+| `images`      | 是   | 本地图片路径数组（1–35 张，支持 `.png/.jpg/.jpeg/.webp`）     |
+| `description` | 否   | 图文作品描述（上限 1000 字）                                  |
+| `tags`        | 否   | 话题标签，空格或逗号分隔                                      |
+| `draft`       | 否   | 为 `true` 时点击「暂存离开」保存草稿，不公开发布              |
+| `show`        | 否   | 是否显示底层浏览器窗口                                        |
 
 ## 登录说明
 

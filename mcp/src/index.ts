@@ -8,6 +8,7 @@ import {
 import { listAccountsTool, handleListAccounts } from './tools/accounts.js';
 import { listHistoryTool, handleListHistory } from './tools/history.js';
 import { publishArticleTool, handlePublishArticle } from './tools/publishArticle.js';
+import { publishImageTool, handlePublishImage } from './tools/publishImage.js';
 import { publishVideoTool, handlePublishVideo } from './tools/publish.js';
 import { getPublishStatusTool, handleGetPublishStatus } from './tools/publishStatus.js';
 import { describeJob, inlineWaitMs, startJob, waitForJob } from './jobs.js';
@@ -45,6 +46,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             listHistoryTool,
             publishVideoTool,
             publishArticleTool,
+            publishImageTool,
             getPublishStatusTool,
             getAccountStatsTool,
             syncAccountStatsTool,
@@ -85,6 +87,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           args,
           { platform: args.platform, phone: args.phone, title: args.title },
           () => handlePublishArticle(args)
+        );
+        break;
+      case 'publish_image':
+        result = await runAsJob(
+          'publish_image',
+          args,
+          { platform: args.platform, phone: args.phone, title: args.title },
+          () => handlePublishImage(args)
         );
         break;
       case 'get_publish_status':
