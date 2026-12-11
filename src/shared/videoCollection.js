@@ -1,8 +1,10 @@
 "use strict";
 
-export const SUPPORTED_COLLECTION_PLATFORMS = ["小红书"];
+export const SUPPORTED_COLLECTION_PLATFORMS = ["抖音", "小红书"];
 
 export const COLLECTION_PLACEHOLDER_LABELS = [
+  "不选择合集",
+  "暂不选择合集",
   "选择合集",
   "加入合集",
   "请选择合集",
@@ -44,7 +46,8 @@ export function extractOptionCandidateNames(rawText) {
   return candidates;
 }
 
-export function matchCollectionOption(options, targetName) {
+export function matchCollectionOption(options, targetName, platformName = "平台") {
+  const platformLabel = String(platformName || "平台").trim() || "平台";
   const target = normalizeCollectionName(targetName);
   if (!target || isCollectionPlaceholder(target)) {
     return {
@@ -82,7 +85,7 @@ export function matchCollectionOption(options, targetName) {
       ok: false,
       reason: "empty",
       available: [],
-      error: `小红书当前账号暂无可选合集（目标合集：「${target}」），请先在小红书创作者平台创建合集后再提交`,
+      error: `${platformLabel}当前账号暂无可选合集（目标合集：「${target}」），请先在${platformLabel}创作者平台创建合集后再提交`,
     };
   }
 
@@ -105,7 +108,7 @@ export function matchCollectionOption(options, targetName) {
       ok: false,
       reason: "not_found",
       available,
-      error: `小红书合集列表中未找到目标合集「${target}」（当前可选：${available.join("、")}）`,
+      error: `${platformLabel}合集列表中未找到目标合集「${target}」（当前可选：${available.join("、")}）`,
     };
   }
 
@@ -115,7 +118,7 @@ export function matchCollectionOption(options, targetName) {
       reason: "ambiguous",
       available,
       matchCount: matches.length,
-      error: `小红书合集列表中存在 ${matches.length} 个同名合集「${target}」，为避免选错已中止发布`,
+      error: `${platformLabel}合集列表中存在 ${matches.length} 个同名合集「${target}」，为避免选错已中止发布`,
     };
   }
 

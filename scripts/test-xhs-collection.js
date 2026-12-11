@@ -27,10 +27,12 @@ const {
 } = require("../src/main/services/upLoad/xhsCollection");
 
 // 1. 基础常量与名称归一化
-assert.deepStrictEqual(SUPPORTED_COLLECTION_PLATFORMS, ["小红书"]);
+assert.deepStrictEqual(SUPPORTED_COLLECTION_PLATFORMS, ["抖音", "小红书"]);
+assert.strictEqual(isCollectionSupportedPlatform("抖音"), true);
 assert.strictEqual(isCollectionSupportedPlatform("小红书"), true);
 assert.strictEqual(isCollectionSupportedPlatform("百家号"), false);
 assert.ok(COLLECTION_PLACEHOLDER_LABELS.includes("选择合集"));
+assert.ok(COLLECTION_PLACEHOLDER_LABELS.includes("不选择合集"));
 assert.strictEqual(isCollectionPlaceholder("选择合集"), true);
 assert.strictEqual(isCollectionPlaceholder("加入合集"), true);
 assert.strictEqual(isCollectionPlaceholder("日常随拍"), false);
@@ -53,19 +55,22 @@ const multilineHit = matchCollectionOption(sampleOptions, "前端日记");
 assert.strictEqual(multilineHit.ok, true);
 assert.strictEqual(multilineHit.match.index, 1);
 
-const ambiguous = matchCollectionOption(sampleOptions, "同名合集");
+const ambiguous = matchCollectionOption(sampleOptions, "同名合集", "小红书");
 assert.strictEqual(ambiguous.ok, false);
 assert.strictEqual(ambiguous.reason, "ambiguous");
 assert.strictEqual(ambiguous.matchCount, 2);
+assert.ok(ambiguous.error.startsWith("小红书合集列表中"), ambiguous.error);
 
-const notFound = matchCollectionOption(sampleOptions, "前端");
+const notFound = matchCollectionOption(sampleOptions, "前端", "小红书");
 assert.strictEqual(notFound.ok, false);
 assert.strictEqual(notFound.reason, "not_found");
 assert.ok(notFound.available.includes("前端日记"));
+assert.ok(notFound.error.startsWith("小红书合集列表中"), notFound.error);
 
-const emptyOnlyPlaceholder = matchCollectionOption([{ index: 0, text: "选择合集" }], "日常随拍");
+const emptyOnlyPlaceholder = matchCollectionOption([{ index: 0, text: "选择合集" }], "日常随拍", "小红书");
 assert.strictEqual(emptyOnlyPlaceholder.ok, false);
 assert.strictEqual(emptyOnlyPlaceholder.reason, "empty");
+assert.ok(emptyOnlyPlaceholder.error.startsWith("小红书当前账号"), emptyOnlyPlaceholder.error);
 
 const invalidTarget = matchCollectionOption(sampleOptions, "选择合集");
 assert.strictEqual(invalidTarget.ok, false);

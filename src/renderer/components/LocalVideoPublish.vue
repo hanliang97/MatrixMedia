@@ -291,7 +291,7 @@
           <el-input
             v-model="form.collection"
             clearable
-            placeholder="选填，输入已有合集完整名称（当前仅小红书生效，匹配不到或同名歧义时中止发布）"
+            placeholder="选填，输入已有合集完整名称（当前支持抖音、小红书，匹配不到或同名歧义时中止发布）"
           />
         </el-form-item>
       </el-form>

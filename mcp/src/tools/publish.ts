@@ -82,7 +82,7 @@ export const publishVideoTool: Tool = {
       collection: {
         type: "string",
         description:
-          "Xiaohongshu (xhs) only: attach the video to an existing collection by exact full name and verify the selected readback before submitting. Aborts if the account has no collections, no matching collection exists, duplicate names cause ambiguity, or readback mismatches. Ignored on other platforms.",
+          "Douyin (dy) and Xiaohongshu (xhs) only: attach the video to an existing collection by exact full name and verify the selected readback before submitting. Aborts if the account has no collections, no matching collection exists, duplicate names cause ambiguity, or readback mismatches. Ignored on other platforms.",
       },
       creativeStatement: {
         type: "string",
