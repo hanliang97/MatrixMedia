@@ -169,27 +169,43 @@ function registerDataStatsIpc() {
         });
         const byTitle = new Map();
         for (const w of data.works || []) {
-          const key = normalizeTitle(w.title);
-          if (key && !byTitle.has(key)) byTitle.set(key, w);
+          // 视频号可能只在简介中返回话题，而在标题字段展示独立短标题。
+          const texts = platform === "视频号" ? [w.title, w.description] : [w.title];
+          for (const key of new Set(texts.map(normalizeTitle).filter(Boolean))) {
+            if (!byTitle.has(key)) byTitle.set(key, []);
+            byTitle.get(key).push(w);
+          }
         }
         for (const t of groupTasks) {
           const candidates = Array.isArray(t.titles) && t.titles.length
             ? t.titles
             : [t.title];
-          let hit = candidates
-            .map((title) => byTitle.get(normalizeTitle(title)))
-            .find(Boolean);
-          if (!hit && ["抖音", "视频号", "快手"].includes(t.platform)) {
-            // 仅兜底识别平台追加到标题后的话题，不对普通相似标题做前缀匹配。
-            hit = (data.works || []).find((work) => {
-              const actual = normalizeTitle(work.title).replace(/\s+/g, " ");
-              return candidates.some((title) => {
-                const expected = normalizeTitle(title).replace(/\s+/g, " ");
-                return expected.length >= 20 && actual.startsWith(expected) &&
-                  actual.slice(expected.length).includes("#");
-              });
+          const topicPlatform = ["抖音", "视频号", "快手"].includes(t.platform);
+          const titles = candidates.map(normalizeTitle).filter(Boolean);
+          const requiredTopics = topicPlatform
+            ? new Set((String(t.topics || "") + " " + titles.join(" ")).match(/#[^\s#]+/g) || [])
+            : new Set();
+          let hits;
+          for (const title of titles) {
+            const exact = byTitle.get(title);
+            if (!exact) continue;
+            hits = requiredTopics.size ? exact.filter((work) => {
+              const text = [work.title, work.description].filter(Boolean).join(" ");
+              const topics = new Set(text.match(/#[^\s#]+/g) || []);
+              return Array.from(requiredTopics).every((topic) => topics.has(topic));
+            }) : exact;
+            if (hits.length) break;
+          }
+          if (!hits && topicPlatform && !requiredTopics.size) {
+            // 仅允许整段后缀都是平台追加的话题，多个候选作品时无法确认是哪一条。
+            const prefixes = titles.filter((title) => title.length >= 20);
+            hits = (data.works || []).filter((work) => {
+              const actual = normalizeTitle(work.title);
+              return prefixes.some((prefix) => actual.startsWith(prefix) &&
+                /^(?:\s*#[^#\s]+)+$/.test(actual.slice(prefix.length)));
             });
           }
+          const hit = hits && (hits.length === 1 || !topicPlatform) && hits[0];
           matches[t.key] = hit
             ? { found: true, url: hit.url || "", workId: hit.workId }
             : { found: false };

@@ -503,6 +503,8 @@ export default {
           platform: item.pt,
           partition: buildAccountPartitionOf(item, item.pt),
           title: item.title || item.bt || item.textOtherName || "",
+          topics: ["抖音", "视频号", "快手"].includes(item.pt)
+            ? formatTagsForPlatform(item.pt, item.tags ?? item.bq) : "",
           titles: ["抖音", "视频号", "快手"].includes(item.pt)
             ? this.getStatusMatchTitles(item)
             : [item.title || item.bt || item.textOtherName || ""],

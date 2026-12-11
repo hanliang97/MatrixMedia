@@ -153,6 +153,7 @@ const ADAPTERS = {
         workId: String(v.objectId || v.exportId || ""),
         url: "",
         title: (d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || d.description || "(无标题)",
+        description: d.description || "",
         publishTime: __num(v.createTime) * 1000,
         // 注意视频号字段与直觉相反：likeCount=收藏，favCount=推荐(点赞)
         play: __num(v.readCount),

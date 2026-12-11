@@ -293,7 +293,46 @@ async function main() {
   const noTime = state.fillPublishStats({ publishStatus: "publishing" });
   assert.equal(noTime.publishStatus, "publishing", "无时间戳的历史记录不收敛");
 
-  console.log("test-get-status-sets-publish-status passed (命中回写/草稿/未命中/超时收敛)");
+  // 贯通渲染层、真实 IPC 匹配处理器和状态回写，仅替换平台采集和本地快照。
+  const handlers = {};
+  let works;
+  const ipcModule = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(root, "src/main/services/dataStats/index.js"), "utf8"), {
+    module: ipcModule, setTimeout: (cb) => cb(),
+    require: (name) => ({
+      electron: { ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } } },
+      "./collector": { collectAccount: async () => ({ works }) },
+      "./store": { mergeDaily() {}, mergeWorks() {}, writeMeta() {} },
+    })[name],
+  });
+  ipcModule.exports.registerDataStatsIpc();
+  context.ipcRenderer.invoke = (channel, args) => handlers[channel](null, args);
+  const description = "一段不少于二十字且多条作品重复使用的烹饪视频简介";
+  for (const pt of ["抖音", "视频号", "快手"]) {
+    async function check(tags, titles, expectedCount) {
+      works = titles.map((value, i) => ({
+        ...(typeof value === "string" ? { title: value } : value), url: "work-" + i,
+      }));
+      updates.length = 0;
+      await state.handleGetStatus({ textType: "local", showAlltype: [{
+        textType: "local", pt, title: description, description, tags, publishStatus: "publishing",
+      }] });
+      assert.equal(updates.length, expectedCount, pt + "：" + titles.join(" / "));
+      if (expectedCount) assert.equal(updates[0].videoLink, "work-0");
+    }
+    await check(["可乐鸡翅"], [description + " #红烧肉"], 0);
+    await check(["可乐鸡翅"], [description], 0);
+    await check(["鸡翅"], [description + " #鸡翅膀"], 0);
+    await check(["可乐鸡翅"], [description + " #可乐鸡翅"], 1);
+    await check([], [description + " #红烧肉"], 1);
+    await check([], [description + " 旧版 #红烧肉"], 0);
+    await check([], [description + " #红烧肉", description + " #鸡翅"], 0);
+    if (pt === "视频号") {
+      await check(["鸡翅"], [{ title: description, description: "另外的文案 #鸡翅" }], 1);
+      await check(["鸡翅"], [{ title: description, description: "另外的文案 #鸡翅膀" }], 0);
+    }
+  }
+  console.log("test-get-status-sets-publish-status passed");
 }
 
 main().catch((error) => {
