@@ -18,6 +18,7 @@ async function run() {
     { title: 'Sample2026' + '文'.repeat(25), counter: 30, ok: true },
     { title: '文'.repeat(31), counter: 31, ok: false },
     { title: '文'.repeat(31), ok: false }, // 没有平台计数时保守校验
+    { title: 'Word 首段标题回填', emptyTitle: true, ok: true },
     { title: '默认封面晚于草稿保存', coverDelay: true, ok: true },
     { title: '保存失败稿件', saveFailed: true, ok: false },
     { title: '测试', existing: '请输入正文', ok: false }, // 同样的文字，真正的用户段落不可覆盖
@@ -29,8 +30,9 @@ async function run() {
   ];
   const originalReader = receiptModule.createArticleListReader;
   try {
-    for (const { title, counter, existing, saveFailed, coverDelay, previewOnly, ok } of cases) {
-      fs.writeFileSync(file, title);
+    for (const { title, counter, existing, emptyTitle, saveFailed, coverDelay, previewOnly, ok } of cases) {
+      const currentFile = emptyTitle ? path.join(dir, '文章.docx') : file;
+      fs.writeFileSync(currentFile, title);
       const page = await browser.newPage();
       await page.setContent(`<section><div class="editor-title autofit-textarea-wrapper"><textarea placeholder="请输入文章标题（2～30个字）"></textarea></div><span id="count"></span></section>
         <div class="syl-editor"><div class="ProseMirror" contenteditable="true"><p>${existing || '<span class="syl-placeholder ProseMirror-widget" contenteditable="false">请输入正文</span><br>'}</p></div></div>
@@ -40,7 +42,7 @@ async function run() {
         <section><label>展示封面</label><div>单图 三图 无封面</div><div id="coverOps"></div><div id="coverError"></div></section>
         <span id="saveState">草稿将自动保存</span><button onclick="if(saveState.textContent!=='草稿已保存')return;actions.push('preview');if(${!!coverDelay} && !coverOps.textContent){coverError.textContent='请完成封面图设置';setTimeout(()=>{coverError.textContent='';coverOps.textContent='编辑 替换'},650);return}if(${!!previewOnly})return;submitBtn.hidden=false">预览并发布</button>
         <button id="submitBtn" hidden onclick="actions.push('confirm');result.textContent='提交成功'">确认发布</button><span role="status" id="result"></span>
-        <script>window.actions=[];doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=await doc.files[0].text();count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').textContent='测试正文';picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
+        <script>window.actions=[];document.querySelector('textarea').addEventListener('input',()=>count.textContent=Array.from(document.querySelector('textarea').value).length+' / 30');doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=${JSON.stringify(emptyTitle ? '' : title)};count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').innerHTML=${JSON.stringify(emptyTitle ? `<p>${title}</p><p>测试正文</p>` : '<p>测试正文</p>')};picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
       let reads = 0;
       if (previewOnly) {
         receiptModule.createArticleListReader = () => ({
@@ -60,7 +62,7 @@ async function run() {
         if (previewOnly !== 'new') page.waitForTimeout = async () => { throw Error('页面上下文丢失'); };
       } else receiptModule.createArticleListReader = originalReader;
       let receipt;
-      await publish(page, {data:{articleFilePath:file}}, null, {reply: (_, value) => { receipt=value; }});
+      await publish(page, {data:{articleFilePath:currentFile}}, null, {reply: (_, value) => { receipt=value; }});
       assert.equal(receipt.status, ok, receipt.message);
       assert.deepEqual(await page.evaluate(()=>window.actions), existing ? [] : previewOnly ? ['import','upload','preview'] : coverDelay ? ['import','upload','preview','preview','confirm'] : ok ? ['import','upload','preview','confirm'] : ['import','upload']);
       if (!existing) assert.equal(receipt.title, title);
@@ -79,8 +81,7 @@ async function run() {
   } finally {
     receiptModule.createArticleListReader = originalReader;
     await browser.close();
-    fs.rmSync(file, {force:true});
-    fs.rmdirSync(dir);
+    fs.rmSync(dir, {recursive:true, force:true});
   }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

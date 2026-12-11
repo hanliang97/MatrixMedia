@@ -6,7 +6,7 @@ const IMPORT_BUTTON = '.syl-toolbar-tool.doc-import button.syl-toolbar-button';
 const DOCUMENT_INPUT = '.doc-import-panel .upload-handler input[type=file]';
 
 // 在页面上下文执行，初始保护和导入后校验必须对「空正文」使用同一个判据。
-function readEditor(requireImported) {
+function readEditor(requireImported, allowEmptyTitle = false) {
   const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   const titleField = document.querySelector('.editor-title textarea');
   const body = document.querySelector('.syl-editor .ProseMirror[contenteditable="true"]');
@@ -16,11 +16,14 @@ function readEditor(requireImported) {
   cleanBody.querySelectorAll('.syl-placeholder').forEach(el => el.remove());
   const hasBody = Boolean(cleanBody.textContent.trim() || cleanBody.querySelector('img,video,table'));
   const title = titleField.value.trim();
-  if (requireImported && (!title || !hasBody || visible(document.querySelector('.doc-import-panel')))) return false;
+  const bodyTitle = [...body.querySelectorAll('p,h1,h2,h3')]
+    .map(el => el.innerText.trim())
+    .find(Boolean) || '';
+  if (requireImported && ((!allowEmptyTitle && !title) || !hasBody || visible(document.querySelector('.doc-import-panel')))) return false;
   // 混排标题的平台计数不等于 JS 字符数。只取标题区域本身显示的 N / 30。
   const titleRegion = titleField.closest('.editor-title').parentElement;
   const counter = titleRegion.innerText.match(/(?:^|\s)(\d+)\s*\/\s*30(?:\s|$)/);
-  return { title, hasBody, length: counter ? Number(counter[1]) : Array.from(title).length };
+  return { title, bodyTitle, hasBody, length: counter ? Number(counter[1]) : Array.from(title).length };
 }
 
 async function waitForAction(page, text) {
@@ -123,8 +126,24 @@ async function importToutiaoDocument(page, data) {
     stage = '上传并解析文档';
     checkDraft = true;
     await input.uploadFile(doc.filePath);
-    const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true);
-    const {title, length} = await parsed.jsonValue();
+    const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true, doc.filePath.toLowerCase().endsWith('.docx'));
+    let {title, bodyTitle, length} = await parsed.jsonValue();
+    if (!title && doc.filePath.toLowerCase().endsWith('.docx')) {
+      if (bodyTitle) {
+        const titleInput = await page.$('.editor-title textarea');
+        if (titleInput) {
+          await titleInput.evaluate((element, value) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+            setter.call(element, value);
+            element.dispatchEvent(new Event('input', {bubbles: true}));
+            element.dispatchEvent(new Event('change', {bubbles: true}));
+          }, bodyTitle);
+          await page.waitForTimeout(100);
+          const updated = await page.evaluate(readEditor, true, false);
+          if (updated) ({title, length} = updated);
+        }
+      }
+    }
     importedTitle = title;
     stage = '校验导入标题';
     if (length > 30 || length < 2) {
