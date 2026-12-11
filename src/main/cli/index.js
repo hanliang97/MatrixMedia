@@ -965,7 +965,9 @@ export async function runCliMain(argv = process.argv) {
                   ? "needs_attention"
                   : "success";
                 const completion = resolvePublishCompletion(payload);
-                const verified = payload && payload.publishVerified && payload.publishWorkUrl
+                const verified = payload && payload.reviewStatus === 'pending'
+                  ? { reviewStatus: 'pending' }
+                  : payload && payload.publishVerified && payload.publishWorkUrl
                   ? { publishVerified:true, publishWorkUrl:payload.publishWorkUrl } : {};
                 console.log(
                   JSON.stringify({

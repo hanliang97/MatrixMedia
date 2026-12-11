@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const puppeteer = require('puppeteer-core');
+const receiptModule = require('../src/main/services/upLoad/ttArticleReceipt');
+const {resolvePublishCompletion} = require('../src/shared/publishResult');
 const publish = require('../src/main/services/upLoad/ttArticle').default;
 
 async function run() {
@@ -19,10 +21,15 @@ async function run() {
     { title: '默认封面晚于草稿保存', coverDelay: true, ok: true },
     { title: '保存失败稿件', saveFailed: true, ok: false },
     { title: '测试', existing: '请输入正文', ok: false }, // 同样的文字，真正的用户段落不可覆盖
+    { title: '预览直接发布', previewOnly: 'new', ok: true },
+    { title: '提交后审核中', previewOnly: 'pending', ok: true },
+    { title: '预览后失联', previewOnly: 'unknown', ok: true },
+    { title: '只有同标题旧作品', previewOnly: 'old', ok: true },
     { title: '测试', existing: '<img alt="原草稿图片">', ok: false },
   ];
+  const originalReader = receiptModule.createArticleListReader;
   try {
-    for (const { title, counter, existing, saveFailed, coverDelay, ok } of cases) {
+    for (const { title, counter, existing, saveFailed, coverDelay, previewOnly, ok } of cases) {
       fs.writeFileSync(file, title);
       const page = await browser.newPage();
       await page.setContent(`<section><div class="editor-title autofit-textarea-wrapper"><textarea placeholder="请输入文章标题（2～30个字）"></textarea></div><span id="count"></span></section>
@@ -31,19 +38,46 @@ async function run() {
         <button onclick="actions.push('wrong-tool')">其他工具</button></div>
         <div hidden id="picker" role="dialog"><strong>文档导入</strong><div class="doc-import-panel"><div class="upload-handler"><button class="doc-import-btn" onclick="actions.push('choose');doc.click()"><span>选择文档</span></button><input id="doc" type="file" hidden></div></div></div>
         <section><label>展示封面</label><div>单图 三图 无封面</div><div id="coverOps"></div><div id="coverError"></div></section>
-        <span id="saveState">草稿将自动保存</span><button onclick="if(saveState.textContent!=='草稿已保存')return;actions.push('preview');if(${!!coverDelay} && !coverOps.textContent){coverError.textContent='请完成封面图设置';setTimeout(()=>{coverError.textContent='';coverOps.textContent='编辑 替换'},650);return}submitBtn.hidden=false">预览并发布</button>
+        <span id="saveState">草稿将自动保存</span><button onclick="if(saveState.textContent!=='草稿已保存')return;actions.push('preview');if(${!!coverDelay} && !coverOps.textContent){coverError.textContent='请完成封面图设置';setTimeout(()=>{coverError.textContent='';coverOps.textContent='编辑 替换'},650);return}if(${!!previewOnly})return;submitBtn.hidden=false">预览并发布</button>
         <button id="submitBtn" hidden onclick="actions.push('confirm');result.textContent='提交成功'">确认发布</button><span role="status" id="result"></span>
         <script>window.actions=[];doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=await doc.files[0].text();count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').textContent='测试正文';picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
+      let reads = 0;
+      if (previewOnly) {
+        receiptModule.createArticleListReader = () => ({
+          async snapshot() {
+            const clicked = await page.evaluate(() => actions.includes('preview'));
+            assert.equal(clicked, reads++ > 0);
+            const now = new Date();
+            const pad = n => String(n).padStart(2,'0');
+            const time = pad(now.getMonth()+1)+'-'+pad(now.getDate())+' '+pad(now.getHours())+':'+pad(now.getMinutes());
+            const old = { id:'100', time, published:true };
+            if (previewOnly === 'pending') return clicked ? [{ id:'', time, reviewing:true }] : [];
+            return clicked && previewOnly === 'new' ? [old, {...old, id:'101'}] : [old];
+          },
+          close() {},
+        });
+        // 一个场景走完整的确认按钮超时，其余模拟点击后页面上下文丢失。
+        if (previewOnly !== 'new') page.waitForTimeout = async () => { throw Error('页面上下文丢失'); };
+      } else receiptModule.createArticleListReader = originalReader;
       let receipt;
       await publish(page, {data:{articleFilePath:file}}, null, {reply: (_, value) => { receipt=value; }});
       assert.equal(receipt.status, ok, receipt.message);
-      assert.deepEqual(await page.evaluate(()=>window.actions), existing ? [] : coverDelay ? ['import','upload','preview','preview','confirm'] : ok ? ['import','upload','preview','confirm'] : ['import','upload']);
+      assert.deepEqual(await page.evaluate(()=>window.actions), existing ? [] : previewOnly ? ['import','upload','preview'] : coverDelay ? ['import','upload','preview','preview','confirm'] : ok ? ['import','upload','preview','confirm'] : ['import','upload']);
       if (!existing) assert.equal(receipt.title, title);
       if (!ok) assert.match(receipt.message, existing ? /避免覆盖草稿/ : saveFailed ? /Word 已导入.*保存失败/ : /超过 30 字/);
+      if (previewOnly) {
+        assert.ok(reads >= 2, '预览前后各读取一次作品管理');
+        assert.equal(resolvePublishCompletion(receipt).exitCode, ['new','pending'].includes(previewOnly) ? 0 : 4);
+        if (previewOnly === 'new') assert.equal(receipt.publishWorkUrl, 'https://www.toutiao.com/item/101/');
+        else if (previewOnly === 'pending') assert.equal(receipt.reviewStatus, 'pending');
+        else assert.match(receipt.message, /请先查看头条作品管理/);
+      }
+      if (!ok) assert.match(receipt.message, /草稿箱/);
       await page.close();
     }
     console.log(`PASS: ${cases.length} 个头条文章导入浏览器回归场景`);
   } finally {
+    receiptModule.createArticleListReader = originalReader;
     await browser.close();
     fs.rmSync(file, {force:true});
     fs.rmdirSync(dir);

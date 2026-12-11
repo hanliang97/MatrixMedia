@@ -140,7 +140,7 @@ export function parsePublishArticleArgs(subArgv) {
     return {
       ok: false,
       error:
-        "缺少 --platform（或 -p），文章发布支持 juejin / jj / 掘金 或 bjh / baijiahao / 百家号",
+        "缺少 --platform（或 -p），文章发布支持掘金、百家号和头条",
     };
   }
 
@@ -209,10 +209,10 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条
+  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条（头条将公开发布，默认草稿设置仅适用于视频）
   -t, --title <text>    文章标题（头条从文档导入，其他平台必填）
       --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
-  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；百家号 .md 不渲染 Markdown 语法）
+  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；百家号 .md 不渲染 Markdown 语法）
       --cover <path>    封面图片路径
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金

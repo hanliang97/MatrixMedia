@@ -64,8 +64,8 @@
             @click="articleFilePath = ''"
             >清除</el-button
           >
-          <p class="form-tip">
-            .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及「存草稿」仅支持百家号；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容；分类/标签/摘要当前仅掘金使用。
+          <p v-if="articlePlatform === '百家号'" class="form-tip">
+            百家号支持 .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及存草稿；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容；分类/标签/摘要当前仅掘金使用。
           </p>
         </el-form-item>
         <el-form-item v-if="articlePlatform !== '头条'" label="封面图片">
@@ -105,7 +105,7 @@
             placeholder="选填"
           />
         </el-form-item>
-        <el-form-item label="保存模式">
+        <el-form-item v-if="articlePlatform === '百家号'" label="保存模式">
           <el-switch
             v-model="saveAsDraft"
             active-text="存草稿（仅百家号）"
@@ -207,9 +207,11 @@
       />
 
       <div slot="footer" class="dialog-footer">
+        <el-alert v-if="articlePlatform === '头条'" type="warning" :closable="false"
+          title="头条文章将公开发布，账号的「默认发布到草稿」设置仅适用于视频。" />
         <el-button @click="platformVisible = false">取消</el-button>
         <el-button type="primary" @click="handleBatchPublish">{{
-          saveAsDraft ? "存草稿" : "发布"
+          articlePlatform === "头条" ? "确认公开发布" : saveAsDraft ? "存草稿" : "发布"
         }}</el-button>
       </div>
 
@@ -371,7 +373,7 @@ export default {
       this.thisShow = false;
       this.closeWindow = true;
       this.saveAsDraft =
-        sample.publishMode === "draft" || sample.publishToDraft === true;
+        this.articlePlatform === "百家号" && (sample.publishMode === "draft" || sample.publishToDraft === true);
       this.scheduledPublish = false;
       this.publishAt = "";
       this.republishContext = {
