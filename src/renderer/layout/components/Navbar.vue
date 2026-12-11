@@ -76,7 +76,7 @@
           >
             <div class="activity-item-head">
               <el-tag size="mini" effect="plain" class="activity-pt-tag">
-                {{ task.pt || "未知平台" }}
+                {{ task.pt ? accountDisplayLabel(task) : "未知平台" }}
               </el-tag>
               <span class="activity-item-title" :title="task.title">
                 {{ task.title || "（无标题）" }}
@@ -187,6 +187,7 @@ import {
   nextTheme,
 } from "@/utils/theme";
 import {
+  accountDisplayLabel,
   deriveAccountKeyFromName,
   recordAccountNameOf,
 } from "../../../shared/accountIdentity.js";
@@ -278,6 +279,7 @@ export default {
     },
   },
   methods: {
+    accountDisplayLabel,
     cycleTheme() {
       const appearance = readAppearance(localStorage);
       appearance.theme = nextTheme(appearance.theme);

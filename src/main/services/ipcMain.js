@@ -810,7 +810,9 @@ export default {
         const serveStatus = await Server.StatrServer();
         return serveStatus;
       } catch (error) {
-        dialog.showErrorBox("错误", error);
+        const message = error && error.message ? error.message : String(error);
+        dialog.showErrorBox("错误", message);
+        return false;
       }
     });
     ipcMain.handle("stop-server", async (event, arg) => {

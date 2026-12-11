@@ -97,6 +97,7 @@ function makeHarness(platform, options = {}) {
     },
     async waitForFunction() { return true; },
     async waitForTimeout() {},
+    async reload() {},
     async evaluate(callback, ...args) {
       // 快手最终按钮在 inline evaluate 中；成功用例同时验证该 spy 确实能捕获点击。
       if (platform === "快手" && ["发布", "取消"].includes(args[0]) &&
@@ -112,6 +113,13 @@ function makeHarness(platform, options = {}) {
       }
       if (arg0 && typeof arg0 === "object" && "mode" in arg0) {
         return { available: true, ok: true, info: {}, mode: arg0.mode }; // trySlateClear
+      }
+      if (
+        typeof arg0 === "string" &&
+        src.includes("document.body") &&
+        src.includes("innerText")
+      ) {
+        return arg0 === "测试"; // 快手作品管理页出现本次新作品标题
       }
       if (typeof arg0 === "string") {
         // 快手描述编辑器回读：返回键盘输入累积的文本（readKsDescription）
@@ -131,9 +139,12 @@ function makeHarness(platform, options = {}) {
       return true; // 自主声明 opened/picked/confirmed、保存权限 saved 等
     },
     url() {
-      return submitCount && !options.urlUnchanged
-        ? "https://creator.example.test/success"
-        : "https://creator.example.test/publish";
+      if (!submitCount || options.urlUnchanged) {
+        return "https://creator.example.test/publish";
+      }
+      return platform === "快手"
+        ? "https://cp.kuaishou.com/article/manage/video"
+        : "https://creator.example.test/success";
     },
   };
   const state = {
@@ -224,7 +235,11 @@ async function main() {
           // 抖音/快手网页端无草稿箱，草稿落 draft_unverified（未核验）；其余平台有草稿箱可核验
           const draftStatus = ["抖音", "快手"].includes(platform) ? "draft_unverified" : "draft";
           const expectedStatus = scenario.urlUnchanged ? "abnormal" : scenario.draft ? draftStatus : "success";
-          assert.equal(completion.recordStatus, expectedStatus, label);
+          assert.equal(
+            completion.recordStatus,
+            expectedStatus,
+            `${label}（${payload.message}）`
+          );
           assert.equal(completion.exitCode, scenario.urlUnchanged ? 4 : 0, label);
           if (scenario.urlUnchanged) {
             assert.equal(payload.needsAttention, true, label);

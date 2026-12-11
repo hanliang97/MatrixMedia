@@ -188,7 +188,7 @@
             >
           </template>
           <template v-else>
-            <span>{{ data.pt }}</span>
+            <span>{{ accountDisplayLabel(data) }}</span>
             <span
               class="login-state"
               :style="{ color: data.loggedIn ? 'green' : 'red' }"
@@ -230,6 +230,7 @@ import openLoginWindow from "@/utils/openLoginWindow";
 import { buildArticleRepublishState } from "@/utils/articleRepublish";
 import AiGenerateButton from "@/components/ai/AiGenerateButton.vue";
 import {
+  accountDisplayLabel,
   accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
@@ -329,6 +330,7 @@ export default {
     }
   },
   methods: {
+    accountDisplayLabel,
     /** AI 生成素材：文章文件名 + 已填的标题 / 正文 / 摘要 / 标签 */
     getAiContext() {
       return {

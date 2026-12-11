@@ -2,6 +2,11 @@
   "说明": "本文件是全部测试脚本的唯一声明处。package.json 不再逐条登记 test:*；运行方式：node scripts/run-tests.js [名称...]（不传名称跑全部，--list 列出全部）",
   "tests": [
     {
+      "name": "route-module-key",
+      "file": "scripts/test-route-module-key.js",
+      "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"
+    },
+    {
       "name": "account-group-migration",
       "file": "scripts/test-account-group-migration.js",
       "description": "账号迁移 + 检索（新分组模型）端到端冒烟："

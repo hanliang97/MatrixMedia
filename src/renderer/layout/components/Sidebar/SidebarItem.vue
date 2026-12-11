@@ -113,9 +113,6 @@ export default {
       return Boolean(this.item.meta && this.item.meta.sidebarLeaf);
     },
   },
-  methods: {
-    accountDisplayLabel,
-  },
   created() {
     try {
       this._ptIcons = require.context("./ptcion", false, /\.(png|jpe?g|svg)$/i);
@@ -126,6 +123,7 @@ export default {
     }
   },
   methods: {
+    accountDisplayLabel,
     resolvePath(...paths) {
       return this.basePath + "/" + paths[0];
     },

@@ -1,6 +1,7 @@
 import { ipcRenderer } from "electron";
 import ptConfig from "@/utils/configUrl";
 import { buildAccountPartition } from "../../shared/accountPartition.js";
+import { accountDisplayLabel } from "../../shared/accountIdentity.js";
 
 /**
  * 统一的「打开独立 BrowserWindow 进行账号登录」入口。
@@ -38,7 +39,8 @@ export default async function openLoginWindow(item) {
     partition,
     url,
     useragent,
-    title: pt,
+    // 窗口标题用「平台-账号名」，同分组多个同平台账号时便于区分
+    title: accountDisplayLabel({ ...item, pt }, pt),
     phone: item.phone,
     pt,
   });
