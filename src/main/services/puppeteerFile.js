@@ -349,6 +349,22 @@ export function isPublishTaskActiveForPartition(partition) {
 
 function isExpectedPublishUrl(data, currentUrl) {
   if (currentUrl === data.url) return true;
+  if (data && data.pt === "小红书" && data.textType === "article") {
+    try {
+      const current = new URL(currentUrl);
+      const expected = new URL(data.url);
+      return (
+        current.origin === expected.origin &&
+        current.pathname === expected.pathname &&
+        current.searchParams.get("target") === "article"
+      );
+    } catch (_) {
+      return (
+        String(currentUrl || "").includes("creator.xiaohongshu.com/publish/publish") &&
+        String(currentUrl || "").includes("target=article")
+      );
+    }
+  }
   if (data && data.pt === "掘金") {
     try {
       const current = new URL(currentUrl);
@@ -1291,18 +1307,22 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           const currentUrl = page.url();
           if (isExpectedPublishUrl(data, currentUrl)) {
-            const action = Type[data.pt];
+            const handlerKey =
+              data.textType === "article" && data.pt && data.pt !== "掘金"
+                ? `${data.pt}文章`
+                : data.pt;
+            const action = Type[handlerKey];
             if (typeof action !== "function") {
               // pt 没注册处理器属于配置/调用方错误，重试 5 次也变不出来 handler，
               // 反而会反复打开同一个 URL，触发站点重复登录（典型例子：账号管理
               // 之前发的 pt="小红书登录" 在 Type.js 里没对应项）。直接终结任务。
               console.warn(
-                `未找到平台处理器: ${data.pt}，跳过重试直接结束任务`
+                `未找到平台处理器: ${handlerKey}，跳过重试直接结束任务`
               );
               await replyFailureWithShot({
                 ...data,
                 status: false,
-                message: `未找到平台处理器: ${data.pt}`,
+                message: `未找到平台处理器: ${handlerKey}`,
               });
               if (win && !win.isDestroyed())
                 closePublishWinProgrammatically(win);

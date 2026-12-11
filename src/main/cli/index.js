@@ -44,6 +44,7 @@ import {
   normalizeVideoMetadata,
   validatePlatformTitle,
 } from "../../shared/videoMetadata.js";
+import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
 
 export {
   isCliMode,
@@ -731,6 +732,8 @@ export async function runCliMain(argv = process.argv) {
     const tags = String(v.tags || "前端 Electron").trim() || "前端 Electron";
     const summary = String(v.summary || "");
     const content = String(v.content || "");
+    const publishMode = v.draft ? "draft" : "publish";
+    const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
     const selectedFile = articleFileName(resolvedArticleFile);
     const phone = deriveArticlePhoneForRecord(v);
 
@@ -738,6 +741,7 @@ export async function runCliMain(argv = process.argv) {
       taskId: Date.now() + Math.random(),
       bookName: title,
       textType: "article",
+      publishMode,
       data: {
         title,
         content,
@@ -749,7 +753,7 @@ export async function runCliMain(argv = process.argv) {
       },
       textOtherName: title,
       selectedFile,
-      url: cfg.upload,
+      url: uploadUrl,
       show: v.show,
       mmCliSuppressWindow: true,
       closeWindowAfterPublish: true,
@@ -766,6 +770,7 @@ export async function runCliMain(argv = process.argv) {
       bookName: title,
       textOtherName: title,
       textType: "article",
+      publishMode,
       pt: v.platform,
       selectedFile,
       bt: title,
@@ -779,14 +784,14 @@ export async function runCliMain(argv = process.argv) {
       phone,
       partition: v.partition,
       url: cfg.listIndex,
-      uploadUrl: cfg.upload,
+      uploadUrl,
       date: recordDate,
       publishAttemptCount: 1,
       republishCount: 0,
       publishSuccessCount: 0,
       publishFailCount: 0,
       publishStatus: "publishing",
-      lastPublishMessage: "等待发布结果",
+      lastPublishMessage: v.draft ? "等待保存草稿结果" : "等待发布结果",
       lastPublishAt: Date.now(),
     };
 
@@ -939,13 +944,56 @@ export async function runCliMain(argv = process.argv) {
                   finish(6);
                   return;
                 }
+                const needsAttention = Boolean(
+                  payload &&
+                    (payload.needsAttention === true ||
+                      payload.outcome === "draft_unverified" ||
+                      payload.outcome === "publish_abnormal")
+                );
+                if (needsAttention) {
+                  const msg =
+                    (payload && payload.message) ||
+                    "文章发布状态待人工核对，请检查平台作品管理或草稿箱";
+                  console.log(
+                    JSON.stringify({
+                      channel,
+                      status: false,
+                      exitCode: 4,
+                      resultStatus: "abnormal",
+                      publishMode,
+                      outcome: payload.outcome || "needs_attention",
+                      id: recordId ?? null,
+                      needsAttention: true,
+                      ...(payload.draftVerified !== undefined
+                        ? { draftVerified: payload.draftVerified }
+                        : {}),
+                      ...(payload.failScreenshot
+                        ? { failScreenshot: payload.failScreenshot }
+                        : {}),
+                      message: msg,
+                    })
+                  );
+                  updateRecord("abnormal", msg);
+                  finish(4);
+                  return;
+                }
                 const ok = payload && payload.status === true;
                 console.log(
                   JSON.stringify({
                     channel,
                     status: ok,
                     resultStatus: ok ? "success" : "failed",
+                    publishMode,
                     id: recordId ?? null,
+                    ...(payload && payload.draftVerified !== undefined
+                      ? { draftVerified: payload.draftVerified }
+                      : {}),
+                    ...(payload && payload.effectiveTitle
+                      ? { effectiveTitle: payload.effectiveTitle }
+                      : {}),
+                    ...(!ok && payload && payload.failScreenshot
+                      ? { failScreenshot: payload.failScreenshot }
+                      : {}),
                     message: payload && payload.message,
                   })
                 );
