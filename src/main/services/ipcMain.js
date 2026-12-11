@@ -1,3 +1,4 @@
+import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
 import {
   ipcMain,
   dialog,
@@ -556,6 +557,23 @@ export default {
         return undefined;
       }
       return result.filePaths[0];
+    });
+
+    ipcMain.handle("dialog:openToutiaoArticleFile", async (event) => {
+      const result = await dialog.showOpenDialog(
+        BrowserWindow.fromWebContents(event.sender),
+        { properties: ["openFile"], filters: [{ name: "Toutiao Article", extensions: ["docx", "pdf", "txt"] }] }
+      );
+      if (result.canceled || !result.filePaths || !result.filePaths.length) return undefined;
+      const selected = result.filePaths[0];
+      const doc = validateToutiaoArticleFile(selected);
+      if (!doc.ok) {
+        dialog.showMessageBoxSync(BrowserWindow.fromWebContents(event.sender), {
+          type: "warning", title: "头条文档不符合要求", message: doc.message,
+        });
+        return undefined;
+      }
+      return selected;
     });
 
     ipcMain.handle("dialog:openArticleFile", async (event) => {

@@ -46,6 +46,9 @@ assert.deepStrictEqual(help, { ok: true, value: { help: true } });
 assert.strictEqual(ok([...base, "--content", "正文"]).platform, "掘金");
 assert.strictEqual(ok(["-p", "JJ", "--phone", "13800138000", "-t", "标题", "--content", "正文"]).platform, "掘金");
 assert.strictEqual(ok(["-p", "掘金", "--phone", "13800138000", "-t", "标题", "--content", "正文"]).platform, "掘金");
+assert.strictEqual(ok(["-p", "tt", "--phone", "13800138000", "--file", "./article.docx"]).platform, "头条");
+assert.strictEqual(ok(["-p", "toutiao", "--phone", "13800138000", "--file", "./article.pdf"]).partition, "persist:13800138000头条");
+assert.strictEqual(ok(["-p", "头条", "--partition", "persist:acct头条", "--file", "./article.txt"]).title, null);
 assert.strictEqual(ok([...base, "--content", "正文"]).partition, "persist:13800138000掘金");
 assert.strictEqual(ok(["-p", "juejin", "--phone", "  13800138000  ", "-t", "标题", "--content", "正文"]).partition, "persist:13800138000掘金");
 assert.strictEqual(ok(["-p", "juejin", "--partition", "  persist:13800138000掘金  ", "-t", "标题", "--content", "正文"]).partition, "persist:13800138000掘金");
@@ -69,6 +72,10 @@ assert.strictEqual(ok(["-p", "baijiahao", "--phone", "13800138000", "-t", "标�
 assert.strictEqual(ok(["-p", "百家号", "--phone", "13800138000", "-t", "标题", "-f", "./a.pdf"]).platform, "百家号");
 
 fail(["-p", "dy", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "未知平台");
+fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.doc"], "仅支持 .docx");
+fail(["-p", "tt", "--phone", "13800138000", "-t", "标题", "--file", "./article.docx"], "请勿传 --title");
+fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.docx", "--content", "正文"], "勿同时传 --content");
+fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.docx", "--publish-at", "2027-01-01 10:00:00"], "暂不支持 CLI 定时发布");
 fail(["-p", "juejin", "--phone", "13800138000", "--content", "正文"], "缺少 --title");
 fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题"], "缺少 --content 或 --file");
 fail(["-p", "juejin", "-t", "标题", "--content", "正文"], "缺少 --phone 或完整 --partition");
@@ -81,4 +88,5 @@ fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx"
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "-f", "./a.doc"], "仅支持 .md、.txt、.docx 或 .pdf");
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--draft", "--publish-at", "2026-05-13 10:00:00"], "不能同时使用");
 
+fail(["-p", "tt", "--phone", "account", "-f", "article.docx", "--draft"], "不支持");
 console.log("test-publish-article-args passed");

@@ -13,6 +13,9 @@ const PLATFORM_ALIASES = {
   bjh: "百家号",
   baijiahao: "百家号",
   百家号: "百家号",
+  tt: "头条",
+  toutiao: "头条",
+  头条: "头条",
 };
 
 function normalizePlatform(platform) {
@@ -128,6 +131,8 @@ export function parsePublishArticleArgs(subArgv) {
       out.show = true;
     } else if (a === "--no-close-window") {
       out.closeWindowAfterPublish = false;
+    } else {
+      return { ok: false, error: `不支持的文章发布参数: ${a}` };
     }
   }
 
@@ -135,7 +140,7 @@ export function parsePublishArticleArgs(subArgv) {
     return {
       ok: false,
       error:
-        "缺少 --platform（或 -p），文章发布支持 juejin / jj / 掘金 或 bjh / baijiahao / 百家号",
+        "缺少 --platform（或 -p），文章发布支持掘金、百家号和头条",
     };
   }
 
@@ -157,10 +162,20 @@ export function parsePublishArticleArgs(subArgv) {
     out.partition = buildAccountPartition(out.phone, out.platform);
   }
 
-  if (!out.title || !String(out.title).trim()) {
+  if (pt !== "头条" && (!out.title || !String(out.title).trim())) {
     return { ok: false, error: "缺少 --title（或 -t）文章标题" };
   }
 
+  if (pt === "头条") {
+    if (hasNonBlank(out.title)) return { ok: false, error: "头条标题从文档自动导入，请勿传 --title；导入标题不得超过 30 字" };
+    if (!hasNonBlank(out.file)) return { ok: false, error: "头条文章必须通过 --file 提供 .docx / .pdf / .txt 文档" };
+    if (!/\.(docx|pdf|txt)$/i.test(String(out.file).trim())) return { ok: false, error: "头条文档仅支持 .docx / .pdf / .txt；.doc 请先另存为 .docx" };
+    if (hasNonBlank(out.content)) return { ok: false, error: "头条文档导入会自动填充标题和正文，请勿同时传 --content" };
+    if (args.some(a => ["--cover", "--category", "--tags", "--summary"].includes(a))) return { ok: false, error: "头条文章不支持掘金元数据参数" };
+    out.tags = out.category = "";
+    if (out.publishAt) return { ok: false, error: "头条 Word 文章暂不支持 CLI 定时发布" };
+    if (out.draft) return { ok: false, error: "头条文章不支持 --draft" };
+  }
   if (!String(out.content || "").trim() && !hasNonBlank(out.file)) {
     return { ok: false, error: "缺少 --content 或 --file（至少提供正文或文章文件路径）" };
   }
@@ -194,10 +209,10 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号
-  -t, --title <text>    文章标题（必填）
+  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条（头条将公开发布，默认草稿设置仅适用于视频）
+  -t, --title <text>    文章标题（头条从文档导入，其他平台必填）
       --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
-  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；百家号 .md 不渲染 Markdown 语法）
+  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；百家号 .md 不渲染 Markdown 语法）
       --cover <path>    封面图片路径
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金
@@ -215,5 +230,6 @@ export function publishArticleHelpText() {
   matrixmedia cli publish-article -p jj --phone 13800138000 -t "标题" -f ./article.md --tags "前端 Electron"
   matrixmedia cli publish-article -p bjh --phone 13800138000 -t "文章标题" -f ./article.docx --draft
   matrixmedia cli publish-article -p 掘金 --partition persist:13800138000掘金 -t "标题" --content "正文" --publish-at "2026-05-13 10:00:00"
+  matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 `.trim();
 }

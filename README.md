@@ -132,7 +132,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 | `list_accounts`      | 列出本机已登录账号，支持按平台过滤                          |
 | `list_history`       | 查询本机发布记录，支持按平台 / 状态 / 天数过滤              |
 | `publish_video`      | 发布视频到指定平台（最长 35 分钟，支持定时发布）            |
-| `publish_article`    | 发布掘金文章（需已登录掘金账号）                            |
+| `publish_article`    | 发布掘金文章或头条 Word 文章（需已登录对应账号）                            |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
 | `get_work_stats`     | 按完整标题查某个视频的发布数据（含发布时间、互动数据）      |
@@ -225,7 +225,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `cli login`           | **抖音**（`-p dy`）、**视频号**（`-p sph`）                                   | 终端二维码扫码登录                                             |
 | `cli publish`         | **8 个已自动化平台**（`dy \| tt \| ks \| blbl \| bjh \| sph \| xhs \| fqsp`） | 发布视频（本地路径或 http(s) URL，与 GUI「本地视频发布」等价） |
-| `cli publish-article` | **掘金**（`juejin`）                                                          | 发布文章（`--content` 或 `--file`）                            |
+| `cli publish-article` | **掘金、头条**（`juejin` / `tt`）                                              | 发布掘金文章或导入头条 `.docx/.pdf/.txt`（标题最多 30 字）      |
 | `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出所有账号并实时检测 cookie 登录态                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
 | `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
@@ -250,6 +250,9 @@ matrixmedia cli publish -p sph --phone 13800138000 -f /path/to/video.mp4 \
 
 # 发布掘金文章
 matrixmedia cli publish-article -p juejin --phone 13800138000 -t "文章标题" --file ./post.md
+
+# 导入并发布头条文章（Word 标题最多 30 字）
+matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 
 # 查看账号 / 历史（JSON）
 matrixmedia cli accounts --json

@@ -1,8 +1,9 @@
 "use strict";
 
-export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号"];
+export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号", "头条"];
 
 export const ARTICLE_FILE_EXTENSIONS = {
+  头条: [".docx", ".pdf", ".txt"],
   掘金: [".md", ".txt"],
   百家号: [".md", ".txt", ".docx", ".pdf"],
 };
