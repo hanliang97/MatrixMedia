@@ -76,7 +76,11 @@ function derivePhoneForRecord(v) {
  */
 function resolveCoverPath(v) {
   if (!v.cover) return { ok: true, coverPath: "" };
-  const coverPath = path.resolve(v.cover);
+  const coverRaw = String(v.cover).trim();
+  if (!path.isAbsolute(coverRaw)) {
+    return { ok: false, message: `封面必须是绝对路径，收到「${coverRaw}」` };
+  }
+  const coverPath = path.resolve(coverRaw);
   if (!fs.existsSync(coverPath) || !fs.statSync(coverPath).isFile()) {
     return { ok: false, message: `封面文件不存在: ${coverPath}` };
   }
@@ -126,7 +130,15 @@ export async function runSingleFilePublish(
   // 可选横版封面（抖音 4:3 横封面槽位）：存在性校验，不裁切成 3:4
   let horizontalCoverPath = "";
   if (v.horizontalCover != null && String(v.horizontalCover).trim() !== "") {
-    const rawH = path.resolve(String(v.horizontalCover).trim());
+    const hRaw = String(v.horizontalCover).trim();
+    if (!path.isAbsolute(hRaw)) {
+      return {
+        exitCode: 2,
+        status: "failed",
+        message: `横版封面必须是绝对路径，收到「${hRaw}」`,
+      };
+    }
+    const rawH = path.resolve(hRaw);
     if (!fs.existsSync(rawH) || !fs.statSync(rawH).isFile()) {
       return {
         exitCode: 2,
