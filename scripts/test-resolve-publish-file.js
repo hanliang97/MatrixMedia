@@ -259,6 +259,28 @@ const expectReject = async (label, promise, pattern) => {
   const base = `http://127.0.0.1:${server.address().port}`;
 
   try {
+    // 相对路径：path.resolve 会按 process.cwd() 解析（打包后 cwd 是 `/`），
+    // 静默拼成 `/xxx` 再报「文件不存在」，误导调用方 → 直接按参数错误拒绝（Issue #112）
+    await expectReject(
+      "相对路径 file",
+      resolvePublishFile("relative/dir/a.mp4"),
+      /必须是绝对路径/
+    );
+    let relativePathError = null;
+    try {
+      await resolvePublishFile("relative/dir/a.mp4");
+    } catch (e) {
+      relativePathError = e;
+    }
+    assert.ok(relativePathError, "相对路径必须抛错");
+    assert.strictEqual(
+      relativePathError.exitCode,
+      2,
+      "相对路径属于参数错误，应带 exitCode 2，避免被归成下载失败（退出码 1）"
+    );
+    const absLocal = await resolvePublishFile(__filename);
+    assert.ok(path.isAbsolute(absLocal.localPath), "绝对路径应原样返回");
+
     // 正常下载：落到临时目录，cleanup 能删掉
     const ok = await resolvePublishFile(`${base}/ok.mp4`);
     assert.ok(fs.existsSync(ok.localPath), "正常下载未落盘");
@@ -401,29 +423,6 @@ const expectReject = async (label, promise, pattern) => {
   assert.ok(!fs.existsSync(stale), "超期临时文件未删除");
   assert.ok(fs.existsSync(fresh), "未超期的临时文件被误删");
   assert.ok(fs.existsSync(foreignOld), "误删了非本模块命名的文件");
-
-  /* ---------- 相对路径必须拒绝（Issue #112） ---------- */
-  // path.resolve 会按 process.cwd() 解析相对路径，打包后 cwd 是 `/`，
-  // 会静默拼成 `/xxx` 并报「文件不存在」，误导调用方。
-  await expectReject(
-    "相对路径 file",
-    resolvePublishFile("relative/dir/a.mp4"),
-    /必须是绝对路径/
-  );
-  let relativePathError = null;
-  try {
-    await resolvePublishFile("relative/dir/a.mp4");
-  } catch (e) {
-    relativePathError = e;
-  }
-  assert.ok(relativePathError, "相对路径必须抛错");
-  assert.strictEqual(
-    relativePathError.exitCode,
-    2,
-    "相对路径属于参数错误，应带 exitCode 2，避免被归成下载失败（退出码 1）"
-  );
-  const absLocal = await resolvePublishFile(__filename);
-  assert.ok(path.isAbsolute(absLocal.localPath), "绝对路径应原样返回");
 
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
   console.log("test-resolve-publish-file: 全部通过");
