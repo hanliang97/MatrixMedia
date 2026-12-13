@@ -5,9 +5,12 @@
     @drop.prevent="onDropVideoFile"
   >
     <div class="page-header">
-      <h1 class="page-title">视频管理</h1>
+      <el-radio-group v-model="managementKind" size="medium" aria-label="发布管理">
+        <el-radio-button label="local">视频管理</el-radio-button>
+        <el-radio-button label="article">文章管理</el-radio-button>
+      </el-radio-group>
       <p class="page-desc">
-        选择视频或目录发布，也可直接把视频文件拖到本页发布；查看本地发布记录与审核状态
+        {{ managementKind === "article" ? "导入头条文档或发布掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
       </p>
     </div>
 
@@ -15,13 +18,13 @@
       <div class="toolbar-inner">
         <div class="toolbar-left">
           <span class="toolbar-label">发布操作</span>
-          <el-button type="primary" @click="selectVideoFile"
+          <el-button v-if="managementKind === 'local'" type="primary" @click="selectVideoFile"
             >选择视频发布</el-button
           >
-          <el-button type="primary" plain @click="openDirectoryPublish"
+          <el-button v-if="managementKind === 'local'" type="primary" plain @click="openDirectoryPublish"
             >目录发布</el-button
           >
-          <el-button type="success" @click="openArticlePublish"
+          <el-button v-if="managementKind === 'article'" type="success" @click="openArticlePublish"
             >发布文章</el-button
           >
         </div>
@@ -47,7 +50,7 @@
     <LocalArticlePublish ref="articlePublishRef" @published="loadRecords" />
 
     <div class="info-box">
-      <template v-for="(item, index) in dataList">
+      <template v-for="(item, index) in visibleRecordGroups">
         <el-card
           v-if="item && item.length"
           :key="index"
@@ -105,7 +108,7 @@
                     <el-tag
                       size="mini"
                       :type="publishStatusType(sub.publishStatus)"
-                      >{{ publishStatusText(sub.publishStatus) }}</el-tag
+                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus) }}</el-tag
                     >
                     <el-button
                       v-if="canInspectPublishWindow(scope.row, sub)"
@@ -151,7 +154,7 @@
                   icon="el-icon-info"
                   icon-color="red"
                   title="确定删除这条记录吗？"
-                  @confirm="handleDelete(scope.row, index, scope.$index)"
+                  @confirm="handleDelete(scope.row, index)"
                 >
                   <el-button slot="reference" type="danger" size="mini"
                     >删除</el-button
@@ -252,6 +255,7 @@ export default {
       // 抖音获取发布状态的class名称
       statusCalss: ".video-card-zQ02ng",
       ptConfig,
+      managementKind: "local",
       dataList: {},
       exportingHistory: false,
       taskHandlers: new Map(),
@@ -268,6 +272,13 @@ export default {
       activePublishWindows: [],
       inspectingWindowKey: "",
     };
+  },
+  computed: {
+    visibleRecordGroups() {
+      // 回执匹配仍需访问完整数据，筛选只影响展示及导出。
+      return Object.fromEntries(Object.entries(this.dataList).map(([date, rows]) =>
+        [date, rows.filter(row => row.textType === this.managementKind)]));
+    },
   },
   mounted() {
     this._onPuppeteerDone = (event, data) => {
@@ -382,7 +393,7 @@ export default {
     },
     async exportHistory() {
       if (this.exportingHistory) return;
-      const { csv, recordCount } = buildPublishHistoryCsv(this.dataList);
+      const { csv, recordCount } = buildPublishHistoryCsv(this.visibleRecordGroups);
       if (!recordCount) {
         this.$message.info("当前没有可导出的发布记录");
         return;
@@ -599,7 +610,8 @@ export default {
       if (status === "login_required") return "danger";
       return "warning";
     },
-    publishStatusText(status) {
+    publishStatusText(status, reviewStatus) {
+      if (status === 'success' && reviewStatus === 'pending') return '已发布';
       if (status === "success") return "成功";
       if (status === "fail" || status === "failed") return "失败";
       if (status === "abnormal") return "发布异常";
@@ -1083,6 +1095,13 @@ export default {
             : "failed",
           // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
           failScreenshot: success ? "" : failScreenshot,
+          ...(donePayload.textType === 'article' && donePayload.pt === '头条'
+            ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
+          ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
+            ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
+          ...(donePayload.textType === "article" && donePayload.pt === "头条" && donePayload.title
+            ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
+            : {}),
           lastPublishMessage:
             donePayload.message ||
             (success
@@ -1093,6 +1112,14 @@ export default {
           lastPublishAt: Date.now(),
         },
       });
+      if (!success && donePayload.pt === "头条" && donePayload.textType === "article") {
+        this.$notify({
+          title: /超过 30 字/.test(donePayload.message || "") ? "头条文章标题过长" : "头条文章未发布",
+          message: donePayload.message,
+          type: "warning",
+          duration: 0,
+        });
+      }
       if (donePayload.needsAttention) {
         this.$notify({
           title: "发布任务需要处理",
@@ -1123,6 +1150,7 @@ export default {
       this.$refs.localPublishRef.open();
     },
     onDropVideoFile(e) {
+      if (this.managementKind !== "local") return;
       // 拖拽视频文件到页面即可进入发布流程（#72），与「选择视频发布」同入口
       const file =
         (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) ||
@@ -1207,7 +1235,7 @@ export default {
       }
     },
 
-    handleDelete(item, dateKey, idx) {
+    handleDelete(item, dateKey) {
       const promises = item.showAlltype.map((v) =>
         dataRequest({
           type: "delete",
@@ -1219,7 +1247,8 @@ export default {
         })
       );
       Promise.all(promises).then(() => {
-        this.dataList[dateKey].splice(idx, 1);
+        const idx = this.dataList[dateKey].indexOf(item);
+        if (idx >= 0) this.dataList[dateKey].splice(idx, 1);
         if (this.dataList[dateKey].length === 0) {
           this.$delete(this.dataList, dateKey);
         }

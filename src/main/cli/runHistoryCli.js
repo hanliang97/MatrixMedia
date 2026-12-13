@@ -154,6 +154,7 @@ export function runHistoryCli(options) {
         attemptCount: Number(item.publishAttemptCount) || 1,
         successCount: Number(item.publishSuccessCount) || 0,
         failCount: Number(item.publishFailCount) || 0,
+        ...(status === 'success' && item.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",

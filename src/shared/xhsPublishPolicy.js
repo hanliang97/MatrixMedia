@@ -20,6 +20,8 @@ export function applyXhsConservativePublishOptions(payload) {
 }
 
 export function getPublishAttemptLimit(data, defaultLimit = 5) {
+  // 一次是总尝试次数（含首次），头条文章渲染进程崩溃也不能重新提交。
+  if (data && data.pt === "头条" && data.textType === "article") return 1;
   // 原生排期提交可能已被平台受理，不能因超时或页面异常重复排期。
   if (data && (data.nativeScheduleAt || data.scheduleMode === "native")) return 1;
   if (isXhsPlatform(data && data.pt)) return 1;

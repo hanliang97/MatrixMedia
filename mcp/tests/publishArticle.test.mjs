@@ -1,24 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 import { handlePublishArticle } from '../dist/tools/publishArticle.js';
 
 async function withFakeMatrixmedia(script, fn) {
   const dir = await mkdtemp(path.join(tmpdir(), 'matrixmedia-mcp-test-'));
-  const bin = path.join(dir, 'matrixmedia');
-  const originalPath = process.env.PATH;
-
-  await writeFile(bin, script, 'utf8');
-  await chmod(bin, 0o755);
-  process.env.PATH = `${dir}${path.delimiter}${originalPath || ''}`;
-
+  // runner 给可执行文件传入 cli 作为第一个参数。让 Node 在隔离目录执行
+  // 这个脚本，而不是在 PATH 上放一个 Windows 无法启动的 shebang 文件。
+  const previousBin = process.env.MATRIXMEDIA_BIN;
+  const cwd = process.cwd();
   try {
+    await writeFile(path.join(dir, 'cli'), script, 'utf8');
+    process.env.MATRIXMEDIA_BIN = process.execPath;
+    process.chdir(dir);
     return await fn();
   } finally {
-    process.env.PATH = originalPath;
+    process.chdir(cwd);
+    if (previousBin === undefined) delete process.env.MATRIXMEDIA_BIN;
+    else process.env.MATRIXMEDIA_BIN = previousBin;
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -61,4 +66,45 @@ process.exit(0);
       });
     }
   );
+});
+
+const toutiao = { platform: 'tt', phone: 'test-group', file: '测试 文件.docx' };
+
+// 走真实 stdio tools/call → 发布任务 → CLI 子进程，只替代最后的发布程序。
+test('头条 Word 文档通过 MCP 原样传参，并返回核验结果', async () => {
+  const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+  const url = 'https://www.toutiao.com/item/1001/';
+  const expected = ['publish-article', '-p', 'tt', '--phone', toutiao.phone, '--file', toutiao.file, '--show'];
+  await withFakeMatrixmedia(`
+    require('node:assert/strict').deepEqual(process.argv.slice(2), ${JSON.stringify(expected)});
+    console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,publishVerified:true,publishWorkUrl:${JSON.stringify(url)}}));
+  `, async () => {
+    const client = new Client({name:'article-test', version:'1'});
+    try {
+      await client.connect(new StdioClientTransport({command:process.execPath, args:[entry],
+        env:{...process.env, MATRIXMEDIA_INLINE_WAIT_MS:'20000'}}));
+      const response = await client.callTool({name:'publish_article', arguments:{...toutiao, show:true}});
+      assert.ok(!response.isError, response.content[0].text);
+      const result = JSON.parse(response.content[0].text);
+      assert.equal(result.status, 'success');
+      assert.equal(result.publishVerified, true);
+      assert.equal(result.publishWorkUrl, url);
+    } finally { await client.close(); }
+  });
+});
+
+test('未取得回执时保留异常状态，不报告文章发布成功', async () => {
+  await withFakeMatrixmedia(`console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,
+    resultStatus:'publish_abnormal',message:'请人工核对'})); process.exitCode=4;`, async () => {
+    assert.deepEqual(JSON.parse(await handlePublishArticle(toutiao)), {status:'publish_abnormal',message:'请人工核对'});
+  });
+});
+
+test('头条拒绝不受支持的文件、标题、封面、定时和草稿参数', async () => {
+  for (const field of ['title','content','cover','category','tags','summary','publishAt','draft']) {
+    await assert.rejects(handlePublishArticle({...toutiao, [field]:true}), new RegExp(field));
+  }
+  for (const file of [undefined, 'old.doc', 'invalid.md']) {
+    await assert.rejects(handlePublishArticle({...toutiao, file}), /头条 file/);
+  }
 });

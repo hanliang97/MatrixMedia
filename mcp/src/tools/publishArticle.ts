@@ -1,18 +1,6 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-const ARTICLE_PLATFORM_NAMES = {
-  juejin: '掘金',
-  bjh: '百家号',
-} as const;
-
-type ArticlePlatform = keyof typeof ARTICLE_PLATFORM_NAMES;
-
-export function derivePartition(phone: string, platform: ArticlePlatform = 'juejin'): string {
-  const key = String(phone || '').split('-')[0];
-  return `persist:${key}${ARTICLE_PLATFORM_NAMES[platform]}`;
-}
-
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
     return null;
@@ -47,14 +35,14 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金或百家号文章，需要已登录对应平台账号。账号会通过 phone 自动推导 session partition。',
+  description: '发布掘金、百家号文章或导入头条 Word 文章。头条从文档导入标题和正文，标题最多 30 字；将自动预览并确认公开发布，账号的默认草稿设置仅适用于视频。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin', 'bjh'],
-        description: '目标平台：juejin（掘金）或 bjh（百家号）。',
+        enum: ['juejin', 'bjh', 'tt'],
+        description: '头条 tt 从文档导入，其他目标平台：juejin（掘金）或 bjh（百家号）。',
       },
       phone: {
         type: 'string',
@@ -101,15 +89,16 @@ export const publishArticleTool: Tool = {
         description: '如果为 true，显示底层浏览器窗口。',
       },
     },
-    required: ['platform', 'phone', 'title'],
+    additionalProperties: false,
+    required: ['platform', 'phone'],
   },
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin' && args.platform !== 'bjh') {
-    throw new Error('platform must be juejin or bjh');
+  if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt') {
+    throw new Error('platform must be juejin or bjh or tt');
   }
-  const platform: ArticlePlatform = args.platform;
+  const platform = args.platform;
 
   const phone = getNonEmptyString(args.phone);
   if (phone === null) {
@@ -117,13 +106,15 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   }
 
   const title = getNonEmptyString(args.title);
-  if (title === null) {
-    throw new Error('title must be non-empty string');
-  }
-
   const content = getNonEmptyString(args.content);
   const file = getNonEmptyString(args.file);
-  if (content === null && file === null) {
+  if (platform !== 'tt' && title === null) throw new Error('title must be non-empty string');
+  if (args.platform === 'tt') {
+    for (const key of ['title', 'content', 'cover', 'category', 'tags', 'summary', 'publishAt', 'draft']) {
+      if (args[key] != null) throw new Error(`头条文档导入不接受 ${key}`);
+    }
+    if (file === null || !/\.(docx|pdf|txt)$/i.test(file)) throw new Error('头条 file 必须是 .docx、.pdf 或 .txt');
+  } else if (content === null && file === null) {
     throw new Error('content or file must be non-empty string');
   }
 
@@ -148,8 +139,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     platform,
     '--phone',
     phone,
-    '-t',
-    title,
+    ...(title !== null ? ['-t', title] : []),
     ...(content !== null ? ['--content', content] : []),
     ...(file !== null ? ['--file', file] : []),
     ...(cover !== null ? ['--cover', cover] : []),
@@ -187,6 +177,8 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
 
     return JSON.stringify({
       status: 'success',
+      ...(lastJson.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
+      ...(lastJson.publishVerified === true && typeof lastJson.publishWorkUrl === 'string' ? { publishVerified:true, publishWorkUrl:lastJson.publishWorkUrl } : {}),
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
       ...(draft ? { publishMode: 'draft' } : {}),
       ...(draft && draftVerified !== undefined ? { draftVerified } : {}),
@@ -194,6 +186,9 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     });
   }
 
+  if (platform === 'tt' && result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
+    return JSON.stringify({ status: result.lastJson.resultStatus, id: result.lastJson.id, message: result.lastJson.message });
+  }
   if (result.exitCode === 4) {
     throw new Error('草稿/发布需人工核对: ' + getCliMessage(result, '未能确认保存结果，请到平台核对'));
   }
