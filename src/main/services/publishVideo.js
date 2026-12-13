@@ -162,10 +162,14 @@ export async function runSingleFilePublish(
       resolvedFile = resolved.localPath;
       cleanupDownload = resolved.cleanup;
     } catch (e) {
+      // 路径参数错误自带 exitCode（2 = 参数错误），不能被误报成下载失败 / 退出码 1
+      const argError = e && e.exitCode === 2;
       return {
-        exitCode: 1,
+        exitCode: argError ? 2 : 1,
         status: "failed",
-        message: `下载视频失败: ${e && e.message ? e.message : e}`,
+        message: argError
+          ? e.message || String(e)
+          : `下载视频失败: ${e && e.message ? e.message : e}`,
       };
     }
   }

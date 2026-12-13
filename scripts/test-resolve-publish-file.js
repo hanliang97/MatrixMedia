@@ -410,6 +410,18 @@ const expectReject = async (label, promise, pattern) => {
     resolvePublishFile("relative/dir/a.mp4"),
     /必须是绝对路径/
   );
+  let relativePathError = null;
+  try {
+    await resolvePublishFile("relative/dir/a.mp4");
+  } catch (e) {
+    relativePathError = e;
+  }
+  assert.ok(relativePathError, "相对路径必须抛错");
+  assert.strictEqual(
+    relativePathError.exitCode,
+    2,
+    "相对路径属于参数错误，应带 exitCode 2，避免被归成下载失败（退出码 1）"
+  );
   const absLocal = await resolvePublishFile(__filename);
   assert.ok(path.isAbsolute(absLocal.localPath), "绝对路径应原样返回");
 
