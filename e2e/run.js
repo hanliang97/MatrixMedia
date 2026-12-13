@@ -46,6 +46,7 @@ function parseFlags(argv) {
   const out = {
     platforms: DEFAULT_PLATFORMS.join(","),
     video: "",
+    collection: "",
     phone: "",
     show: false,
     timeout: 300,
@@ -63,7 +64,11 @@ function parseFlags(argv) {
     const a = argv[i];
     if (a === "--platforms" || a === "-p") out.platforms = argv[++i];
     else if (a === "--video") out.video = argv[++i];
-    else if (a === "--phone") out.phone = argv[++i];
+    else if (a === "--collection") {
+      const name = String(argv[++i] || "").trim();
+      if (!name || name.startsWith("-")) throw new Error("--collection 需要已有合集的完整名称");
+      out.collection = name;
+    } else if (a === "--phone") out.phone = argv[++i];
     else if (a === "--show") out.show = true;
     else if (a === "--timeout") out.timeout = Number(argv[++i]) || 300;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -92,6 +97,7 @@ function usage() {
   --rebuild                dev 模式下强制重新构建 dist（默认仅在产物缺失/过期时构建）
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
+  --collection <名称>      指定已有合集，需用 -p 单选 blbl、dy 或 xhs
   --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
   --timeout <秒>           单平台超时，默认 300
@@ -192,6 +198,9 @@ async function main() {
   }
 
   const codes = resolvePlatformCodes(flags.platforms);
+  if (flags.collection && (codes.length !== 1 || !["blbl", "dy", "xhs"].includes(codes[0]))) {
+    throw new Error("合集验证需用 -p 指定单个平台（blbl、dy 或 xhs）");
+  }
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
   const ffmpegPath = detectFfmpeg();
   const managePages = await loadPlatformManagePages();
@@ -334,6 +343,7 @@ async function main() {
       ...(spec.tags ? ["--tags", spec.tags] : []),
       ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
+      ...(flags.collection ? ["--collection", flags.collection] : []),
       ...(flags.show ? ["--show"] : []),
       "--draft",
     ];

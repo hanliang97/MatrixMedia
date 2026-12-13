@@ -75,6 +75,11 @@
       "description": "百家号（baijiahao.baidu.com）数据接口验证脚本"
     },
     {
+      "name": "blbl-collection",
+      "file": "scripts/test-blbl-collection.js",
+      "description": "哔哩哔哩视频合集选择、翻页判重、回读、草稿保护与 CLI/HTTP 参数（#84）"
+    },
+    {
       "name": "blbl-cover",
       "file": "scripts/test-blbl-cover.js"
     },

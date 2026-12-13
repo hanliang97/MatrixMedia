@@ -1,6 +1,6 @@
 "use strict";
 
-export const SUPPORTED_COLLECTION_PLATFORMS = ["抖音", "小红书"];
+export const SUPPORTED_COLLECTION_PLATFORMS = ["抖音", "小红书", "哔哩哔哩"];
 
 export const COLLECTION_PLACEHOLDER_LABELS = [
   "不选择合集",

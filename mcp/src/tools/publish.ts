@@ -82,7 +82,7 @@ export const publishVideoTool: Tool = {
       collection: {
         type: "string",
         description:
-          "Douyin (dy) and Xiaohongshu (xhs) only: attach the video to an existing collection by exact full name and verify the selected readback before submitting. Aborts if the account has no collections, no matching collection exists, duplicate names cause ambiguity, or readback mismatches. Ignored on other platforms.",
+          "Douyin (dy), Xiaohongshu (xhs) and Bilibili (blbl) select an existing collection by its full name before publishing or saving a draft. The task stops if there is no unique match or the selection cannot be verified. Other platforms ignore this field.",
       },
       creativeStatement: {
         type: "string",
@@ -354,7 +354,9 @@ export async function handlePublishVideo(
     ...(show ? ["--show"] : []),
     ...(draft ? ["--draft"] : []),
     ...(noDownload ? ["--no-download"] : []),
-    ...(collection ? ["--collection", collection] : []),
+    ...(collection.startsWith("-")
+      ? [`--collection=${collection}`]
+      : collection ? ["--collection", collection] : []),
     ...(creativeStatement ? ["--creative-statement", creativeStatement] : []),
     ...(cover ? ["--cover", cover] : []),
     ...(horizontalCover ? ["--horizontal-cover", horizontalCover] : []),
