@@ -1,0 +1,29 @@
+name: Sync Requirements Wall
+
+# 需求墙同步：把仓库里 [需求墙] 开头的 Issue 合并进 Gist 的 requirements.json，
+# 官网需求墙页面读取该 Gist 渲染。脚本细节见 scripts/sync-requirements.js。
+on:
+  schedule:
+    # 每天北京时间 00:00（= UTC 16:00）执行
+    # 注意：GitHub 定时任务在高负载时段可能延迟数分钟到十几分钟
+    - cron: '0 16 * * *'
+  # 支持手动触发（Actions 页面 Run workflow）
+  workflow_dispatch:
+
+jobs:
+  sync-requirements:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.15.1'
+
+      - name: Sync requirements wall to Gist
+        env:
+          MATRIXMEDIA_GIST_TOKEN: ${{ secrets.MATRIXMEDIA_GIST_TOKEN }}
+        run: node scripts/sync-requirements.js
