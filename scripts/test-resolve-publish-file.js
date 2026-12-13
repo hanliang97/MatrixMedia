@@ -402,6 +402,17 @@ const expectReject = async (label, promise, pattern) => {
   assert.ok(fs.existsSync(fresh), "未超期的临时文件被误删");
   assert.ok(fs.existsSync(foreignOld), "误删了非本模块命名的文件");
 
+  /* ---------- 相对路径必须拒绝（Issue #112） ---------- */
+  // path.resolve 会按 process.cwd() 解析相对路径，打包后 cwd 是 `/`，
+  // 会静默拼成 `/xxx` 并报「文件不存在」，误导调用方。
+  await expectReject(
+    "相对路径 file",
+    resolvePublishFile("relative/dir/a.mp4"),
+    /必须是绝对路径/
+  );
+  const absLocal = await resolvePublishFile(__filename);
+  assert.ok(path.isAbsolute(absLocal.localPath), "绝对路径应原样返回");
+
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
   console.log("test-resolve-publish-file: 全部通过");
 })().catch((e) => {
