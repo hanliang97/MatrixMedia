@@ -340,6 +340,13 @@ export async function resolvePublishFile(file, options = {}) {
   }
 
   if (!isRemotePublishFile(raw)) {
+    // 相对路径会被 path.resolve 按 process.cwd() 解析；打包后的应用 cwd 是 `/`，
+    // 会静默拼成 `/xxx` 再报「文件不存在」，误导调用方（Issue #112）。直接拒绝。
+    if (!path.isAbsolute(raw)) {
+      throw new Error(
+        `file 必须是绝对路径，收到「${raw}」——相对路径会按应用启动目录解析，容易指错文件`
+      );
+    }
     return {
       localPath: path.resolve(raw),
       remoteUrl: null,
