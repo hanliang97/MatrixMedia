@@ -27,3 +27,10 @@ jobs:
         env:
           MATRIXMEDIA_GIST_TOKEN: ${{ secrets.MATRIXMEDIA_GIST_TOKEN }}
         run: node scripts/sync-requirements.js
+
+      # 累计打开次数对账：老版本（≤0.12.x）客户端只写 events.json 不维护 meta.json，
+      # 每天按事件时间戳把未计入的启动次数补进 total，与客户端版本解耦
+      - name: Reconcile telemetry meta total
+        env:
+          MATRIXMEDIA_GIST_TOKEN: ${{ secrets.MATRIXMEDIA_GIST_TOKEN }}
+        run: node scripts/sync-telemetry-meta.js
