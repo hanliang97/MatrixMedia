@@ -237,4 +237,48 @@ assert.equal(
   "a target dyProductUrl overrides the shared top-level value"
 );
 
+// 同组的旧记录可能只有 phone 与分区，不能把另一个账号的地点带进重发。
+{
+  const identity = buildSync({
+    entryPoints: [path.join(root, "src/shared/accountIdentity.js")],
+    bundle: true, platform: "node", format: "cjs", write: false,
+  });
+  const mod = { exports: {} };
+  vm.runInNewContext(identity.outputFiles[0].text, { module: mod });
+  const method = (file, name) => {
+    const source = fs.readFileSync(path.join(root, "src/renderer", file), "utf8")
+      .match(/<script>([\s\S]*?)<\/script>/)[1];
+    const ast = require("@babel/core").parseSync(source, { configFile: false, babelrc: false });
+    const component = ast.program.body.find((n) => n.type === "ExportDefaultDeclaration").declaration;
+    const methods = component.properties.find((n) => n.key.name === "methods").value;
+    const fn = methods.properties.find((n) => n.key.name === name);
+    return vm.runInNewContext(`({${source.slice(fn.start, fn.end)}}).${name}`, { ...mod.exports });
+  };
+  const local = "components/LocalVideoPublish.vue";
+  const a = { id: 1, pt: "抖音", phone: "分组", accountKey: "分组", partition: "persist:分组抖音" };
+  const b = { id: 2, pt: "抖音", phone: "分组-乙", accountKey: "乙", partition: "persist:乙抖音" };
+  const media = { textType: "local", textOtherName: "样例", selectedFile: "样例.mp4" };
+  const recordB = { ...media, ...b, accountKey: undefined, address: "天河公园" };
+  const recordA = { ...media, ...a, address: "珠江公园" };
+  const legacy = { ...recordA, partition: "", address: "旧地点" };
+  const form = {
+    republishContext: { records: [recordB] },
+    getAllPlatformLeafNodes: () => [a, b],
+    findRepublishRecord: method(local, "findRepublishRecord"),
+  };
+  method(local, "applyRepublishPlatformAddresses").call(form);
+  const find = method("views/videoManager/index.vue", "findLocalPublishRecord");
+  const receipt = (rows) => find.call({ dataList: { today: [{ showAlltype: rows }] } }, { ...a, ...media });
+  assert.deepStrictEqual(
+    [form.platformAddresses[a.id], form.platformAddresses[b.id], receipt([recordB, recordA]).row.id],
+    ["", "天河公园", a.id],
+    "同组账号不能互相继承位置或接收对方的发布回执"
+  );
+  assert.equal(receipt([recordB]), null);
+  assert.strictEqual(receipt([legacy, recordA]).row, recordA);
+  assert.strictEqual(receipt([legacy]).row, legacy);
+  form.republishContext.records = [recordB, legacy];
+  assert.strictEqual(form.findRepublishRecord(a.pt, a), legacy);
+}
+
 console.log("test-video-location: all assertions passed");

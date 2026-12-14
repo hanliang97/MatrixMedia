@@ -1330,6 +1330,8 @@ export default {
       return records.find(
         (item) =>
           String(item.pt || "") === String(pt || "") &&
+          !item.partition &&
+          nodeKey &&
           recordAccountKeyOf(item) === nodeKey
       );
     },

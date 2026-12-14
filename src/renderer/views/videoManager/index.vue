@@ -925,23 +925,14 @@ export default {
       // 账号身份：partition 优先，回退 accountKey（再回退历史 phone 前缀）
       const payloadPartition = String(donePayload.partition || "");
       const payloadKey = recordAccountKeyOf(donePayload);
-      const sameAccount = (sub) => {
-        if (
-          payloadPartition &&
-          String(sub.partition || "") &&
-          String(sub.partition) === payloadPartition
-        ) {
-          return true;
-        }
-        return recordAccountKeyOf(sub) === payloadKey;
-      };
+      // 同一素材可能同时有新旧记录，先找精确分区，遍历完再回退旧账号键。
+      let fallback = null;
       const dateKeys = Object.keys(this.dataList || {});
       for (const dateKey of dateKeys) {
         const dayRows = this.dataList[dateKey] || [];
         for (const row of dayRows) {
           const details = row.showAlltype || [];
           for (const sub of details) {
-            const subPhone = sameAccount(sub);
             if (textType === "article") {
               if (
                 sub.textType === "article" &&
@@ -956,15 +947,20 @@ export default {
               sub.textType === textType &&
               sub.pt === pt &&
               sub.textOtherName === textOtherName &&
-              sub.selectedFile === selectedFile &&
-              subPhone
+              sub.selectedFile === selectedFile
             ) {
-              return { date: dateKey, row: sub };
+              if (payloadPartition && sub.partition) {
+                if (String(sub.partition) === payloadPartition) {
+                  return { date: dateKey, row: sub };
+                }
+              } else if (!fallback && payloadKey && recordAccountKeyOf(sub) === payloadKey) {
+                fallback = { date: dateKey, row: sub };
+              }
             }
           }
         }
       }
-      return null;
+      return fallback;
     },
     async syncPublishProgress(donePayload) {
       if (!donePayload || !["local", "article"].includes(donePayload.textType))
