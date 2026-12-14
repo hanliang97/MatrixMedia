@@ -176,7 +176,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `title`     | 是     | 头条从文件导入标题，其他平台必填（百家号要求 2–64 字）                                       |
 | `content`   | 二选一 | 正文内容（百家号仅按段落与本地插图 `![alt](本地图片路径)` 解析，不渲染 Markdown 语法） |
 | `file`      | 二选一 | 文件路径（掘金 `.md`/`.txt`，百家号 `.md`/`.txt`/`.docx`/`.pdf`；百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法） |
-| `cover`     | 否     | 封面图片路径                                                         |
+| `cover`     | 百家号必填 | 本地封面图片路径，掘金文章可选                                           |
 | `category`  | 否     | 分类（仅掘金）                                                       |
 | `tags`      | 否     | 标签（仅掘金）                                                       |
 | `summary`   | 否     | 摘要（仅掘金）                                                       |

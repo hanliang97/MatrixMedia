@@ -66,10 +66,20 @@ assert.strictEqual(showResult.value.show, false);
 assert.ok(showResult.warnings.some(text => text.includes("已忽略 --show")), showResult.warnings.join("\n"));
 
 // 百家号别名、--draft 与文档格式支持
-assert.strictEqual(ok(["-p", "bjh", "--phone", "1-百家号", "-t", "标题", "--content", "正文"]).platform, "百家号");
-assert.strictEqual(ok(["-p", "bjh", "--phone", "1-百家号", "-t", "标题", "--content", "正文"]).partition, "persist:1百家号");
-assert.strictEqual(ok(["-p", "baijiahao", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx", "--draft"]).draft, true);
-assert.strictEqual(ok(["-p", "百家号", "--phone", "13800138000", "-t", "标题", "-f", "./a.pdf"]).platform, "百家号");
+const bjhArticle = ok(["-p", "bjh", "--phone", "1-百家号", "-t", "标题", "--content", "正文", "--cover", "./cover.png"]);
+assert.strictEqual(bjhArticle.platform, "百家号");
+assert.strictEqual(bjhArticle.title, "标题");
+assert.strictEqual(bjhArticle.partition, "persist:1百家号");
+assert.strictEqual(bjhArticle.category, "");
+assert.strictEqual(bjhArticle.tags, "");
+assert.strictEqual(bjhArticle.summary, "");
+assert.strictEqual(ok(["-p", "baijiahao", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx", "--cover", "./cover.png", "--draft"]).draft, true);
+assert.strictEqual(ok(["-p", "百家号", "--phone", "13800138000", "-t", "标题", "-f", "./a.pdf", "--cover", "./cover.png"]).platform, "百家号");
+for (const option of ["--category", "--tags", "--summary"]) {
+  fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--cover", "./cover.png", option, "测试"], "不支持掘金分类、标签或摘要");
+}
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "字", "--content", "正文"], "标题长度需在 2-64 字之间");
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "封面图片为必选");
 
 fail(["-p", "dy", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "未知平台");
 fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.doc"], "仅支持 .docx");
@@ -85,8 +95,8 @@ fail(["-p", "juejin", "--phone", "   ", "-t", "标题", "--content", "正文"], 
 fail(["-p", "juejin", "--partition", "   ", "-t", "标题", "--content", "正文"], "缺少 --phone 或完整 --partition");
 fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--draft"], "掘金文章发布暂不支持 --draft");
 fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx"], "仅支持 .md 或 .txt");
-fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "-f", "./a.doc"], "仅支持 .md、.txt、.docx 或 .pdf");
-fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--draft", "--publish-at", "2026-05-13 10:00:00"], "不能同时使用");
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "-f", "./a.doc", "--cover", "./cover.png"], "仅支持 .md、.txt、.docx 或 .pdf");
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--cover", "./cover.png", "--draft", "--publish-at", "2026-05-13 10:00:00"], "不能同时使用");
 
 fail(["-p", "tt", "--phone", "account", "-f", "article.docx", "--draft"], "不支持");
 console.log("test-publish-article-args passed");

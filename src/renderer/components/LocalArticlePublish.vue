@@ -65,19 +65,23 @@
             >清除</el-button
           >
           <p v-if="articlePlatform === '百家号'" class="form-tip">
-            百家号支持 .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及存草稿；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容；分类/标签/摘要当前仅掘金使用。
+            百家号支持 .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及存草稿；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容。
           </p>
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="封面图片">
+        <el-form-item
+          v-if="articlePlatform !== '头条'"
+          label="封面图片"
+          :required="articlePlatform === '百家号'"
+        >
           <el-button size="mini" @click="selectCoverImage"
             >选择封面图片</el-button
           >
           <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="分类">
+        <el-form-item v-if="articlePlatform === '掘金'" label="分类">
           <el-input v-model="form.category" placeholder="默认 前端" />
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="标签">
+        <el-form-item v-if="articlePlatform === '掘金'" label="标签">
           <div class="ai-field-row">
             <el-select
               v-model="tags"
@@ -97,7 +101,7 @@
             />
           </div>
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="摘要">
+        <el-form-item v-if="articlePlatform === '掘金'" label="摘要">
           <el-input
             v-model="form.summary"
             type="textarea"
@@ -248,7 +252,9 @@ import {
   isDocumentImportFile,
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
+  normalizeArticleMetadata,
   resolveArticleUploadUrl,
+  validateBjhTitle,
 } from "../../shared/articleContent.js";
 
 function fileBaseName(p) {
@@ -337,8 +343,10 @@ export default {
         contentType: "article",
         name: this.articleFilePath ? this.articleFileName : "",
         title: this.form.title,
-        body: this.form.content || this.form.summary,
-        tags: this.tags,
+        body:
+          this.form.content ||
+          (this.articlePlatform === "掘金" ? this.form.summary : ""),
+        tags: this.articlePlatform === "掘金" ? this.tags : [],
       };
     },
     onAiTitle(value) {
@@ -474,6 +482,11 @@ export default {
 
     buildArticlePayload() {
       const title = this.articlePlatform === "头条" ? this.articleFileName : this.form.title.trim();
+      const metadata = normalizeArticleMetadata(this.articlePlatform, {
+        category: this.form.category,
+        tags: formatTags(this.tags),
+        summary: this.form.summary,
+      });
       return {
         bookName: title,
         textType: "article",
@@ -482,9 +495,7 @@ export default {
           content: this.articlePlatform === "头条" ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
           coverPath: this.articlePlatform === "头条" ? "" : this.coverPath,
-          category: this.articlePlatform === "头条" ? "" : this.form.category.trim() || "前端",
-          tags: this.articlePlatform === "头条" ? "" : formatTags(this.tags),
-          summary: this.articlePlatform === "头条" ? "" : this.form.summary.trim(),
+          ...metadata,
         },
         textOtherName: title,
         selectedFile: fileBaseName(this.articleFilePath),
@@ -498,6 +509,16 @@ export default {
         return "";
       }
       if (!this.form.title || !this.form.title.trim()) return "请填写文章标题";
+      if (this.articlePlatform === "百家号") {
+        if (!String(this.coverPath || "").trim()) {
+          return "百家号文章封面图片为必选，请选择封面图片";
+        }
+        try {
+          validateBjhTitle(this.form.title);
+        } catch (error) {
+          return error.message || String(error);
+        }
+      }
       if ((!this.form.content || !this.form.content.trim()) && !this.articleFilePath) return "请填写正文或选择文章文件";
       return this.validatePublishAt();
     },

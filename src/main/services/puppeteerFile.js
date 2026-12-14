@@ -29,6 +29,11 @@ import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { capturePublishFailureScreenshot } from "./upLoad/failureScreenshot.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { emitActivityEvent } from "./activityEvents.js";
+import {
+  getBjhArticleCoverPath,
+  getBjhArticleTitle,
+  validateBjhTitle,
+} from "../../shared/articleContent.js";
 
 /**
  * 活动中心埋点（仅事件上报，不改变任务行为/回执/退出码）：
@@ -478,6 +483,30 @@ export function normalizePuppeteerVideoTaskData(data) {
 async function doUpload(data, transport, queueDone, runtimeTask) {
   data = applyXhsConservativePublishOptions(data);
   normalizePuppeteerVideoTaskData(data);
+  const isBjhArticle = data.pt === "百家号" && data.textType === "article";
+  if (isBjhArticle) {
+    try {
+      const title = validateBjhTitle(getBjhArticleTitle(data));
+      if (!getBjhArticleCoverPath(data)) {
+        throw new Error("百家号文章封面图片为必选，请选择封面图片");
+      }
+      data.data = { ...(data.data || {}), title };
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      try {
+        transport.reply("puppeteerFile-done", {
+          ...data,
+          status: false,
+          message: `百家号文章校验失败：${message}`,
+        });
+      } catch (replyError) {
+        console.error("百家号文章校验失败回执发送失败:", replyError);
+      } finally {
+        if (queueDone) queueDone();
+      }
+      return;
+    }
+  }
   // partition 规整为标准形态而非简单 split("-")[0]：旧写法会把平台后缀一起截掉
   // （persist:测试-2视频号 → persist:测试），发布落到没有登录态的空分区。
   // pt 可能带「状态」后缀（登录态巡检任务），规整前先去掉。
@@ -1415,9 +1444,11 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
             (failurePayload && failurePayload.noRetry === true) ||
             currentAttempt >= maxRetries
           ) {
+            const publicFailurePayload = { ...(failurePayload || {}) };
+            if (isBjhArticle) delete publicFailurePayload.noRetry;
             await replyFailureWithShot({
               ...data,
-              ...failurePayload,
+              ...publicFailurePayload,
               status: false,
               message: (failurePayload && failurePayload.message) || "执行失败",
             });

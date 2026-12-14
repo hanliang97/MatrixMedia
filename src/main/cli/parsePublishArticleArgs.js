@@ -4,6 +4,7 @@ import { buildAccountPartition } from "../../shared/accountPartition.js";
 import {
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
+  validateBjhTitle,
 } from "../../shared/articleContent.js";
 
 const PLATFORM_ALIASES = {
@@ -165,6 +166,20 @@ export function parsePublishArticleArgs(subArgv) {
   if (pt !== "头条" && (!out.title || !String(out.title).trim())) {
     return { ok: false, error: "缺少 --title（或 -t）文章标题" };
   }
+  if (pt === "百家号") {
+    try {
+      out.title = validateBjhTitle(out.title);
+    } catch (error) {
+      return { ok: false, error: error.message || String(error) };
+    }
+    if (!hasNonBlank(out.cover)) {
+      return { ok: false, error: "百家号文章封面图片为必选，请使用 --cover 提供封面图片路径" };
+    }
+    if (args.some((arg) => ["--category", "--tags", "--summary"].includes(arg))) {
+      return { ok: false, error: "百家号文章不支持掘金分类、标签或摘要参数" };
+    }
+    out.tags = out.category = "";
+  }
 
   if (pt === "头条") {
     if (hasNonBlank(out.title)) return { ok: false, error: "头条标题从文档自动导入，请勿传 --title；导入标题不得超过 30 字" };
@@ -213,7 +228,7 @@ export function publishArticleHelpText() {
   -t, --title <text>    文章标题（头条从文档导入，其他平台必填）
       --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
   -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；百家号 .md 不渲染 Markdown 语法）
-      --cover <path>    封面图片路径
+      --cover <path>    封面图片路径（百家号文章必填）
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金
       --category <name> 分类，默认 "前端"（仅掘金）
@@ -228,7 +243,7 @@ export function publishArticleHelpText() {
 示例:
   matrixmedia cli publish-article -p juejin --phone 13800138000 -t "标题" --content "正文"
   matrixmedia cli publish-article -p jj --phone 13800138000 -t "标题" -f ./article.md --tags "前端 Electron"
-  matrixmedia cli publish-article -p bjh --phone 13800138000 -t "文章标题" -f ./article.docx --draft
+  matrixmedia cli publish-article -p bjh --phone 13800138000 -t "文章标题" -f ./article.docx --cover ./cover.png --draft
   matrixmedia cli publish-article -p 掘金 --partition persist:13800138000掘金 -t "标题" --content "正文" --publish-at "2026-05-13 10:00:00"
   matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 `.trim();

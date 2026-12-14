@@ -1,6 +1,7 @@
 require("@babel/register")({
   extensions: [".js"],
   ignore: [/node_modules/],
+  presets: [["@babel/preset-env", { targets: { node: "20" }, modules: "commonjs" }]],
 });
 
 const assert = require("assert");
@@ -29,5 +30,16 @@ assert.deepStrictEqual(state.tags, ["前端", "Electron"]);
 assert.strictEqual(state.form.summary, "摘要");
 assert.deepStrictEqual(buildArticleRepublishState({}).tags, ["前端", "Electron"]);
 assert.strictEqual(buildArticleRepublishState({}).form.category, "前端");
+
+const baijiahaoState = buildArticleRepublishState({
+  pt: "百家号",
+  bt: "百家号文章",
+  category: "前端",
+  bq: "前端 Electron",
+  summary: "旧摘要",
+});
+assert.strictEqual(baijiahaoState.form.category, "");
+assert.deepStrictEqual(baijiahaoState.tags, []);
+assert.strictEqual(baijiahaoState.form.summary, "");
 
 console.log("test-article-republish passed");

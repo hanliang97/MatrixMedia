@@ -10,6 +10,8 @@ import {
 import { WAIT_SELECTOR_APPEAR_MS } from "./uploadTimeouts.js";
 import {
   INLINE_IMAGE_EXTENSIONS,
+  getBjhArticleCoverPath,
+  getBjhArticleTitle,
   getFileExtension,
   isDocumentImportFile,
   isSupportedArticleFileExt,
@@ -25,6 +27,8 @@ const TITLE_EDITOR_SELECTOR =
 const EDITOR_IFRAME_SELECTOR = "iframe#ueditor_0";
 const INSERT_IMAGE_BTN_SELECTOR = "#edui28, .edui-for-insertimage";
 const IMAGE_MODAL_SELECTOR = ".cheetah-ui-pro-image-modal";
+// 封面与正文插图使用不同的弹窗。页签前缀由组件动态生成，不能写死 rc-tabs 序号。
+const COVER_PANEL = '[role="dialog"] [role="tabpanel"][id$="-panel-local_main"]';
 const INSERT_DRAWER_SELECTOR = ".edui-for-bjhInsertionDrawer";
 const IMPORT_DOC_MODAL_SELECTOR = ".import-doc-modal";
 
@@ -116,9 +120,11 @@ export function resolveBjhArticlePlan(data) {
   return { mode: "blocks", blocks };
 }
 
-function validateCoverPathIfPresent(coverPath) {
+function validateCoverPath(coverPath) {
   const raw = String(coverPath || "").trim();
-  if (!raw) return "";
+  if (!raw) {
+    throw new Error("百家号文章封面图片为必选，请选择封面图片");
+  }
   const resolved = path.resolve(raw);
   const ext = getFileExtension(resolved);
   if (!INLINE_IMAGE_EXTENSIONS.includes(ext)) {
@@ -591,56 +597,124 @@ async function fillBjhArticleTitle(page, title) {
   }
 }
 
-async function uploadArticleCover(page, coverPath) {
-  const boxPos = await page.evaluate(function () {
-    var radios = Array.prototype.slice.call(document.querySelectorAll("span, label"));
-    for (var i = 0; i < radios.length; i++) {
-      if (String(radios[i].textContent || "").trim() === "单图") {
-        radios[i].click();
-        break;
-      }
+async function openCoverUpload(page) {
+  const choose = await page.waitForFunction(function () {
+    const cover = document.querySelector("#bjhNewsCover");
+    const single = cover && cover.querySelector('input[type="radio"][value="one"]');
+    if (!single) return false;
+    if (!single.checked) {
+      single.click();
+      return false;
     }
-    var items = Array.prototype.slice.call(document.querySelectorAll("div"));
-    for (var j = 0; j < items.length; j++) {
-      var el = items[j];
-      if (String(el.innerText || "").trim() === "选择封面") {
-        var r = el.getBoundingClientRect();
-        if (r.width > 120 && r.width < 300 && r.height > 80) {
-          el.scrollIntoView({ block: "center", inline: "center" });
-          r = el.getBoundingClientRect();
-          return {
-            x: Math.round(r.left + r.width / 2),
-            y: Math.round(r.top + r.height / 2),
-          };
-        }
-      }
-    }
-    return null;
+    return Array.from(cover.querySelectorAll("div, span, button")).find(function (el) {
+      return !el.childElementCount && el.textContent.trim() === "选择封面" && el.offsetWidth > 0;
+    });
+  }, { timeout: 15000 }).catch(function (error) {
+    if (error.name === "TimeoutError") throw new Error("未找到百家号单图「选择封面」入口");
+    throw error;
   });
-  if (!boxPos) {
-    throw new Error("未找到百家号「选择封面」上传区");
-  }
-  await page.mouse.click(boxPos.x, boxPos.y);
-  await waitForModalUploadAndConfirm(page, IMAGE_MODAL_SELECTOR, coverPath, "文章封面");
-  await page.waitForTimeout(500);
+  await choose.asElement().click();
 
-  const hasCoverPreview = await page.evaluate(function () {
-    var imgs = Array.prototype.slice.call(document.querySelectorAll("img"));
-    for (var i = 0; i < imgs.length; i++) {
-      var r = imgs[i].getBoundingClientRect();
-      var src = String(imgs[i].src || "");
-      if (r.width > 80 && r.height > 60 && src && src.indexOf("svg") === -1) {
-        var cls = String(imgs[i].closest("[class*='cover']") || "");
-        if (imgs[i].closest(".form-item-cover, [class*='FeEditorApp']")) {
-          return true;
-        }
-      }
-    }
-    return false;
+  // 有正文图时避开裁剪区的另一个 input，纯文字文章则显示「点击本地上传」。
+  const input = await page.waitForFunction(function (selector) {
+    const panel = Array.from(document.querySelectorAll(selector)).find(function (el) {
+      return el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility !== "hidden";
+    });
+    if (!panel) return false;
+    const upload = Array.from(panel.querySelectorAll(".cheetah-upload-select")).find(function (el) {
+      return /^(点击)?本地上传/.test(el.innerText.trim());
+    });
+    return upload && upload.querySelector('input[type="file"]:not(:disabled)');
+  }, { timeout: 15000 }, COVER_PANEL).catch(function (error) {
+    if (error.name === "TimeoutError") throw new Error("封面弹窗未出现或未找到「正文/本地上传」控件");
+    throw error;
   });
-  if (!hasCoverPreview) {
-    console.warn("[bjhArticle] 封面弹窗已确认，继续后续提交流程");
+  return input.asElement();
+}
+
+export async function uploadArticleCover(page, coverPath) {
+  const input = await openCoverUpload(page);
+  // 打开时正文图可能已被选中，「确定 (1)」此时就可点。必须等本次上传的缩略图出现。
+  const originalImages = await input.evaluate(function (el) {
+    const panel = el.closest('[role="tabpanel"]');
+    return Array.from(panel.querySelectorAll('[class*="-imgItem"] img'), img => img.src);
+  });
+  await input.uploadFile(path.resolve(coverPath));
+  const deadline = Date.now() + 45000;
+  let selectionRequested = false;
+  let confirmClicked = false;
+  let readySince = 0;
+  let waitingFor = "上传图片";
+  while (Date.now() < deadline) {
+    const toast = await readCheetahMessageToast(page);
+    // 百家号裁剪异步执行，按钮提前可用。只有平台明确要求稍后再点时才重试确认。
+    if (toast.found && /封面裁剪处理中/.test(toast.text)) {
+      confirmClicked = false;
+      readySince = 0;
+      waitingFor = "封面裁剪完成";
+      await page.waitForTimeout(300);
+      continue;
+    }
+    if (toast.found && (toast.iconLabel === "close-circle" || /上传失败|图片格式错误|尺寸不符/.test(toast.text))) {
+      throw new Error(`文章封面上传失败：${toast.text}`);
+    }
+    const canConfirm = readySince > 0 && Date.now() - readySince >= 900;
+    const state = await page.evaluate(function (selector, previous, didSelect, didConfirm, ready) {
+      function visible(el) {
+        return el && el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility !== "hidden";
+      }
+      const panel = Array.from(document.querySelectorAll(selector)).find(visible);
+      if (!panel) {
+        if (!didConfirm) return { error: "封面弹窗在确认前关闭" };
+        const cover = document.querySelector("#bjhNewsCover");
+        if (cover && Array.from(cover.querySelectorAll("img")).some(function (img) {
+          return visible(img) && img.complete && img.naturalWidth > 0;
+        })) return { done: true };
+        return { waiting: "封面预览回显" };
+      }
+      const error = Array.from(
+        panel.querySelectorAll('.error-msg, [role="alert"], .cheetah-upload-list-item-error')
+      ).find(visible);
+      if (error && error.innerText.trim()) return { error: error.innerText.trim() };
+      if (didConfirm) return { waiting: "封面弹窗关闭" };
+
+      const images = Array.from(panel.querySelectorAll('[class*="-imgItem"] img'));
+      const uploaded = images.find(function (img) {
+        return img.src && !previous.includes(img.src) && img.complete && img.naturalWidth > 0;
+      });
+      if (!uploaded) return { waiting: "本地封面缩略图" };
+      if (!uploaded.closest('[class*="-selectedItem"]')) {
+        if (didSelect) return { waiting: "新封面选中" };
+        const item = uploaded.closest('[class*="-imgItem"]');
+        (item.querySelector('[class*="-hotArea"]') || uploaded).click();
+        return { selected: true, waiting: "新封面选中" };
+      }
+      const preview = panel.querySelector('[class*="-coverItem"] img');
+      if (!preview || !preview.complete || !preview.naturalWidth || previous.includes(preview.src)) {
+        return { waiting: "新封面裁剪预览" };
+      }
+      const button = Array.from(panel.querySelectorAll("button.cheetah-btn-primary")).find(function (btn) {
+        return visible(btn) && /^确定[(（]1[)）]$/.test(btn.innerText.replace(/\s+/g, ""));
+      });
+      if (
+        !button || button.disabled || button.getAttribute("aria-disabled") === "true" ||
+        button.classList.contains("cheetah-btn-loading") || panel.querySelector(".cheetah-spin-spinning")
+      ) {
+        return { waiting: "封面确认按钮可用" };
+      }
+      if (!ready) return { ready: true, waiting: "封面裁剪完成" };
+      button.click();
+      return { confirmed: true, waiting: "封面弹窗关闭" };
+    }, COVER_PANEL, originalImages, selectionRequested, confirmClicked, canConfirm);
+    if (state.error) throw new Error(`文章封面上传失败：${state.error}`);
+    if (state.done) return;
+    readySince = state.ready ? readySince || Date.now() : 0;
+    if (state.selected) selectionRequested = true;
+    if (state.confirmed) confirmClicked = true;
+    waitingFor = state.waiting;
+    await page.waitForTimeout(300);
   }
+  throw new Error(`等待${waitingFor}超时`);
 }
 
 async function clickArticleFooterAction(page, actionText) {
@@ -706,12 +780,9 @@ export default async function (page, data, window, event) {
       throw new Error(`当前页面未进入百家号图文编辑页（${currentUrl || "未知地址"}）`);
     }
 
-    const article = data.data || {};
     publishStage = "校验标题与素材";
-    const title = validateBjhTitle(firstText(article.title, article.bt1, data.bt));
-    const coverPath = validateCoverPathIfPresent(
-      firstText(article.coverPath, data.coverPath)
-    );
+    const title = validateBjhTitle(getBjhArticleTitle(data));
+    const coverPath = validateCoverPath(getBjhArticleCoverPath(data));
     const plan = resolveBjhArticlePlan(data);
 
     publishStage = "等待编辑器就绪";
@@ -747,10 +818,8 @@ export default async function (page, data, window, event) {
     publishStage = "填写标题";
     await fillBjhArticleTitle(page, title);
 
-    if (coverPath) {
-      publishStage = "上传封面";
-      await uploadArticleCover(page, coverPath);
-    }
+    publishStage = "上传封面";
+    await uploadArticleCover(page, coverPath);
 
     publishStage = isDraftMode ? "点击存草稿" : "点击发布";
     const urlBefore = readPageUrl(page);
@@ -809,6 +878,8 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: `百家号文章${isDraftMode ? "存草稿" : "发布"}失败：${publishStage} - ${detail}`,
+      extraPayload:
+        publishStage === "校验标题与素材" || publishStage === "上传封面" ? { noRetry: true } : {},
     });
   }
 }

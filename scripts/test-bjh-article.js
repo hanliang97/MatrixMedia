@@ -19,10 +19,13 @@ const {
   escapeHtml,
   formatMarkdownImageInsert,
   getFileExtension,
+  getBjhArticleCoverPath,
+  getBjhArticleTitle,
   hasDocumentContentConflict,
   isDocumentImportFile,
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
+  normalizeArticleMetadata,
   parseArticleBlocks,
   resolveArticleUploadUrl,
   stripLeadingMarkdownH1,
@@ -44,6 +47,22 @@ const {
 assert.strictEqual(isSupportedArticlePlatform("掘金"), true);
 assert.strictEqual(isSupportedArticlePlatform("百家号"), true);
 assert.strictEqual(isSupportedArticlePlatform("抖音"), false);
+assert.deepStrictEqual(
+  normalizeArticleMetadata("百家号", {
+    category: "前端",
+    tags: "Electron",
+    summary: "摘要",
+  }),
+  { category: "", tags: "", summary: "" }
+);
+assert.deepStrictEqual(
+  normalizeArticleMetadata("掘金", {}),
+  { category: "前端", tags: "前端 Electron", summary: "" }
+);
+assert.deepStrictEqual(
+  normalizeArticleMetadata("掘金", { tags: "" }),
+  { category: "前端", tags: "", summary: "" }
+);
 assert.strictEqual(
   resolveArticleUploadUrl("百家号", {
     upload: "https://baijiahao.baidu.com/builder/rc/edit?type=videoV2",
@@ -81,6 +100,20 @@ assert.strictEqual(
   validateBjhTitle(`  ${"字".repeat(BJH_TITLE_MAX_LEN)}  `).length,
   BJH_TITLE_MAX_LEN
 );
+assert.strictEqual(
+  getBjhArticleTitle({ data: { title: "  ", bt1: "备用标题" }, bt: "旧标题" }),
+  "备用标题"
+);
+assert.strictEqual(getBjhArticleTitle({ data: {}, bt: "顶层标题" }), "顶层标题");
+assert.strictEqual(
+  getBjhArticleCoverPath({ data: { coverPath: "  article.png  " }, coverPath: "fallback.png" }),
+  "article.png"
+);
+assert.strictEqual(
+  getBjhArticleCoverPath({ data: { coverPath: " " }, coverPath: " top-level.png " }),
+  "top-level.png"
+);
+assert.strictEqual(getBjhArticleCoverPath({ data: {}, coverPath: " " }), "");
 
 // 4. 一级标题剥离与正文分块顺序（含带空格 <路径>）
 const rawMd = "# 标题一\r\n\r\n第一段\r\n第二行\r\n\r\n![图1](./img1.png)\r\n\r\n第二段\r\n\r\n![图2](<C:\\my folder\\pic 2.jpg> \"图题\")\r\n\r\n![远端](https://example.com/a.png)\r\n\r\n尾段";

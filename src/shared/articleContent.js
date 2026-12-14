@@ -31,6 +31,22 @@ export function resolveArticleUploadUrl(platform, cfg) {
   return String(cfg.articleUpload || cfg.upload || "").trim();
 }
 
+export function normalizeArticleMetadata(platform, metadata = {}) {
+  if (String(platform || "").trim() !== "掘金") {
+    return { category: "", tags: "", summary: "" };
+  }
+
+  const safeMetadata = metadata && typeof metadata === "object" ? metadata : {};
+  return {
+    category: String(safeMetadata.category || "").trim() || "前端",
+    tags:
+      safeMetadata.tags == null
+        ? "前端 Electron"
+        : String(safeMetadata.tags).trim(),
+    summary: String(safeMetadata.summary || "").trim(),
+  };
+}
+
 export function getFileExtension(filePath) {
   const raw = String(filePath || "").trim();
   if (!raw) return "";
@@ -163,6 +179,26 @@ export function validateBjhTitle(title) {
     );
   }
   return trimmed;
+}
+
+export function getBjhArticleTitle(data) {
+  const article = (data && data.data) || {};
+  const candidates = [article.title, article.bt1, data && data.bt];
+  for (const candidate of candidates) {
+    const title = String(candidate || "").trim();
+    if (title) return title;
+  }
+  return "";
+}
+
+export function getBjhArticleCoverPath(data) {
+  const article = (data && data.data) || {};
+  const candidates = [article.coverPath, data && data.coverPath];
+  for (const candidate of candidates) {
+    const coverPath = String(candidate || "").trim();
+    if (coverPath) return coverPath;
+  }
+  return "";
 }
 
 export function formatMarkdownImageInsert(imagePath) {
