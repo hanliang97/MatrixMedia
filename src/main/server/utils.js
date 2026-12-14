@@ -3,6 +3,7 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
+const { buildAccountPartitionOf } = require("../../shared/accountIdentity.js");
 const {
   writeJsonAtomic,
   reconcileStalePushData,
@@ -101,6 +102,13 @@ function articleTagsValue(item) {
   return recordValue(item.bq || item.tags);
 }
 
+// 同账号跨分组共享登录态。旧记录缺分区时用 accountKey 或历史 phone 前缀还原。
+function pushDataPartition(item) {
+  const partition = recordValue(item.partition).trim();
+  if (partition) return partition;
+  return item.accountKey || item.phone ? buildAccountPartitionOf(item, item.pt) : "";
+}
+
 function isSamePushDataRecord(existingItem, newItem) {
   if (
     existingItem.textOtherName !== newItem.textOtherName ||
@@ -122,7 +130,8 @@ function isSamePushDataRecord(existingItem, newItem) {
     );
   }
 
-  return existingItem.selectedFile === newItem.selectedFile;
+  return existingItem.selectedFile === newItem.selectedFile &&
+    pushDataPartition(existingItem) === pushDataPartition(newItem);
 }
 
 // 核心 CRUD

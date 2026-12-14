@@ -7,6 +7,7 @@
  *    等后续 update 写入的结果字段）不被合并清掉
  * 3. newItem 显式带空值（coverPath: ""）照样覆盖旧值
  * 4. id/createTime 保持首次登记值，attemptCount/republishCount 递增
+ * 5. 同平台多账号分别保留历史；缺分区的旧记录仍按登录主键匹配
  */
 
 const fs = require("fs");
@@ -14,6 +15,7 @@ const os = require("os");
 const path = require("path");
 const assert = require("assert");
 const Module = require("module");
+const { buildSync } = require("esbuild");
 
 const root = path.join(__dirname, "..");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mm-pushdata-dedupe-"));
@@ -34,7 +36,17 @@ Module._load = function (request, ...rest) {
   return origLoad.call(this, request, ...rest);
 };
 
-const { changeData } = require(path.join(root, "src/main/server/utils.js"));
+// CI 的 Node 20.15 不能直接 require 共享的 ES 模块，与 test-change-data-path 一样先打包。
+const bundle = path.join(tmpRoot, "serverUtils.cjs");
+buildSync({
+  entryPoints: [path.join(root, "src/main/server/utils.js")],
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  outfile: bundle,
+  external: ["electron"],
+});
+const { changeData } = require(bundle);
 
 function today() {
   const d = new Date();
@@ -137,6 +149,39 @@ function readList() {
   assert.strictEqual(onDisk.length, 1);
   assert.strictEqual(onDisk[0].id, id);
   assert.strictEqual(onDisk[0].videoLink, "https://www.douyin.com/video/123");
+
+  // 6. 同一文件发给甲、乙再重发给甲，乙和无账号的老记录都应保持原样。
+  function register(overrides) {
+    const result = changeData({ fileName: "pushData", type: "add", item: baseRecord(overrides) });
+    assert.strictEqual(result.success, true);
+    return result.data;
+  }
+  const a = { partition: "persist:甲抖音", phone: "同组-甲" };
+  const b = { partition: "persist:乙抖音", phone: "同组-乙" };
+  register({ ...a, id: "a", address: "花城广场" });
+  const beforeRetry = register({ ...b, id: "b", address: "越秀公园", videoLink: "https://www.douyin.com/video/456" });
+  assert.strictEqual(beforeRetry.length, 3, "同平台多账号应分别登记");
+  register({ ...a, phone: "另组-甲", title: "甲重发", address: "" });
+  const afterRetry = readList();
+  assert.strictEqual(afterRetry.length, 3);
+  assert.deepStrictEqual(afterRetry[0], onDisk[0]);
+  assert.strictEqual(afterRetry[1].id, "a");
+  assert.strictEqual(afterRetry[1].title, "甲重发");
+  assert.strictEqual(afterRetry[1].address, "");
+  assert.strictEqual(afterRetry[2].address, "越秀公园");
+  assert.strictEqual(afterRetry[1].publishAttemptCount, 2);
+  assert.deepStrictEqual(afterRetry[2], beforeRetry[2]);
+
+  // 7. 缺少 partition 时，优先使用 accountKey，再兼容历史 phone 前缀。
+  register({ id: "legacy", phone: "老号-备注" });
+  const migrated = register({ partition: "persist:老号抖音", phone: "老号" });
+  assert.strictEqual(migrated.length, 4);
+  assert.strictEqual(migrated[3].id, "legacy");
+  assert.strictEqual(migrated[3].publishAttemptCount, 2);
+  const byKey = register({ accountKey: "乙", phone: "新分组-乙" });
+  assert.strictEqual(byKey.length, 4);
+  assert.strictEqual(byKey[2].id, "b");
+  assert.strictEqual(byKey[2].publishAttemptCount, 2);
 
   console.log("pushdata-dedupe: 全部断言通过");
 })()

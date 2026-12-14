@@ -26,6 +26,7 @@ const overrides = new Map([
     export const WAIT_UPLOAD_PROCESSING_MS = 1;
     export function isPageClosedError() { return false; }
     export function assertPageOpen() {}
+    export async function waitStepOrPageClose() {}
     export async function pollPageUntil() { return true; }
   `)],
   ["src/main/services/upLoad/failureScreenshot.js", asModule(`
@@ -256,6 +257,10 @@ async function main() {
       }
       assert.equal(getPublishAttemptLimit({ pt: platform, publishOptions: { link: product } }, 3), 1);
       assert.equal(getPublishAttemptLimit({ pt: platform, publishOptions: { link: { ...product, value: "" } } }), 1);
+    }
+    for (const pt of ["抖音", "快手", "视频号"]) {
+      assert.equal(getPublishAttemptLimit({ pt, data: { address: "天河公园" } }), 1, "选址未确认不自动重传");
+      assert.equal(getPublishAttemptLimit({ pt, data: { address: " " } }), 5);
     }
     for (const pt of ["视频号", "哔哩哔哩", "百家号"]) {
       assert.equal(getPublishAttemptLimit({ pt, publishOptions: { link: { enabled: true, type: "product" } } }), 5);

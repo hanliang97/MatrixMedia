@@ -73,4 +73,27 @@ function resolvePlatformCodes(input) {
   return list.map((c) => ALIASES[c]);
 }
 
-module.exports = { DEFAULT_PLATFORMS, CASES, ALIASES, resolvePlatformCodes };
+function buildDraftPublishArgs({ code, video, marker, phone, spec, address = "", show = false }) {
+  return [
+    "publish", "-p", code, "-f", video, "-t", `${marker} 标题`,
+    "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
+    ...(spec.tags ? ["--tags", spec.tags] : []),
+    ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
+    ...(address ? ["--address", address] : []),
+    ...(phone ? ["--phone", String(phone)] : []),
+    ...(show ? ["--show"] : []), "--draft",
+  ];
+}
+
+function shouldSkipForLogin(loginByName, platformName, force = false) {
+  return !force && (!loginByName || loginByName[platformName] !== true);
+}
+
+module.exports = {
+  DEFAULT_PLATFORMS,
+  CASES,
+  ALIASES,
+  resolvePlatformCodes,
+  shouldSkipForLogin,
+  buildDraftPublishArgs,
+};

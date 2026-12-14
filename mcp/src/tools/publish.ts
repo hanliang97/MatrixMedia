@@ -54,7 +54,8 @@ export const publishVideoTool: Tool = {
       },
       address: {
         type: "string",
-        description: "Optional location / 地址.",
+        description:
+          "Optional exact POI name for Douyin (dy), Kuaishou (ks), or Shipinhao (sph). Kuaishou may include a 1-3 level region prefix, e.g. 广东省/广州市/天河区|天河公园; region prefixes are ignored on dy and sph. Ambiguous matches stop before submission. Douyin location cannot be combined with a product attachment.",
       },
       publishAt: {
         type: "string",
@@ -198,7 +199,7 @@ export async function handlePublishVideo(
   const phone = args.phone;
   const bt2 = args.bt2;
   const tags = args.tags;
-  const address = args.address;
+  const address = args.address == null ? "" : String(args.address).trim();
   const publishAt = args.publishAt;
   const show = args.show;
   const draft = args.draft;
@@ -312,6 +313,10 @@ export async function handlePublishVideo(
     }
   }
 
+  if (address && dyLinkArgs[0] === "--dy-product-url") {
+    throw new Error("Douyin location cannot be combined with a product attachment");
+  }
+
   let ksLinkArgs: string[] = [];
   if (String(platform) === "ks") {
     if (ksProductName) {
@@ -348,7 +353,7 @@ export async function handlePublishVideo(
     ...(shortTitle ? ["--short-title", String(shortTitle)] : []),
     ...(bt2 ? ["--bt2", String(bt2)] : []),
     ...(tags ? ["--tags", String(tags)] : []),
-    ...(address ? ["--address", String(address)] : []),
+    ...(address ? ["--address", address] : []),
     ...(publishAt ? ["--publish-at", String(publishAt)] : []),
     ...(args.preferNativeSchedule === true ? ["--prefer-native-schedule"] : []),
     ...(show ? ["--show"] : []),

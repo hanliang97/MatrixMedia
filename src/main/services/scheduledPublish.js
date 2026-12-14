@@ -109,6 +109,7 @@ export function buildTaskPayloadFromRecord(record) {
       description: metadata.description,
       shortTitle: metadata.shortTitle,
       tags: metadata.tags,
+      address: String(record.address || "").trim(),
       ...metadata.legacy,
       creativeStatement: normalizeCreativeStatement(record.creativeStatement),
       // 定时视频发布透传封面（dy/ks/sph/blbl 读 data.data.coverPath / horizontalCoverPath）

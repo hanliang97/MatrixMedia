@@ -19,6 +19,7 @@ import {
   validatePlatformTitle,
 } from "../../shared/videoMetadata.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
+import { validateVideoLocation } from "../../shared/videoLocation.js";
 
 export { PLATFORM_ALIASES, VIDEO_PUBLISH_CANONICAL, resolvePublishPlatform };
 
@@ -40,6 +41,7 @@ export function parsePublishArgs(subArgv) {
     title: null,
     description: "",
     shortTitle: "",
+    address: "",
     bookName: null,
     bt2: null,
     bq: "",
@@ -80,6 +82,21 @@ export function parsePublishArgs(subArgv) {
       out.description = args[++i] || "";
     } else if (a === "--short-title") {
       out.shortTitle = args[++i] || "";
+    } else if (a === "--address") {
+      if (
+        i + 1 >= args.length ||
+        !String(args[i + 1] || "").trim() ||
+        String(args[i + 1]).startsWith("-")
+      ) {
+        return { ok: false, error: "--address 必须提供非空地点关键词" };
+      }
+      out.address = String(args[++i]).trim();
+    } else if (a.startsWith("--address=")) {
+      const address = a.slice("--address=".length).trim();
+      if (!address) {
+        return { ok: false, error: "--address 必须提供非空地点关键词" };
+      }
+      out.address = address;
     } else if (a === "--name" || a === "--book-name") {
       out.bookName = args[++i];
     } else if (a === "--bt2") {
@@ -310,6 +327,19 @@ export function parsePublishArgs(subArgv) {
     out.ksLinkValue = null;
   }
 
+  const location = validateVideoLocation(
+    out.platform,
+    out.address,
+    out.platform === "抖音" &&
+      Boolean(
+        out.publishOptions.link &&
+          out.publishOptions.link.enabled &&
+          out.publishOptions.link.type === VIDEO_LINK_TYPES.PRODUCT
+      )
+  );
+  if (!location.ok) return location;
+  out.address = location.value;
+
   if (!out.file && !out.dir) {
     return {
       ok: false,
@@ -471,6 +501,7 @@ export function publishBodyToArgv(body) {
   pushPair(["title", "t"], "-t");
   pushPair(["description", "desc"], "--description");
   pushPair(["shortTitle", "short-title"], "--short-title");
+  pushPair(["address"], "--address");
   pushPair(["bookName", "name", "book-name"], "--name");
   pushPair(["bt2"], "--bt2");
   const tags = pickBodyValue(body, ["tags", "bq"]);
@@ -600,6 +631,7 @@ const SHARED_PUBLISH_BODY_KEYS = [
   "desc",
   "shortTitle",
   "short-title",
+  "address",
   "phone",
   "partition",
   "bookName",
@@ -633,6 +665,10 @@ const SHARED_PUBLISH_BODY_KEYS = [
   "collectionName",
   "collection-name",
   "platformOptions",
+  "dyLink",
+  "dyProductUrl",
+  "dy-product-url",
+  "dyProductLinkUrl",
   "sphLink",
   "sphProductId",
   "sph-product-id",
@@ -868,6 +904,7 @@ export function publishHelpText() {
   -t, --title <text>    视频标题（必填）→ data.title（抖音硬限 ≤ 30 字，按字符数 1:1 计字，超出将拒绝发布）
       --description <text> 视频简介或正文 → data.description
       --short-title <text> 视频号短标题 → data.shortTitle，建议 6～16 字
+      --address <name> 精确 POI 名称（抖音 / 快手 / 视频号；同名或无匹配时停止；快手可加 地区路径|地点）
       --name <n>        名称 / 任务记录名 → bookName；默认与视频文件名（无扩展名）一致
       --book-name <n>   同 --name
       --bt2 <text>      旧兼容字段：视频号作为短标题，其他平台作为简介

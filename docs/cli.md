@@ -113,7 +113,7 @@ matrixmedia.exe cli publish -p dy --phone 13800138000 -f C:\video.mp4 -t "标题
 
 | 参数 | 说明 |
 | --- | --- |
-| `--address`                | **地址** → `data.address`（仅百家号）                                      |
+| `--address <name>`         | 抖音 / 快手 / 视频号的精确 POI 名称；多个同名候选或无精确匹配时会停止提交。快手可写 `广东省/广州市/天河区\|天河公园` 指定地区，抖音和视频号会只使用 `\|` 后的 POI 名称。抖音位置与商品挂车不能同时设置；其他平台忽略 |
 | `--publish-at`             | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`；创建后立即进入发布历史         |
 | `--prefer-native-schedule` | 配合 `--publish-at` 为抖音和视频号启用平台定时，其他平台继续使用软件定时 |
 | `--show`                   | 当前 CLI 会忽略，仍后台运行                                                |

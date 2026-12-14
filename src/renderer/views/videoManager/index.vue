@@ -819,6 +819,8 @@ export default {
           partition: record.partition,
           accountKey: recordAccountKeyOf(record),
           description: metadata.description,
+          address: String(record.address || "").trim(),
+          publishOptions: record.publishOptions,
           shortTitle: metadata.shortTitle,
           tags: metadata.tags,
           publishAttemptCount: Number(record.publishAttemptCount) || 1,

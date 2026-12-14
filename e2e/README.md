@@ -48,6 +48,10 @@ node e2e/run.js --dry-run
 node e2e/run.js --phone 123456 --video /path/to/test.mp4
 ```
 
+位置验证示例：`node e2e/run.js -p dy,ks,sph --address "广东省/广州市/天河区|天河公园" --yes`。快手按地区搜索，抖音和视频号只使用地点名称。请选用三个平台均可唯一匹配的名称。无登录账号时会跳过，不代表草稿已保存。
+
+离线回归可运行 `node scripts/test-video-location-dom.js`（可用 `MATRIXMEDIA_TEST_BROWSER_EXECUTABLE` 指定 Chromium 路径）。样例模拟列表和点击事件，不访问平台。
+
 每个平台生成带唯一标记的标题（`MM-E2E-<runId>-<平台>`），便于在后台草稿箱中
 定位与事后清理。**e2e 会在真实账号产生草稿，跑完后请到各平台草稿箱手动删除。**
 

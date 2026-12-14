@@ -12,6 +12,7 @@ import {
 } from "../../../shared/creativeStatement.js";
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
 import { normalizeForCompare } from "./textReadback.js";
+import { selectLocationPoi } from "./locationPoi.js";
 
 const KS_MANAGE_URL = "https://cp.kuaishou.com/article/manage/video";
 
@@ -703,6 +704,9 @@ export default async function (page, data, window, event) {
       2000,
       "等待快手视频上传完成超时"
     );
+
+    const address = String((data.data && data.data.address) || "").trim();
+    if (address) await selectLocationPoi(page, "快手", address);
 
     // 自定义封面：仅当传入 coverPath；失败抛错中止本次发布
     // （封面是缩略图点击的命脉，不允许静默跳过——与抖音流程同策略）

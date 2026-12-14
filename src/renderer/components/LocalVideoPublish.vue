@@ -438,8 +438,8 @@
       width="920px"
       @close="handleAttrsClose"
     >
-      <p v-if="!attrsHasSph" class="bt2-tip">
-        当前未勾选视频号，无需配置第三方属性，确认后可直接发布。
+      <p v-if="!attrsHasVideoLink && !attrsHasVideoLocation" class="bt2-tip">
+        所选账号无需配置其他属性，确认后可直接发布。
       </p>
       <el-table
         :data="checkedPlatformNodes"
@@ -449,7 +449,7 @@
       >
         <el-table-column prop="pt" label="平台" width="100" />
         <el-table-column prop="phone" label="账号" min-width="140" />
-        <el-table-column label="第三方属性" min-width="420">
+        <el-table-column label="发布属性" min-width="520">
           <template slot-scope="{ row }">
             <div
               v-if="platformSupportsVideoLink(row.pt)"
@@ -568,7 +568,29 @@
                 />
               </template>
             </div>
-            <span v-else class="attrs-unsupported">暂不支持第三方属性</span>
+            <div
+              v-if="platformSupportsVideoLocation(row.pt)"
+              class="attrs-location-cell"
+            >
+              <el-input
+                :value="getPlatformAddress(row.id)"
+                size="mini"
+                clearable
+                :disabled="publishing"
+                :placeholder="platformLocationPlaceholder(row.pt)"
+                @input="setPlatformAddress(row.id, $event)"
+              >
+                <template slot="prepend">发布位置</template>
+              </el-input>
+            </div>
+            <span
+              v-if="
+                !platformSupportsVideoLink(row.pt) &&
+                !platformSupportsVideoLocation(row.pt)
+              "
+              class="attrs-unsupported"
+              >此平台暂无可配置属性</span
+            >
           </template>
         </el-table-column>
       </el-table>
@@ -578,6 +600,10 @@
       </p>
       <p v-if="attrsHasEntityLink" class="bt2-tip">
         挂载失败时不会直接发布：视频处理完成后会自动转存草稿并提示「需要处理」，请到视频号后台手动确认。
+      </p>
+      <p v-if="attrsHasVideoLocation" class="bt2-tip">
+        每个账号可单独填写完整地点名称，留空则不添加位置。抖音商品与位置只能选一项。<br />
+        快手默认在当前地区搜索，跨地区请填写「省/市/区|地点名称」，例如「广东省/广州市/天河区|天河公园」。
       </p>
 
       <div slot="footer" class="dialog-footer">
@@ -800,6 +826,7 @@ import {
   validateVideoLinkValue,
   VIDEO_LINK_TYPES,
 } from "../../shared/videoLink.js";
+import { validateVideoLocation } from "../../shared/videoLocation.js";
 import {
   isBt2SelectAllShortcut,
   isVideohaoBt2AllowedChar,
@@ -860,6 +887,7 @@ export default {
       bqTags: [],
       bqComposing: false,
       platformStatements: {},
+      platformAddresses: {},
       platformVideoLinks: {},
       platformProductOptions: {},
       platformProductLoading: {},
@@ -949,7 +977,7 @@ export default {
       });
       return result;
     },
-    attrsHasSph() {
+    attrsHasVideoLink() {
       return this.checkedPlatformNodes.some((node) =>
         platformSupportsVideoLink(node.pt)
       );
@@ -966,8 +994,15 @@ export default {
         return type === "mini_drama" || type === "sph_series";
       });
     },
+    attrsHasVideoLocation() {
+      return this.checkedPlatformNodes.some((node) =>
+        this.platformSupportsVideoLocation(node.pt)
+      );
+    },
     attrsDialogTitle() {
-      return this.attrsHasSph ? "设置第三方属性" : "确认发布账号";
+      return this.attrsHasVideoLink || this.attrsHasVideoLocation
+        ? "设置发布属性"
+        : "确认发布账号";
     },
   },
   mounted() {
@@ -1238,6 +1273,7 @@ export default {
         }
         this.applyRepublishPlatformStatements(form.creativeStatement);
         this.applyRepublishPlatformVideoLinks();
+        this.applyRepublishPlatformAddresses();
         this.onTreeCheck();
       });
       return true;
@@ -1266,7 +1302,7 @@ export default {
       if (target && target.partition) {
         return `p__${String(target.partition)}`;
       }
-      return `k__${recordAccountKeyOf(target || {})}__${pt}`;
+      return `p__${buildAccountPartitionOf(target, pt)}`;
     },
 
     /**
@@ -1281,7 +1317,7 @@ export default {
       )
         return null;
       const records = this.republishContext.records;
-      const nodePartition = String((node && node.partition) || "");
+      const nodePartition = (node && node.partition) || buildAccountPartitionOf(node, pt);
       const nodeKey = recordAccountKeyOf(node || {});
       if (nodePartition) {
         const byPartition = records.find(
@@ -1339,6 +1375,8 @@ export default {
         { shortTitle: this.getPlatformVideoLinkShortTitle(platformNode.id) }
       );
       if (!link.ok) throw new Error(link.error);
+      const location = this.validatePlatformVideoLocation(platformNode);
+      if (!location.ok) throw new Error(location.error);
       return {
         ...baseVideo,
         publishOptions: {
@@ -1346,6 +1384,7 @@ export default {
         },
         data: {
           ...baseVideo.data,
+          address: location.value,
           creativeStatement: this.getPlatformStatement(platformNode.id),
         },
       };
@@ -1359,6 +1398,7 @@ export default {
     },
     resetPlatformVideoLinks() {
       this.platformVideoLinks = {};
+      this.platformAddresses = {};
       this.platformProductOptions = {};
       this.platformProductLoading = {};
       this.platformEntitySearched = {};
@@ -1383,6 +1423,48 @@ export default {
     },
     getPlatformVideoLinkShortTitle(nodeId) {
       return String((this.platformVideoLinks[nodeId] || {}).shortTitle || "");
+    },
+    platformSupportsVideoLocation(platform) {
+      return ["抖音", "dy", "快手", "ks", "视频号", "sph"].includes(
+        String(platform || "").trim().toLowerCase()
+      );
+    },
+    platformLocationPlaceholder(platform) {
+      return String(platform || "").includes("快手") || platform === "ks"
+        ? "完整 POI 名称，或 省/市/区|POI 名称"
+        : "输入完整 POI 名称";
+    },
+    getPlatformAddress(nodeId) {
+      return String((this.platformAddresses || {})[nodeId] || "");
+    },
+    setPlatformAddress(nodeId, address) {
+      this.$set(this.platformAddresses, nodeId, String(address || ""));
+    },
+    validatePlatformVideoLocation(platform) {
+      const address = this.getPlatformAddress(platform.id).trim();
+      if (!address) return { ok: true, value: "" };
+      return validateVideoLocation(
+        platform.pt,
+        address,
+        this.getPlatformVideoLinkType(platform.id, platform.pt) === VIDEO_LINK_TYPES.PRODUCT
+      );
+    },
+    validatePlatformVideoLocations(platforms) {
+      for (const platform of platforms || []) {
+        const result = this.validatePlatformVideoLocation(platform);
+        if (!result.ok) {
+          return `${platform.phone || ""} ${platform.pt || ""}：${result.error}`.trim();
+        }
+      }
+      return "";
+    },
+    applyRepublishPlatformAddresses() {
+      const next = { ...this.platformAddresses };
+      this.getAllPlatformLeafNodes().forEach((node) => {
+        const record = this.findRepublishRecord(node.pt, node);
+        next[node.id] = record ? String(record.address || "") : "";
+      });
+      this.platformAddresses = next;
     },
     setPlatformVideoLinkShortTitle(nodeId, platform, shortTitle) {
       this.$set(this.platformVideoLinks, nodeId, {
@@ -2128,6 +2210,11 @@ export default {
         this.$message.warning("请至少选择一个平台");
         return;
       }
+      const locationError = this.validatePlatformVideoLocations(platforms);
+      if (locationError) {
+        this.$message.warning(locationError);
+        return;
+      }
       const linkError = this.validatePlatformVideoLinks(platforms);
       if (linkError) {
         this.$message.warning(linkError);
@@ -2234,6 +2321,7 @@ export default {
                 creativeStatement: video.data.creativeStatement,
                 noDownload: video.data.noDownload === true,
                 collection: video.data.collection || "",
+                address: video.data.address || "",
                 publishOptions: video.publishOptions,
                 coverPath: video.data.coverPath || "",
                 horizontalCoverPath: video.data.horizontalCoverPath || "",
@@ -2319,6 +2407,7 @@ export default {
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
               collection: video.data.collection || "",
+              address: video.data.address || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
@@ -2359,6 +2448,7 @@ export default {
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
               collection: video.data.collection || "",
+              address: video.data.address || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
@@ -2610,6 +2700,11 @@ export default {
         this.$message.warning("目录批量暂不支持抖音/快手商品挂载，请改用单视频发布，或明确选择「无」后重试");
         return;
       }
+      const locationError = this.validatePlatformVideoLocations(platforms);
+      if (locationError) {
+        this.$message.warning(locationError);
+        return;
+      }
       if (
         isDraftMode &&
         platforms.some((p) => String(p.pt || "").includes("头条"))
@@ -2708,6 +2803,7 @@ export default {
           const creativeStatement = this.getPlatformStatement(p.id);
           const effectiveMode = resolveEffectivePublishMode(isDraftMode, p);
           const schedule = this.scheduleForPlatform(p, isDraftMode);
+          const location = this.validatePlatformVideoLocation(p);
 
           // Format bq for this platform
           const hashtagPlatforms = new Set(["视频号", "抖音", "快手"]);
@@ -2748,6 +2844,7 @@ export default {
                   ...metadata.legacy,
                   bq,
                   creativeStatement,
+                  address: location.value,
                   coverPath: fileRow.coverResolved || "",
                   noDownload: this.form.noDownload === true,
                   collection: String(this.form.collection || "").trim(),
@@ -2803,6 +2900,7 @@ export default {
               ...metadata.legacy,
               bq,
               creativeStatement,
+              address: location.value,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
               collection: String(this.form.collection || "").trim(),
@@ -2840,6 +2938,7 @@ export default {
               ...metadata.legacy,
               bq,
               creativeStatement,
+              address: location.value,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
               collection: String(this.form.collection || "").trim(),
@@ -3069,6 +3168,9 @@ export default {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.attrs-location-cell {
+  margin-top: 8px;
 }
 .attrs-link-type {
   width: 110px;
