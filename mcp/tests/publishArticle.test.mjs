@@ -108,3 +108,71 @@ test('头条拒绝不受支持的文件、标题、封面、定时和草稿参�
     await assert.rejects(handlePublishArticle({...toutiao, file}), /头条 file/);
   }
 });
+
+test('百家号拒绝掘金专属元数据参数', async () => {
+  for (const field of ['category', 'tags', 'summary']) {
+    await assert.rejects(
+      handlePublishArticle({
+        platform: 'bjh',
+        phone: '13800138000',
+        title: '测试标题',
+        content: '测试正文',
+        [field]: '测试值',
+      }),
+      /does not support Juejin category, tags, or summary/
+    );
+  }
+});
+
+test('百家号文章要求提供封面图片路径', async () => {
+  await assert.rejects(
+    handlePublishArticle({
+      platform: 'bjh',
+      phone: '13800138000',
+      title: '测试标题',
+      content: '测试正文',
+    }),
+    /cover must be a non-empty local image path for bjh articles/
+  );
+});
+
+test('百家号封面路径通过 MCP 透传到 CLI', async () => {
+  const args = {
+    platform: 'bjh',
+    phone: '13800138000',
+    title: '测试标题',
+    content: '测试正文',
+    cover: 'cover.png',
+  };
+  const expected = [
+    'publish-article', '-p', 'bjh', '--phone', args.phone,
+    '-t', args.title, '--content', args.content, '--cover', args.cover,
+  ];
+  await withFakeMatrixmedia(`
+    require('node:assert/strict').deepEqual(process.argv.slice(2), ${JSON.stringify(expected)});
+    console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,message:'文章发布成功'}));
+  `, async () => {
+    const result = JSON.parse(await handlePublishArticle(args));
+    assert.equal(result.status, 'success');
+  });
+});
+
+test('百家号单字标题保留 CLI 参数错误语义', async () => {
+  await withFakeMatrixmedia(`
+    require('node:assert/strict').deepEqual(process.argv.slice(2),
+      ['publish-article', '-p', 'bjh', '--phone', '13800138000', '-t', '字', '--content', '测试正文', '--cover', 'cover.png']);
+    console.error('百家号文章标题长度需在 2-64 字之间（当前 1 字）');
+    process.exit(2);
+  `, async () => {
+    await assert.rejects(
+      handlePublishArticle({
+        platform: 'bjh',
+        phone: '13800138000',
+        title: '字',
+        content: '测试正文',
+        cover: 'cover.png',
+      }),
+      /参数错误:.*标题长度需在 2-64 字之间/
+    );
+  });
+});

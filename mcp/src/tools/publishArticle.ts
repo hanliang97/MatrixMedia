@@ -62,7 +62,7 @@ export const publishArticleTool: Tool = {
       },
       cover: {
         type: 'string',
-        description: '可选本地封面图片路径。',
+        description: '本地封面图片路径，百家号文章必填。',
       },
       category: {
         type: 'string',
@@ -100,6 +100,13 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   }
   const platform = args.platform;
 
+  if (
+    platform === 'bjh' &&
+    ['category', 'tags', 'summary'].some((field) => args[field] !== undefined)
+  ) {
+    throw new Error('bjh does not support Juejin category, tags, or summary parameters');
+  }
+
   const phone = getNonEmptyString(args.phone);
   if (phone === null) {
     throw new Error('phone must be non-empty string');
@@ -108,7 +115,11 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const title = getNonEmptyString(args.title);
   const content = getNonEmptyString(args.content);
   const file = getNonEmptyString(args.file);
+  const cover = getNonEmptyString(args.cover);
   if (platform !== 'tt' && title === null) throw new Error('title must be non-empty string');
+  if (platform === 'bjh' && cover === null) {
+    throw new Error('cover must be a non-empty local image path for bjh articles');
+  }
   if (args.platform === 'tt') {
     for (const key of ['title', 'content', 'cover', 'category', 'tags', 'summary', 'publishAt', 'draft']) {
       if (args[key] != null) throw new Error(`头条文档导入不接受 ${key}`);
@@ -123,7 +134,6 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     throw new Error('juejin does not support draft mode');
   }
 
-  const cover = getNonEmptyString(args.cover);
   const category = getNonEmptyString(args.category);
   const tags = getNonEmptyString(args.tags);
   const summary = getNonEmptyString(args.summary);

@@ -1,3 +1,5 @@
+import { normalizeArticleMetadata } from "../../shared/articleContent.js";
+
 export function parseArticleTags(raw) {
   return String(raw || "")
     .trim()
@@ -6,15 +8,21 @@ export function parseArticleTags(raw) {
 }
 
 export function buildArticleRepublishState(record = {}) {
+  const platform = record.pt || "掘金";
+  const metadata = normalizeArticleMetadata(platform, {
+    category: record.category,
+    tags: record.bq || record.tags || "前端 Electron",
+    summary: record.summary,
+  });
   return {
     articleFilePath: record.articleFilePath || "",
     coverPath: record.coverPath || "",
     form: {
       title: (record.bt || record.title || record.textOtherName || record.bookName || "").trim(),
       content: record.content || "",
-      category: (record.category || "前端").trim() || "前端",
-      summary: (record.summary || "").trim(),
+      category: metadata.category,
+      summary: metadata.summary,
     },
-    tags: parseArticleTags(record.bq || record.tags || "前端 Electron"),
+    tags: parseArticleTags(metadata.tags),
   };
 }

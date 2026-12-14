@@ -736,8 +736,8 @@ export async function runCliMain(argv = process.argv) {
       pt: v.platform,
     });
     const title = v.platform === "头条" ? path.basename(resolvedArticleFile) : String(v.title).trim();
-    const category = v.platform === "头条" ? "" : String(v.category || "前端").trim() || "前端";
-    const tags = v.platform === "头条" ? "" : String(v.tags || "前端 Electron").trim() || "前端 Electron";
+    const category = String(v.category || "").trim();
+    const tags = String(v.tags || "").trim();
     const summary = String(v.summary || "");
     const content = String(v.content || "");
     const selectedFile = articleFileName(resolvedArticleFile);

@@ -13,6 +13,8 @@ async function main() {
   const replies = [];
   let screenshots = 0;
   let disconnects = 0;
+  let windowsCreated = 0;
+  let noRetryAttempts = 0;
   const timers = [];
   const originalSetTimeout = global.setTimeout;
   const originalClearTimeout = global.clearTimeout;
@@ -22,6 +24,7 @@ async function main() {
     dialog: {},
     BrowserWindow: class {
       constructor() {
+        windowsCreated++;
         this.handlers = new Map();
         this.destroyed = false;
         this.webContents = {
@@ -30,7 +33,7 @@ async function main() {
           capturePage: async () => ({ isEmpty: () => true }),
         };
       }
-      async loadURL() {}
+      async loadURL(url) { harness.currentUrl = url; }
       on(name, handler) { this.handlers.set(name, handler); }
       isDestroyed() { return this.destroyed; }
       close() {
@@ -43,7 +46,7 @@ async function main() {
       connect: async () => ({ disconnect() { disconnects++; } }),
       getPage: async () => ({
         evaluateOnNewDocument: async () => {},
-        url: () => "https://member.bilibili.com/platform/upload/video/frame/",
+        url: () => harness.currentUrl || "https://member.bilibili.com/platform/upload/video/frame/",
         screenshot: async () => { screenshots++; return Buffer.alloc(0); },
       }),
     },
@@ -54,6 +57,17 @@ async function main() {
         page, data, window, event, message: "模拟上传失败", closeWindow: true,
       });
     },
+    async failNoRetry(page, data, window, event) {
+      noRetryAttempts++;
+      await harness.replyPublishFailure({
+        page,
+        data,
+        window,
+        event,
+        message: "模拟百家号素材校验失败",
+        extraPayload: { noRetry: true },
+      });
+    },
   };
   global.__mmFailureQueueHarness = harness;
   const stubs = new Map([
@@ -62,7 +76,7 @@ async function main() {
     ["puppeteer-extra", "exports.addExtra = () => ({ use() {} });"],
     ["puppeteer-extra-plugin-stealth", "module.exports = () => ({});"],
     ["puppeteer-in-electron", "module.exports = global.__mmFailureQueueHarness.pie;"],
-    ["./Type", "module.exports = { '哔哩哔哩': global.__mmFailureQueueHarness.fail };"],
+    ["./Type", "module.exports = { '哔哩哔哩': global.__mmFailureQueueHarness.fail, '百家号文章': global.__mmFailureQueueHarness.failNoRetry };"],
     ["./proxyConfig.js", "exports.applyAccountProxyForTask = async () => ({ applied: false });"],
     ["./upLoad/xhsChrome.js", "module.exports = async () => {};"],
   ]);
@@ -98,6 +112,24 @@ async function main() {
       }, { reply: (channel, payload) => replies.push({ channel, payload }) },
       () => { finished++; });
     }
+    runPuppeteerTask({
+      taskId: "invalid-bjh-title", pt: "百家号", partition: "persist:test",
+      url: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+      textType: "article", data: { title: "字" },
+    }, { reply: (channel, payload) => replies.push({ channel, payload }) },
+    () => { finished++; });
+    runPuppeteerTask({
+      taskId: "no-retry-bjh-material", pt: "百家号", partition: "persist:test",
+      url: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+      textType: "article", data: { title: "有效标题", coverPath: "cover.png" },
+    }, { reply: (channel, payload) => replies.push({ channel, payload }) },
+    () => { finished++; });
+    runPuppeteerTask({
+      taskId: "missing-bjh-cover", pt: "百家号", partition: "persist:test",
+      url: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
+      textType: "article", data: { title: "有效标题" },
+    }, { reply: (channel, payload) => replies.push({ channel, payload }) },
+    () => { finished++; });
     for (let i = 0; i < 30; i++) {
       const index = timers.findIndex((timer) => !timer.cleared && timer.ms <= 3000);
       if (index < 0) break;
@@ -106,13 +138,21 @@ async function main() {
       // 让异步窗口创建与 handler 链完成，保留真实失败控制流。
       await new Promise((resolve) => setImmediate(resolve));
     }
-    assert.strictEqual(finished, 2, "失败耗尽重试后必须结束两项任务");
+    assert.strictEqual(finished, 5, "失败重试与百家号前置校验都必须结束任务");
     assert.deepStrictEqual(attempts, [...Array(5).fill("first"), ...Array(5).fill("second")]);
+    assert.strictEqual(noRetryAttempts, 1, "带 noRetry 的百家号素材失败只执行一次");
+    assert.strictEqual(windowsCreated, 11, "无效标题和缺少封面的百家号文章应在创建发布窗口前被拦截");
     const completions = replies.filter((item) => item.channel === "puppeteerFile-done");
-    assert.strictEqual(completions.length, 2, "每个任务只能向调用方发一次终结回执");
+    assert.strictEqual(completions.length, 5, "每个任务只能向调用方发一次终结回执");
     assert.ok(completions.every((item) => item.payload.status === false));
-    assert.strictEqual(screenshots, 12, "每次失败及最终兜底均应使用有效页面截图");
-    assert.ok(disconnects >= 10, "失败重试应释放浏览器连接");
+    const invalidTitle = completions.find((item) => item.payload.taskId === "invalid-bjh-title");
+    assert.match(invalidTitle.payload.message, /标题长度需在 2-64 字之间/);
+    const missingCover = completions.find((item) => item.payload.taskId === "missing-bjh-cover");
+    assert.match(missingCover.payload.message, /封面图片为必选/);
+    const noRetryFailure = completions.find((item) => item.payload.taskId === "no-retry-bjh-material");
+    assert.strictEqual(noRetryFailure.payload.noRetry, undefined, "内部重试标记不得进入发布回执");
+    assert.strictEqual(screenshots, 14, "失败截图应覆盖普通重试与不可重试失败");
+    assert.ok(disconnects >= 11, "失败重试应释放浏览器连接");
     console.log("test-publish-failure-queue: 全部断言通过");
   } finally {
     global.setTimeout = originalSetTimeout;
