@@ -61,9 +61,9 @@ export function parseStatsArgs(subArgv, action) {
 
 export function statsHelpText(cmd) {
   const usage = {
-    get: "读取本地快照中的账号粉丝数据（粉丝/播放/点赞/评论/收藏）",
-    sync: "立即采集该账号最新数据并写入本地快照（需该分组此平台已在 GUI 登录）",
-    work: "按标题查询某个视频的发布数据（播放/赞/评/收藏/分享/发布时间）",
+    stats: "读取本地快照中的账号粉丝数据（粉丝/播放/点赞/评论/收藏）",
+    "stats-sync": "立即采集该账号最新数据并写入本地快照（需该分组此平台已在 GUI 登录）",
+    "stats-work": "按标题查询某个视频的发布数据（播放/赞/评/收藏/分享/发布时间）",
   }[cmd];
   return `
 用法: <应用> cli ${cmd} -p <平台> --phone <分组> [选项]
