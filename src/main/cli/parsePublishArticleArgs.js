@@ -1,5 +1,6 @@
 "use strict";
 
+import { wordTitle, validateWordTarget } from "../../shared/wordArticle.js";
 import { buildAccountPartition } from "../../shared/accountPartition.js";
 import {
   isSupportedArticleFileExt,
@@ -52,6 +53,9 @@ export function parsePublishArticleArgs(subArgv) {
     return { ok: true, value: { help: true } };
   }
 
+  const covers = [];
+  const ttOptions = {}, bjhOptions = {};
+  let noCover = false;
   const out = {
     platform: null,
     title: null,
@@ -94,8 +98,24 @@ export function parsePublishArticleArgs(subArgv) {
     } else if (a === "--cover") {
       const read = readOptionValue(args, i, "--cover");
       if (!read.ok) return { ok: false, error: read.error };
-      out.cover = read.value || "";
+      covers.push(read.value.trim());
+      out.cover = covers[0];
       i = read.nextIndex;
+    } else if (a === "--no-cover") {
+      noCover = true;
+    } else if (a === "--tt-statement") {
+      const read = readOptionValue(args, i, a);
+      if (!read.ok) return read;
+      ttOptions.statements = [...(ttOptions.statements || []), read.value.trim()];
+      i = read.nextIndex;
+    } else if (a === "--tt-first") {
+      ttOptions.first = true;
+    } else if (a === "--tt-sync-micro") {
+      ttOptions.syncMicro = true;
+    } else if (a === "--bjh-ai") {
+      bjhOptions.bjhAi = true;
+    } else if (a === "--bjh-podcast" || a === "--no-bjh-podcast") {
+      bjhOptions.podcast = a === "--bjh-podcast";
     } else if (a === "--phone") {
       const read = readOptionValue(args, i, "--phone");
       if (!read.ok) return { ok: false, error: read.error };
@@ -163,6 +183,10 @@ export function parsePublishArticleArgs(subArgv) {
     out.partition = buildAccountPartition(out.phone, out.platform);
   }
 
+  if (pt !== "头条" && (noCover || Object.keys(ttOptions).length)) return { ok: false, error: "仅头条支持无封面及头条专属参数" };
+  if (pt !== "百家号" && Object.keys(bjhOptions).length) return { ok: false, error: "仅百家号支持播客与百家号 AI 声明" };
+  if (pt === "掘金" && covers.length > 1) return { ok: false, error: "掘金仅支持单图封面" };
+  if (pt !== "掘金" && !hasNonBlank(out.title) && /\.docx$/i.test(out.file)) out.title = wordTitle(out.file);
   if (pt !== "头条" && (!out.title || !String(out.title).trim())) {
     return { ok: false, error: "缺少 --title（或 -t）文章标题" };
   }
@@ -182,14 +206,26 @@ export function parsePublishArticleArgs(subArgv) {
   }
 
   if (pt === "头条") {
-    if (hasNonBlank(out.title)) return { ok: false, error: "头条标题从文档自动导入，请勿传 --title；导入标题不得超过 30 字" };
     if (!hasNonBlank(out.file)) return { ok: false, error: "头条文章必须通过 --file 提供 .docx / .pdf / .txt 文档" };
     if (!/\.(docx|pdf|txt)$/i.test(String(out.file).trim())) return { ok: false, error: "头条文档仅支持 .docx / .pdf / .txt；.doc 请先另存为 .docx" };
     if (hasNonBlank(out.content)) return { ok: false, error: "头条文档导入会自动填充标题和正文，请勿同时传 --content" };
-    if (args.some(a => ["--cover", "--category", "--tags", "--summary"].includes(a))) return { ok: false, error: "头条文章不支持掘金元数据参数" };
+    if (args.some(a => ["--category", "--tags", "--summary"].includes(a))) return { ok: false, error: "头条文章不支持掘金元数据参数" };
     out.tags = out.category = "";
-    if (out.publishAt) return { ok: false, error: "头条 Word 文章暂不支持 CLI 定时发布" };
-    if (out.draft) return { ok: false, error: "头条文章不支持 --draft" };
+  }
+  if (pt !== "掘金") {
+    if (noCover && covers.length) return { ok: false, error: "--no-cover 与 --cover 不能同时使用" };
+    if (![0, 1, 3].includes(covers.length)) return { ok: false, error: "请选择 1 或 3 张封面" };
+    const coverMode = noCover ? "none" : covers.length === 3 ? "triple" : covers.length ? "single" : "auto";
+    out.articleOptions = { covers, coverMode, ...(pt === "头条" ? {
+      first: false, syncMicro: false, statements: [], ...ttOptions,
+    } : bjhOptions) };
+    try {
+      // 旧版 TXT / PDF 未传标题时仍由平台识别，导入后再核验长度。
+      const legacy = pt === "头条" && /\.(pdf|txt)$/i.test(out.file) && !out.title;
+      validateWordTarget(pt, legacy ? "待识别" : out.title, out.articleOptions);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
   }
   if (!String(out.content || "").trim() && !hasNonBlank(out.file)) {
     return { ok: false, error: "缺少 --content 或 --file（至少提供正文或文章文件路径）" };
@@ -224,18 +260,24 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条（头条将公开发布，默认草稿设置仅适用于视频）
-  -t, --title <text>    文章标题（头条从文档导入，其他平台必填）
+  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条（默认公开发布）
+  -t, --title <text>    文章标题（头条/百家号 DOCX 默认用不含扩展名的文件名，-t 可覆盖）
       --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
   -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；百家号 .md 不渲染 Markdown 语法）
-      --cover <path>    封面图片路径（百家号文章必填）
+      --cover <path>    封面图片路径，三图按顺序重复传三次（百家号必填）
+      --no-cover        头条无封面，不与 --cover 同用
+      --tt-statement <文案>  头条作品声明，如 引用AI，可重复
+      --tt-first        声明头条首发，须符合 72 小时独家要求
+      --tt-sync-micro   同步发布微头条
+      --bjh-ai          百家号声明采用 AI 生成内容
+      --bjh-podcast / --no-bjh-podcast  开启或关闭百家号自动生成播客
       --phone <id>      账号手机号（与 GUI 账号树一致，可与 partition 二选一）
       --partition <p>   完整 session partition，如 persist:13800138000掘金
       --category <name> 分类，默认 "前端"（仅掘金）
       --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔（仅掘金）
       --summary <text>  文章摘要（仅掘金）
       --publish-at <t>  一次性定时发布，格式 "YYYY-MM-DD HH:mm:ss"
-      --draft           仅保存草稿，不公开发布（仅百家号支持）
+      --draft           仅保存草稿，不公开发布（头条和百家号）
       --show            （已忽略）CLI 不显示浏览器窗口
       --no-close-window 发布后不自动关窗（仅 GUI 显示窗口时有效）
   -h, --help            显示帮助

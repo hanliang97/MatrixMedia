@@ -10,7 +10,7 @@
         <el-radio-button label="article">文章管理</el-radio-button>
       </el-radio-group>
       <p class="page-desc">
-        {{ managementKind === "article" ? "导入头条文档或发布掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
+        {{ managementKind === "article" ? "一份 Word 文档发布到头条号和百家号，或发布掘金 Markdown 文章" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
       </p>
     </div>
 
@@ -655,7 +655,7 @@ export default {
         const sample = details[0] || {};
         // 新分组模型：重发目标按 partition / accountKey 标识（同分组同平台
         // 多账号时 phone 前缀不再唯一）
-        const failedTargets = details.filter(this.isPublishFailed).map((v) => ({
+        const failedTargets = details.filter(v => this.isPublishFailed(v) && v.publishStatus !== "draft_unverified").map((v) => ({
           pt: v.pt,
           phone: v.phone,
           partition: v.partition,
@@ -664,6 +664,7 @@ export default {
         const ok = this.$refs.articlePublishRef.openRepublish({
           sample,
           records: details.map((v) => ({
+            articleOptions: v.articleOptions,
             id: v.id,
             date: v.date,
             pt: v.pt,
@@ -1047,6 +1048,14 @@ export default {
         this.loadRecords();
         return;
       }
+      if (isDraftMode && success && (donePayload.draftVerified === false || donePayload.draftUnverified)) {
+        await dataRequest({ type: "update", fileName: "pushData", item: {
+          id: row.id, date: target.date, publishStatus: "draft_unverified", draftVerified: false,
+          lastPublishMessage: donePayload.message || "请到平台核对草稿", lastPublishAt: Date.now(),
+        } });
+        this.loadRecords();
+        return;
+      }
       if (abnormal) {
         await dataRequest({
           type: "update",
@@ -1088,6 +1097,7 @@ export default {
             ? row.publishFailCount
             : row.publishFailCount + 1,
           publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
+          ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
           publishStatus: success
             ? isDraftMode
               ? "draft"

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, chmod, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { createFakeMatrixMedia } from './fakeMatrixMedia.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -26,19 +27,16 @@ async function withEnv(vars, fn) {
   }
 }
 
+async function fakeMatrixmedia(dir, argsLog, name = 'fake-matrixmedia') {
+  const source = `require('fs').writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({ resultStatus: 'success', message: 'ok' }));
+`;
+  return createFakeMatrixMedia(dir, source, name);
+}
 test('MATRIXMEDIA_BIN is used and publish_video forwards --phone for xhs', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mm-bin-'));
-  const bin = path.join(dir, 'fake-matrixmedia');
   const argsLog = path.join(dir, 'args.json');
-  await writeFile(
-    bin,
-    `#!/usr/bin/env node
-require('fs').writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
-console.log(JSON.stringify({ resultStatus: 'success', message: 'ok' }));
-`,
-    'utf8'
-  );
-  await chmod(bin, 0o755);
+  const bin = await fakeMatrixmedia(dir, argsLog);
   try {
     await withEnv({ MATRIXMEDIA_BIN: bin }, async () => {
       const out = JSON.parse(
@@ -63,17 +61,8 @@ console.log(JSON.stringify({ resultStatus: 'success', message: 'ok' }));
 
 test('publish_video forwards --cover and --horizontal-cover for blbl', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mm-bin-cover-'));
-  const bin = path.join(dir, 'fake-matrixmedia');
   const argsLog = path.join(dir, 'args.json');
-  await writeFile(
-    bin,
-    `#!/usr/bin/env node
-require('fs').writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
-console.log(JSON.stringify({ resultStatus: 'success', message: 'ok' }));
-`,
-    'utf8'
-  );
-  await chmod(bin, 0o755);
+  const bin = await fakeMatrixmedia(dir, argsLog, 'fake-matrixmedia-cover');
   try {
     await withEnv({ MATRIXMEDIA_BIN: bin }, async () => {
       const out = JSON.parse(

@@ -576,7 +576,27 @@ export default {
       return selected;
     });
 
-    ipcMain.handle("dialog:openArticleFile", async (event) => {
+    // 先检查本批所有账号用到的文件，避免一个平台已提交后才发现另一个平台缺素材。
+    ipcMain.handle("article:checkWordFiles", (_event, file, targets) => {
+      if (!/\.docx$/i.test(file)) return "请选择 .docx 文档";
+      const valid = (name) => {
+        const stat = fs.statSync(name, { throwIfNoEntry: false });
+        return stat && stat.isFile() && stat.size > 0;
+      };
+      if (!valid(file)) return "文章文档不存在或为空，请重新选择";
+      for (const target of targets) {
+        if (target.pt === "头条") {
+          const doc = validateToutiaoArticleFile(file);
+          if (!doc.ok) return doc.message;
+        }
+        for (const image of target.covers) {
+          if (!valid(image)) return `${target.pt}封面不存在或为空，请重新选择`;
+        }
+      }
+      return "";
+    });
+
+    ipcMain.handle("dialog:openArticleFile", async (event, kind) => {
       const result = await dialog.showOpenDialog(
         BrowserWindow.fromWebContents(event.sender),
         {
@@ -584,7 +604,7 @@ export default {
           filters: [
             {
               name: "Article",
-              extensions: ["md", "txt", "docx", "pdf"],
+              extensions: kind === "word" ? ["docx"] : kind === "juejin" ? ["md", "txt"] : ["md", "txt", "docx", "pdf"],
             },
           ],
         }

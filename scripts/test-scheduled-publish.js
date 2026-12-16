@@ -308,4 +308,12 @@ const fixedNow = new Date(2026, 4, 5, 8, 0, 0).getTime();
   assert.ok(publishHelpText().includes("--publish-at"));
 })();
 
+for (const pt of ["头条", "百家号"]) {
+  const articleOptions = { coverMode: "triple", covers: ["1.png", "2.png", "3.png"],
+    ...(pt === "头条" ? { statements: ["引用AI"] } : { podcast: false }) };
+  const task = buildTaskPayloadFromRecord({pt, textType: "article", bt: "修改后的标题", articleFilePath: "文档.docx", articleOptions});
+  assert.deepStrictEqual(task.data.articleOptions, articleOptions);
+  assert.strictEqual(task.data.title, "修改后的标题");
+  assert.strictEqual(task.data.tags, "");
+}
 console.log("test:scheduled-publish 全部通过");

@@ -16,6 +16,7 @@ async function run() {
   const cases = [
     { title: '文'.repeat(30), counter: 30, ok: true },
     { title: 'Sample2026' + '文'.repeat(25), counter: 30, ok: true },
+    { title: '文'.repeat(29) + 'A', counter: 29.5, ok: true },
     { title: '文'.repeat(31), counter: 31, ok: false },
     { title: '文'.repeat(31), ok: false }, // 没有平台计数时保守校验
     { title: 'Word 首段标题回填', emptyTitle: true, ok: true },
@@ -42,7 +43,7 @@ async function run() {
         <section><label>展示封面</label><div>单图 三图 无封面</div><div id="coverOps"></div><div id="coverError"></div></section>
         <span id="saveState">草稿将自动保存</span><button onclick="if(saveState.textContent!=='草稿已保存')return;actions.push('preview');if(${!!coverDelay} && !coverOps.textContent){coverError.textContent='请完成封面图设置';setTimeout(()=>{coverError.textContent='';coverOps.textContent='编辑 替换'},650);return}if(${!!previewOnly})return;submitBtn.hidden=false">预览并发布</button>
         <button id="submitBtn" hidden onclick="actions.push('confirm');result.textContent='提交成功'">确认发布</button><span role="status" id="result"></span>
-        <script>window.actions=[];document.querySelector('textarea').addEventListener('input',()=>count.textContent=Array.from(document.querySelector('textarea').value).length+' / 30');doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=${JSON.stringify(emptyTitle ? '' : title)};count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').innerHTML=${JSON.stringify(emptyTitle ? `<p>${title}</p><p>测试正文</p>` : '<p>测试正文</p>')};picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
+        <script>window.actions=[];document.querySelector('textarea').addEventListener('input',()=>count.textContent=[...document.querySelector('textarea').value].reduce((n,c)=>n+(/[A-Za-z0-9]/.test(c)?0.5:1),0)+' / 30');doc.onchange=async()=>{actions.push('upload');document.querySelector('textarea').value=${JSON.stringify(emptyTitle ? '' : title)};count.textContent=${JSON.stringify(counter == null ? '' : `${counter} / 30`)};document.querySelector('.ProseMirror').innerHTML=${JSON.stringify(emptyTitle ? `<p>${title}</p><p>测试正文</p>` : '<p>测试正文</p>')};picker.hidden=true;setTimeout(()=>saveState.textContent=${JSON.stringify(saveFailed ? '保存失败' : '草稿已保存')},100)};</script>`);
       let reads = 0;
       if (previewOnly) {
         receiptModule.createArticleListReader = () => ({

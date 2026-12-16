@@ -173,18 +173,22 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | ----------- | ------ | -------------------------------------------------------------------- |
 | `platform`  | 是     | `juejin`（掘金）或 `bjh`（百家号）或 `tt`（头条）                                   |
 | `phone`     | 是     | 已登录对应平台账号的手机号/分组名                                    |
-| `title`     | 是     | 头条从文件导入标题，其他平台必填（百家号要求 2–64 字）                                       |
-| `content`   | 二选一 | 正文内容（百家号仅按段落与本地插图 `![alt](本地图片路径)` 解析，不渲染 Markdown 语法） |
-| `file`      | 二选一 | 文件路径（掘金 `.md`/`.txt`，百家号 `.md`/`.txt`/`.docx`/`.pdf`；百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法） |
-| `cover`     | 百家号必填 | 本地封面图片路径，掘金文章可选                                           |
+| `title` | 按需 | 头条 2～30 字，百家号 2～64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）。DOCX 默认使用不含扩展名的文件名，可覆盖导入标题 |
+| `content` | 按需 | 掘金或百家号旧接口正文，头条只接受文件 |
+| `file` | 按需 | 头条和百家号共用 `.docx`，旧接口仍可使用原格式。掘金使用 `.md` 或 `.txt` |
+| `cover` / `covers` | 百家号必填其一 | 单图路径或三张图片路径的有序数组 |
+| `noCover` | 否 | 仅头条无封面，与图片路径互斥 |
+| `ttStatements` | 否 | 头条作品声明原文数组，如 `["引用AI"]` |
+| `ttFirst` / `ttSyncMicro` | 否 | 头条首发和同步微头条。首发要求原创并在 72 小时内仅在头条发布 |
+| `bjhAi` / `bjhPodcast` | 否 | 百家号 AI 声明和自动生成播客开关 |
 | `category`  | 否     | 分类（仅掘金）                                                       |
 | `tags`      | 否     | 标签（仅掘金）                                                       |
 | `summary`   | 否     | 摘要（仅掘金）                                                       |
 | `publishAt` | 否     | 定时发布时间                                                         |
-| `draft`     | 否     | 是否仅保存为草稿（仅 `bjh` 支持）                                    |
+| `draft`     | 否     | 是否仅保存为草稿（`tt` 和 `bjh` 支持，不能同时传 `publishAt`）                                    |
 | `show`      | 否     | 是否显示底层浏览器窗口                                               |
 
-头条示例：`{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx"}`。头条不支持掘金元数据、定时或草稿选项；文章将公开发布，账号的默认草稿设置仅适用于视频。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
+头条存草稿示例 `{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx","title":"最终标题","noCover":true,"draft":true}`。每次调用指定一个账号，默认公开发布。`publishAt` 使用本地定时任务。草稿未核验时先到平台核对，避免重复提交。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
 
 ## 登录说明
 

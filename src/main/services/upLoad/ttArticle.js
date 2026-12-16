@@ -1,3 +1,6 @@
+import fs from "fs";
+import { TT_STATEMENTS, validateWordTarget } from "../../../shared/wordArticle.js";
+import { configureToutiao, setToutiaoCover } from "./wordControls.js";
 import { validateToutiaoArticleFile } from "../toutiaoArticleFile.js";
 import { createArticleListReader, newSubmittedArticle } from "./ttArticleReceipt.js";
 import maybeClosePublishWindow from "./closeWindow.js";
@@ -22,8 +25,10 @@ function readEditor(requireImported, allowEmptyTitle = false) {
   if (requireImported && ((!allowEmptyTitle && !title) || !hasBody || visible(document.querySelector('.doc-import-panel')))) return false;
   // 混排标题的平台计数不等于 JS 字符数。只取标题区域本身显示的 N / 30。
   const titleRegion = titleField.closest('.editor-title').parentElement;
-  const counter = titleRegion.innerText.match(/(?:^|\s)(\d+)\s*\/\s*30(?:\s|$)/);
-  return { title, bodyTitle, hasBody, length: counter ? Number(counter[1]) : Array.from(title).length };
+  const counter = titleRegion.innerText.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*\/\s*30(?:\s|$)/);
+  const fallbackLength = [...title].reduce((length, character) =>
+    length + (/^[A-Za-z0-9]$/.test(character) ? 0.5 : 1), 0);
+  return { title, bodyTitle, hasBody, length: counter ? Number(counter[1]) : fallbackLength };
 }
 
 async function waitForAction(page, text) {
@@ -112,7 +117,14 @@ async function openImportPanel(page) {
 async function importToutiaoDocument(page, data) {
   const doc = validateToutiaoArticleFile(data.data && data.data.articleFilePath);
   if (!doc.ok) throw new Error(doc.message);
-  if (data.publishToDraft || data.publishMode === 'draft') throw new Error('头条文章不支持仅存草稿，未提交');
+  const { articleOptions, title: requested } = data.data;
+  const finalTitle = String(requested || "").trim();
+  if (articleOptions) {
+    validateWordTarget("头条", !finalTitle && /\.(txt|pdf)$/i.test(doc.filePath) ? "待识别" : finalTitle, articleOptions);
+    for (const image of articleOptions.covers) {
+      if (!fs.existsSync(image)) throw new Error("头条封面文件不存在");
+    }
+  }
   let stage = '等待文章编辑器';
   let importedTitle = '';
   let checkDraft = false;
@@ -126,9 +138,39 @@ async function importToutiaoDocument(page, data) {
     stage = '上传并解析文档';
     checkDraft = true;
     await input.uploadFile(doc.filePath);
-    const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true, doc.filePath.toLowerCase().endsWith('.docx'));
+    const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true, Boolean(finalTitle) || doc.filePath.toLowerCase().endsWith('.docx'));
     let {title, bodyTitle, length} = await parsed.jsonValue();
-    if (!title && doc.filePath.toLowerCase().endsWith('.docx')) {
+    if (finalTitle) {
+      stage = "覆盖并核对头条标题";
+      // 先监听本次编辑后的新回执，不能复用上传 Word 时已经存在的「草稿已保存」。
+      await page.evaluate(value => {
+        const field = document.querySelector('.editor-title textarea');
+        const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
+        if (!field || !footer) throw new Error('未找到标题或草稿状态栏');
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        const write = text => {
+          set.call(field, text);
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          field.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        field.focus();
+        write('');
+        const observer = new MutationObserver(() => {
+          const text = footer.innerText.trim();
+          if (field.value.trim() !== value) return;
+          if (/保存失败/.test(text)) footer.dataset.mmSave = 'failed';
+          else if (/草稿已保存/.test(text)) footer.dataset.mmSave = 'saved';
+          else delete footer.dataset.mmSave;
+        });
+        delete footer.dataset.mmSave;
+        observer.observe(footer, { childList: true, characterData: true, subtree: true });
+        write(value);
+        field.blur();
+      }, finalTitle);
+      const updated = await page.evaluate(readEditor, true, false);
+      if (!updated || updated.title !== finalTitle) throw new Error('头条标题回读不一致，已停止提交');
+      ({title, length} = updated);
+    } else if (!title && doc.filePath.toLowerCase().endsWith('.docx')) {
       if (bodyTitle) {
         const titleInput = await page.$('.editor-title textarea');
         if (titleInput) {
@@ -147,20 +189,33 @@ async function importToutiaoDocument(page, data) {
     importedTitle = title;
     stage = '校验导入标题';
     if (length > 30 || length < 2) {
-      const error = new Error(length > 30 ? `头条文章标题为 ${length} 字，超过 30 字限制。请修改 Word 标题后重新导入，尚未发布。` : '头条文章标题至少需要 2 个字，尚未发布');
+      const error = new Error(length > 30 ? `头条文章标题为 ${length} 字，超过 30 字限制。请修改发布页标题，尚未发布。` : '头条文章标题至少需要 2 个字，尚未发布');
       throw error;
+    }
+    if (articleOptions) {
+      stage = "设置头条封面";
+      await setToutiaoCover(page, articleOptions);
+      stage = "设置头条作品声明与同步选项";
+      await configureToutiao(page, articleOptions, TT_STATEMENTS);
     }
     // Word 解析完成后，内嵌图片、默认封面和自动存稿仍可能未就绪。
     // 此时点预览会被表单校验留在编辑页。等编辑器页脚的保存回执，而不是固定延时。
     stage = '等待头条自动保存草稿';
-    const saveState = await page.waitForFunction(() => {
+    const saveState = await page.waitForFunction(expected => {
+      if (expected) {
+        const field = document.querySelector('.editor-title textarea');
+        const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
+        if (!field || field.value.trim() !== expected) throw new Error('保存时标题已变化，已停止提交');
+        if (footer?.dataset.mmSave === 'failed') return '保存失败';
+        return footer?.dataset.mmSave === 'saved' && footer.innerText.includes('草稿已保存') ? '草稿已保存' : false;
+      }
       for (const el of document.querySelectorAll('span,div,[role=alert]')) {
         if (!el.getClientRects().length || el.closest('[contenteditable],article') || getComputedStyle(el).visibility === 'hidden') continue;
         const text = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
         if (text === '草稿已保存' || /^(?:草稿)?保存失败[！!。]?$/.test(text)) return text;
       }
       return false;
-    }, {timeout: 60000, polling: 200});
+    }, {timeout: 60000, polling: 200}, finalTitle);
     if ((await saveState.jsonValue()) !== '草稿已保存') {
       throw new Error('Word 已导入，但头条提示「保存失败」。请在同一账号的头条创作中心核对草稿，未提交发布');
     }
@@ -169,33 +224,43 @@ async function importToutiaoDocument(page, data) {
     const hint = checkDraft ? '请在该账号的头条号草稿箱检查自动保存的草稿，处理后从空白编辑器重新导入。' : '';
     const failure = new Error(`${stage}：${error.message || error} ${hint}`.trim());
     failure.title = importedTitle;
+    failure.unverified = stage === '等待头条自动保存草稿' && error.name === 'TimeoutError';
     throw failure;
   }
 }
 
 export default async function publishToutiaoArticle(page, data, window, event) {
+  const draft = data.publishToDraft || data.publishMode === 'draft';
   let title = '';
   let receipt, reader, baseline, submittedAt;
   try {
     title = await importToutiaoDocument(page, data);
-    const feedback = '[role=status],[role=alert],.byte-message-content,[class*=success-message]';
-    const successFeedback = selector => Array.from(document.querySelectorAll(selector)).some(el =>
-      el.getClientRects().length && /^(文章)?(发布成功|提交成功)[！!。]?$/.test(el.innerText.trim()));
-    if (await page.evaluate(successFeedback, feedback)) throw new Error('检测到已有成功提示，无法区分本次回执，未确认发布');
-    // 先记下同名作品，后续列表核验只接受本次新增的文章。只读核验不可用时保留原回执契约。
-    try {
-      reader = createArticleListReader(window, title);
-      baseline = reader && await reader.snapshot();
-    } catch (_) {}
-    // 从首次预览点击起，任何跳转或超时都可能意味着平台已受理。
-    const confirm = await openArticlePreview(page, () => { submittedAt ??= Date.now(); });
-    if (await page.evaluate(successFeedback, feedback)) throw new Error('预览后已出现成功提示，跳过确认');
-    await confirm.evaluate(el => el.click());
-    await page.waitForFunction(successFeedback, { timeout: reader && baseline ? 6000 : 30000 }, feedback);
-    receipt = { status: true, message: '头条已提示文章提交成功' };
+    if (draft) {
+      receipt = { status: true, publishMode: 'draft', draftVerified: true,
+        outcome: 'draft_saved', message: '头条已确认保存文章草稿' };
+    } else {
+      const feedback = '[role=status],[role=alert],.byte-message-content,[class*=success-message]';
+      const successFeedback = selector => Array.from(document.querySelectorAll(selector)).some(el =>
+        el.getClientRects().length && /^(文章)?(发布成功|提交成功)[！!。]?$/.test(el.innerText.trim()));
+      if (await page.evaluate(successFeedback, feedback)) throw new Error('检测到已有成功提示，无法区分本次回执，未确认发布');
+      // 先记下同名作品，后续列表核验只接受本次新增的文章。只读核验不可用时保留原回执契约。
+      try {
+        reader = createArticleListReader(window, title);
+        baseline = reader && await reader.snapshot();
+      } catch (_) {}
+      // 从首次预览点击起，任何跳转或超时都可能意味着平台已受理。
+      const confirm = await openArticlePreview(page, () => { submittedAt ??= Date.now(); });
+      if (await page.evaluate(successFeedback, feedback)) throw new Error('预览后已出现成功提示，跳过确认');
+      await confirm.evaluate(el => el.click());
+      await page.waitForFunction(successFeedback, { timeout: reader && baseline ? 6000 : 30000 }, feedback);
+      receipt = { status: true, message: '头条已提示文章提交成功' };
+    }
   } catch (error) {
     title = title || error.title || '';
-    receipt = submittedAt
+    receipt = draft && error.unverified
+      ? { status: true, needsAttention: true, draftUnverified: true, draftVerified: false,
+          outcome: 'draft_unverified', message: '未收到最终标题的草稿保存回执，请到头条草稿箱核对，未公开发布' }
+      : submittedAt
       ? { status: true, publishAbnormal: true, needsAttention: true, outcome: 'publish_abnormal', message: `已点击预览，发布结果待核对（${error.message || error}）。请先查看头条作品管理；若未找到作品，再检查草稿箱。请勿直接重发。` }
       : { status: false, noRetry: true, message: String(error.message || error) };
   }

@@ -100,8 +100,8 @@ test('未取得回执时保留异常状态，不报告文章发布成功', async
   });
 });
 
-test('头条拒绝不受支持的文件、标题、封面、定时和草稿参数', async () => {
-  for (const field of ['title','content','cover','category','tags','summary','publishAt','draft']) {
+test('头条拒绝不受支持的文件及不合法参数', async () => {
+  for (const field of ['title','content','cover','category','tags','summary','publishAt']) {
     await assert.rejects(handlePublishArticle({...toutiao, [field]:true}), new RegExp(field));
   }
   for (const file of [undefined, 'old.doc', 'invalid.md']) {
@@ -175,4 +175,19 @@ test('百家号单字标题保留 CLI 参数错误语义', async () => {
       /参数错误:.*标题长度需在 2-64 字之间/
     );
   });
+});
+
+test('头条和百家号透传三图和独立声明并验证草稿', async () => {
+  const covers = ['一.png', '二.png', '三.png'];
+  for (const platform of ['tt','bjh']) {
+    const flags = platform === 'tt' ? ['--tt-statement','引用AI','--tt-sync-micro'] : ['--bjh-ai','--no-bjh-podcast'];
+    const expected = ['publish-article','-p',platform,'--phone',toutiao.phone,'-t','最终标题','--file',toutiao.file,
+      ...covers.flatMap(path => ['--cover',path]), ...flags, '--draft'];
+    await withFakeMatrixmedia(`require('assert').deepStrictEqual(process.argv.slice(2),${JSON.stringify(expected)});
+      console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,draftVerified:true}));`, async () => {
+      const args = { ...toutiao, platform, title:'最终标题', covers, draft:true,
+        ...(platform === 'tt' ? {ttStatements:['引用AI'],ttSyncMicro:true} : {bjhAi:true,bjhPodcast:false}) };
+      assert.equal(JSON.parse(await handlePublishArticle(args)).draftVerified,true);
+    });
+  }
 });

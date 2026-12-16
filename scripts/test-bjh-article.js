@@ -15,6 +15,7 @@ const {
   ARTICLE_FILE_EXTENSIONS,
   BJH_TITLE_MAX_LEN,
   BJH_TITLE_MIN_LEN,
+  countArticleTitleLength,
   INLINE_IMAGE_EXTENSIONS,
   escapeHtml,
   formatMarkdownImageInsert,
@@ -94,8 +95,13 @@ assert.ok(INLINE_IMAGE_EXTENSIONS.includes(".png"));
 assert.throws(() => validateBjhTitle(""), /请填写文章标题/);
 assert.throws(() => validateBjhTitle("   "), /请填写文章标题/);
 assert.throws(() => validateBjhTitle("字"), /2-64/);
-assert.throws(() => validateBjhTitle("a".repeat(BJH_TITLE_MAX_LEN + 1)), /2-64/);
-assert.strictEqual(validateBjhTitle("a".repeat(BJH_TITLE_MIN_LEN)), "aa");
+assert.throws(() => validateBjhTitle("a".repeat(BJH_TITLE_MAX_LEN * 2 + 1)), /2-64/);
+assert.strictEqual(validateBjhTitle("a".repeat(BJH_TITLE_MIN_LEN * 2)), "aaaa");
+assert.strictEqual(countArticleTitleLength("Triz3D模型热度榜：3D打印选品别只盯玩具，13类模型一站式找新品方向"), 32);
+assert.strictEqual(countArticleTitleLength("A1中，"), 3);
+assert.strictEqual(countArticleTitleLength("A"), 0.5);
+assert.throws(() => validateBjhTitle("a".repeat(129)), /当前 64\.5 字/);
+assert.strictEqual(validateBjhTitle("a".repeat(128)), "a".repeat(128));
 assert.strictEqual(
   validateBjhTitle(`  ${"字".repeat(BJH_TITLE_MAX_LEN)}  `).length,
   BJH_TITLE_MAX_LEN
