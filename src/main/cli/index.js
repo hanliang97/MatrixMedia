@@ -723,6 +723,9 @@ export async function runCliMain(argv = process.argv) {
 
     const resolvedArticleFile = v.file ? path.resolve(v.file) : "";
     const resolvedCover = v.cover ? path.resolve(v.cover) : "";
+    const articleOptions = v.articleOptions && {
+      ...v.articleOptions, covers: v.articleOptions.covers.map(file => path.resolve(file)),
+    };
     const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
     const publishMode = v.draft ? "draft" : "publish";
     if (v.platform === "头条") {
@@ -735,7 +738,7 @@ export async function runCliMain(argv = process.argv) {
       phone: v.phone,
       pt: v.platform,
     });
-    const title = v.platform === "头条" ? path.basename(resolvedArticleFile) : String(v.title).trim();
+    const title = String(v.title || "").trim() || path.basename(resolvedArticleFile);
     const category = String(v.category || "").trim();
     const tags = String(v.tags || "").trim();
     const summary = String(v.summary || "");
@@ -748,7 +751,8 @@ export async function runCliMain(argv = process.argv) {
       bookName: title,
       textType: "article",
       data: {
-        title,
+        title: v.title ? title : "",
+        articleOptions,
         content,
         articleFilePath: resolvedArticleFile,
         coverPath: resolvedCover,
@@ -781,6 +785,7 @@ export async function runCliMain(argv = process.argv) {
       bt: title,
       bq: tags,
       articleFilePath: resolvedArticleFile,
+      articleOptions,
       coverPath: resolvedCover,
       category,
       summary,
@@ -995,8 +1000,8 @@ export async function runCliMain(argv = process.argv) {
                     : "文章发布成功"
                   : "文章发布失败";
                 updateRecord(
-                  v.platform === "头条" ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
-                  (payload && payload.message) || defaultMsg, verified
+                  v.platform === "头条" || v.draft ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
+                  (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
                 );
                 finish(v.platform === "头条" ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {

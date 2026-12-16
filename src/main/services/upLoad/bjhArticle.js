@@ -1,3 +1,5 @@
+import { configureBjh } from "./wordControls.js";
+import { validateWordTarget } from "../../../shared/wordArticle.js";
 import fs from "fs";
 import path from "path";
 import maybeClosePublishWindow from "./closeWindow.js";
@@ -597,20 +599,21 @@ async function fillBjhArticleTitle(page, title) {
   }
 }
 
-async function openCoverUpload(page) {
-  const choose = await page.waitForFunction(function () {
+async function openCoverUpload(page, triple = false) {
+  const choose = await page.waitForFunction(function (three) {
     const cover = document.querySelector("#bjhNewsCover");
-    const single = cover && cover.querySelector('input[type="radio"][value="one"]');
-    if (!single) return false;
-    if (!single.checked) {
-      single.click();
+    const radio = cover && Array.from(cover.querySelectorAll('input[type="radio"]')).find(el =>
+      el.value === (three ? "three" : "one") || el.closest("label")?.innerText.trim() === (three ? "三图" : "单图"));
+    if (!radio) return false;
+    if (!radio.checked) {
+      radio.click();
       return false;
     }
     return Array.from(cover.querySelectorAll("div, span, button")).find(function (el) {
       return !el.childElementCount && el.textContent.trim() === "选择封面" && el.offsetWidth > 0;
     });
-  }, { timeout: 15000 }).catch(function (error) {
-    if (error.name === "TimeoutError") throw new Error("未找到百家号单图「选择封面」入口");
+  }, { timeout: 15000 }, triple).catch(function (error) {
+    if (error.name === "TimeoutError") throw new Error("未找到百家号「选择封面」入口");
     throw error;
   });
   await choose.asElement().click();
@@ -630,6 +633,102 @@ async function openCoverUpload(page) {
     throw error;
   });
   return input.asElement();
+}
+
+// selectedItem 只表示正在裁剪的图片。实际勾选顺序取自右上角的蓝色编号。
+function checkThreeCovers(selector, expected, requested, confirm) {
+  const root = Array.from(document.querySelectorAll(selector)).find(el => el.offsetWidth && el.offsetHeight);
+  if (!root) throw new Error('封面弹窗在确认前关闭');
+  const items = Array.from(root.querySelectorAll('[class*="-imgItem"]')).map(item => {
+    const area = item.querySelector('[class*="-hotArea"]');
+    const number = Number(area?.querySelector('[class*="-checkbox"] span')?.textContent.trim());
+    return { area, number, src: item.querySelector('img')?.src };
+  });
+  const active = items.filter(item => item.number > 0).sort((a, b) => a.number - b.number);
+  const extra = active.find(item => !expected.includes(item.src));
+  const missing = items.find(item => item.src === expected[expected.length - 1] && !item.number);
+  const change = extra || missing;
+  if (change) {
+    // 等待页面回写期间不能再次点击同一张，否则会反向取消勾选。
+    if (confirm || !change.area || requested.includes(change.src)) return false;
+    change.area.click();
+    return { clicked: change.src };
+  }
+  if (active.length !== expected.length || active.some((item, i) =>
+    item.number !== i + 1 || item.src !== expected[i])) return false;
+  const previews = Array.from(root.querySelectorAll('[class*="-coverItem"] img'));
+  if (previews.length !== expected.length || previews.some((img, i) =>
+    !img.complete || !img.naturalWidth || img.src !== expected[i])) return false;
+  const button = Array.from(root.querySelectorAll('button')).find(el => el.offsetWidth &&
+    el.innerText.replace(/\s+/g, '').replace('（', '(').replace('）', ')') === `确定(${expected.length})`);
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
+    button.classList.contains('cheetah-btn-loading') || root.querySelector('.cheetah-spin-spinning')) return false;
+  if (confirm) button.click();
+  return { ready: true };
+}
+
+// 三图在同一弹窗内按顺序逐张上传，排除预选正文图片，避免异步上传打乱顺序。
+export async function uploadThreeCovers(page, covers) {
+  await openCoverUpload(page, true);
+  const selected = [];
+  let step = '';
+  try {
+    for (const file of covers) {
+      const label = `第 ${selected.length + 1} 张封面`;
+      step = `${label}等待本地上传缩略图`;
+      const panel = await page.waitForSelector(COVER_PANEL, { visible: true, timeout: 15000 });
+      const previous = await panel.evaluate(root => Array.from(root.querySelectorAll('[class*="-imgItem"] img'), img => img.src));
+      const input = await panel.evaluateHandle(root => {
+        const upload = Array.from(root.querySelectorAll('.cheetah-upload-select')).find(el => /^(点击)?本地上传/.test(el.innerText.trim()));
+        return upload?.querySelector('input[type=file]:not(:disabled)');
+      });
+      if (!input.asElement()) throw new Error('未找到三图封面的本地上传入口');
+      await input.asElement().uploadFile(file);
+      const src = await page.waitForFunction((selector, before) => {
+        const root = document.querySelector(selector);
+        if (!root) throw new Error('封面弹窗在上传时关闭');
+        const error = root.querySelector('.error-msg, [role="alert"], .cheetah-upload-list-item-error');
+        if (error?.offsetWidth && error.innerText.trim()) throw new Error(error.innerText.trim());
+        const image = Array.from(root.querySelectorAll('[class*="-imgItem"] img')).find(img =>
+          img.src && !before.includes(img.src) && img.complete && img.naturalWidth);
+        return image && image.src;
+      }, { timeout: 30000 }, COVER_PANEL, previous);
+      selected.push(await src.jsonValue());
+      step = `${label}核对选中编号和预览顺序`;
+      const requested = [];
+      const deadline = Date.now() + 15000;
+      while (true) {
+        const state = await page.evaluate(checkThreeCovers, COVER_PANEL, selected, requested, false);
+        if (state.ready) break;
+        if (state.clicked) requested.push(state.clicked);
+        if (Date.now() >= deadline) throw new Error('选中状态或预览与所选图片不一致');
+        await page.waitForTimeout(200);
+      }
+    }
+    step = '等待三张封面裁剪完成';
+    const deadline = Date.now() + 30000;
+    let confirmed = false;
+    let readySince = Date.now();
+    while (Date.now() < deadline) {
+      const toast = await readCheetahMessageToast(page);
+      if (toast.found && /封面裁剪处理中/.test(toast.text)) {
+        confirmed = false;
+        readySince = Date.now();
+      } else if (toast.found && (toast.iconLabel === 'close-circle' || /上传失败|图片格式错误|尺寸不符/.test(toast.text))) {
+        throw new Error(toast.text);
+      } else if (!confirmed && Date.now() - readySince >= 900) {
+        const state = await page.evaluate(checkThreeCovers, COVER_PANEL, selected, [], true);
+        confirmed = Boolean(state.ready);
+        if (confirmed) step = '等待三张封面回显';
+      } else if (confirmed && await page.evaluate(selector => !document.querySelector(selector)?.offsetWidth &&
+        Array.from(document.querySelectorAll('#bjhNewsCover img')).filter(img => img.offsetWidth && img.complete && img.naturalWidth).length === 3,
+      COVER_PANEL)) return;
+      await page.waitForTimeout(250);
+    }
+    throw new Error('超时');
+  } catch (error) {
+    throw new Error(`${step}：${error.name === 'TimeoutError' ? '超时' : getErrorMessage(error)}`);
+  }
 }
 
 export async function uploadArticleCover(page, coverPath) {
@@ -783,6 +882,9 @@ export default async function (page, data, window, event) {
     publishStage = "校验标题与素材";
     const title = validateBjhTitle(getBjhArticleTitle(data));
     const coverPath = validateCoverPath(getBjhArticleCoverPath(data));
+    const options = data.data && data.data.articleOptions;
+    if (options) validateWordTarget("百家号", title, options);
+    const covers = options ? options.covers.map(validateCoverPath) : [coverPath];
     const plan = resolveBjhArticlePlan(data);
 
     publishStage = "等待编辑器就绪";
@@ -819,7 +921,12 @@ export default async function (page, data, window, event) {
     await fillBjhArticleTitle(page, title);
 
     publishStage = "上传封面";
-    await uploadArticleCover(page, coverPath);
+    if (covers.length === 3) await uploadThreeCovers(page, covers);
+    else await uploadArticleCover(page, coverPath);
+    if (options) {
+      publishStage = "设置创作声明和播客";
+      await configureBjh(page, options);
+    }
 
     publishStage = isDraftMode ? "点击存草稿" : "点击发布";
     const urlBefore = readPageUrl(page);
@@ -879,7 +986,7 @@ export default async function (page, data, window, event) {
       event,
       message: `百家号文章${isDraftMode ? "存草稿" : "发布"}失败：${publishStage} - ${detail}`,
       extraPayload:
-        publishStage === "校验标题与素材" || publishStage === "上传封面" ? { noRetry: true } : {},
+        ["校验标题与素材", "上传封面", "设置创作声明和播客"].includes(publishStage) ? { noRetry: true } : {},
     });
   }
 }

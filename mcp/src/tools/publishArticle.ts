@@ -35,7 +35,7 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金、百家号文章或导入头条 Word 文章。头条从文档导入标题和正文，标题最多 30 字；将自动预览并确认公开发布，账号的默认草稿设置仅适用于视频。',
+  description: '发布掘金、百家号文章或导入头条 Word 文章。头条和百家号 DOCX 默认用文件名作标题，可指定标题，支持存草稿和本地定时，默认公开发布。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -50,7 +50,7 @@ export const publishArticleTool: Tool = {
       },
       title: {
         type: 'string',
-        description: '文章标题（百家号要求 2-64 字）。',
+        description: '文章标题，头条 2～30 字，百家号 2～64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）。DOCX 默认取文件名。',
       },
       content: {
         type: 'string',
@@ -62,8 +62,15 @@ export const publishArticleTool: Tool = {
       },
       cover: {
         type: 'string',
-        description: '本地封面图片路径，百家号文章必填。',
+        description: '本地单图封面路径。百家号必须提供 cover 或 covers。',
       },
+      covers: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3, description: '按顺序指定三张封面，和 cover 互斥。' },
+      noCover: { type: 'boolean', description: '仅头条无封面。' },
+      ttStatements: { type: 'array', items: { type: 'string' }, description: '头条作品声明文案数组，例如引用AI。' },
+      ttFirst: { type: 'boolean', description: '声明头条首发，须符合 72 小时独家要求。' },
+      ttSyncMicro: { type: 'boolean', description: '同步发布微头条。' },
+      bjhAi: { type: 'boolean', description: '百家号声明采用 AI 生成内容。' },
+      bjhPodcast: { type: 'boolean', description: '百家号自动生成播客。' },
       category: {
         type: 'string',
         description: '可选文章分类（仅掘金）。',
@@ -82,7 +89,7 @@ export const publishArticleTool: Tool = {
       },
       draft: {
         type: 'boolean',
-        description: '是否保存为草稿（仅 bjh 支持）。',
+        description: '是否保存为草稿（tt / bjh）。',
       },
       show: {
         type: 'boolean',
@@ -116,12 +123,26 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const content = getNonEmptyString(args.content);
   const file = getNonEmptyString(args.file);
   const cover = getNonEmptyString(args.cover);
-  if (platform !== 'tt' && title === null) throw new Error('title must be non-empty string');
-  if (platform === 'bjh' && cover === null) {
+  const covers = args.covers;
+  if (covers !== undefined && (!Array.isArray(covers) || covers.length !== 3 || covers.some(item => !getNonEmptyString(item)) || cover || platform === 'juejin')) {
+    throw new Error('covers 必须是三张图片，不能与 cover 一起使用');
+  }
+  if (args.noCover && (covers || cover)) throw new Error('noCover 与封面图片冲突');
+  if (platform !== 'tt' && ['noCover', 'ttFirst', 'ttStatements', 'ttSyncMicro'].some(key => args[key] !== undefined)) throw new Error('仅头条支持头条专属参数');
+  if (platform !== 'bjh' && (args.bjhAi !== undefined || args.bjhPodcast !== undefined)) throw new Error('仅百家号支持百家号专属参数');
+  if (args.ttStatements !== undefined && (!Array.isArray(args.ttStatements) || args.ttStatements.some(item => !getNonEmptyString(item)))) throw new Error('ttStatements 必须是声明数组');
+  for (const key of ['title', 'cover', 'publishAt']) {
+    if (args[key] != null && !getNonEmptyString(args[key])) throw new Error(`${key} must be a non-empty string`);
+  }
+  for (const key of ['draft', 'ttFirst', 'ttSyncMicro', 'noCover', 'bjhAi', 'bjhPodcast']) {
+    if (args[key] != null && typeof args[key] !== 'boolean') throw new Error(`${key} must be boolean`);
+  }
+  if (platform !== 'tt' && !(platform === 'bjh' && file && /\.docx$/i.test(file)) && title === null) throw new Error('title must be non-empty string');
+  if (platform === 'bjh' && cover === null && !covers) {
     throw new Error('cover must be a non-empty local image path for bjh articles');
   }
   if (args.platform === 'tt') {
-    for (const key of ['title', 'content', 'cover', 'category', 'tags', 'summary', 'publishAt', 'draft']) {
+    for (const key of ['content', 'category', 'tags', 'summary']) {
       if (args[key] != null) throw new Error(`头条文档导入不接受 ${key}`);
     }
     if (file === null || !/\.(docx|pdf|txt)$/i.test(file)) throw new Error('头条 file 必须是 .docx、.pdf 或 .txt');
@@ -153,6 +174,13 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     ...(content !== null ? ['--content', content] : []),
     ...(file !== null ? ['--file', file] : []),
     ...(cover !== null ? ['--cover', cover] : []),
+    ...(Array.isArray(covers) ? covers.flatMap(image => ['--cover', image]) : []),
+    ...(args.noCover ? ['--no-cover'] : []),
+    ...(Array.isArray(args.ttStatements) ? args.ttStatements.flatMap(item => ['--tt-statement', item]) : []),
+    ...(args.ttFirst ? ['--tt-first'] : []),
+    ...(args.ttSyncMicro ? ['--tt-sync-micro'] : []),
+    ...(args.bjhAi ? ['--bjh-ai'] : []),
+    ...(typeof args.bjhPodcast === 'boolean' ? [args.bjhPodcast ? '--bjh-podcast' : '--no-bjh-podcast'] : []),
     ...(category !== null ? ['--category', category] : []),
     ...(tags !== null ? ['--tags', tags] : []),
     ...(summary !== null ? ['--summary', summary] : []),

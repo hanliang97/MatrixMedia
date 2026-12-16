@@ -2,6 +2,7 @@
   <div>
     <el-dialog
       title="填写文章内容"
+      top="4vh"
       :close-on-click-modal="false"
       :visible.sync="metaVisible"
       :close-on-press-escape="false"
@@ -9,15 +10,18 @@
       @close="handleMetaClose"
     >
       <el-form label-width="96px" class="meta-form">
-        <el-form-item label="发布平台">
+        <el-form-item label="文章类型">
           <el-radio-group v-model="articlePlatform" @change="onArticlePlatformChange">
-            <el-radio-button label="百家号">百家号文章</el-radio-button>
+            <el-radio-button label="Word">头条号 / 百家号 · Word</el-radio-button>
             <el-radio-button label="掘金">掘金 Markdown</el-radio-button>
-            <el-radio-button label="头条">头条 Word 导入</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-alert v-if="articlePlatform === '头条'" type="info" :closable="false" title="选择 .docx / .pdf / .txt 导入；头条会自动填入标题和正文，标题最多 30 字。" />
-        <el-form-item v-if="articlePlatform !== '头条'" label="文章标题">
+        <el-form-item v-if="isWord" label="文章文档" required>
+          <el-button size="small" @click="selectArticleFile">{{ articleFilePath ? '更换文档' : '选择 DOCX 文档' }}</el-button>
+          <span class="file-name">{{ articleFileName }}</span>
+          <p class="form-tip">正文和插图从 .docx 导入。更换文档会用新文件名重填标题。头条号限 15 MB。</p>
+        </el-form-item>
+        <el-form-item label="文章标题" required>
           <div class="ai-field-row">
             <el-input v-model="form.title" placeholder="请输入文章标题" />
             <ai-generate-button
@@ -27,15 +31,16 @@
               @generated="onAiTitle"
             />
           </div>
+          <p v-if="isWord" class="form-tip">当前 {{ titleLength }} 字（英文和数字按 0.5 字计）· 头条号 2～30 字，百家号 2～64 字。两个平台均使用此标题。</p>
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="正文">
+        <el-form-item v-if="!isWord" label="正文">
           <div class="ai-field-row">
             <el-input
               ref="contentInput"
               v-model="form.content"
               type="textarea"
               :rows="8"
-              placeholder="请输入正文（百家号仅按段落与本地插图 ![图片](路径) 解析，不渲染 Markdown 语法），或选择 .md/.txt/.docx/.pdf 文件"
+              placeholder="请输入 Markdown 正文，或选择 .md / .txt 文件"
             />
             <ai-generate-button
               :active="metaVisible"
@@ -50,34 +55,48 @@
             >
           </div>
         </el-form-item>
-        <el-form-item label="文章文件">
-          <el-button size="mini" @click="selectArticleFile"
-            >{{ articlePlatform === '头条' ? '选择 .docx/.pdf/.txt 文档' : articlePlatform === '百家号' ? '选择 .md/.txt/.docx/.pdf 文件' : '选择 .md/.txt 文件' }}</el-button>
-          <span v-if="articleFilePath" class="file-name">{{
-            articleFileName
-          }}</span>
-          <el-button
-            v-if="articleFilePath"
-            type="text"
-            size="mini"
-            style="margin-left: 8px"
-            @click="articleFilePath = ''"
-            >清除</el-button
-          >
-          <p v-if="articlePlatform === '百家号'" class="form-tip">
-            百家号支持 .docx/.pdf 文档导入、本地插图（![图片](本地路径)）及存草稿；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法；同时填写正文与文件时优先使用正文框内容。
-          </p>
-        </el-form-item>
-        <el-form-item
-          v-if="articlePlatform !== '头条'"
-          label="封面图片"
-          :required="articlePlatform === '百家号'"
-        >
-          <el-button size="mini" @click="selectCoverImage"
-            >选择封面图片</el-button
-          >
-          <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
-        </el-form-item>
+        <template v-if="isWord">
+          <el-form-item label="文章封面">
+            <el-radio-group v-model="word.coverMode">
+              <el-radio label="single">单图</el-radio>
+              <el-radio label="triple">三图</el-radio>
+            </el-radio-group>
+            <el-checkbox v-model="word.noTtCover" class="no-cover">无封面 <small>仅头条号</small></el-checkbox>
+            <div v-for="i in (word.coverMode === 'triple' ? 3 : 1)" :key="i" class="cover-row">
+              <el-button size="mini" @click="chooseWordCover(i - 1)">选择封面{{ i }}</el-button>
+              <span class="file-name" :title="word.covers[i-1]">{{ fileBaseName(word.covers[i-1]) }}</span>
+              <el-button v-if="word.covers[i-1]" type="text" @click="$set(word.covers, i-1, '')">移除</el-button>
+            </div>
+            <p class="form-tip">{{ word.noTtCover ? '只发头条号可留空。选择百家号时，以上封面仅用于百家号。' : '两个平台按相同顺序使用封面，建议 JPG / PNG。' }}</p>
+          </el-form-item>
+          <el-form-item label="作品声明">
+            <el-checkbox-group v-model="word.statements" class="statements">
+              <el-checkbox v-for="item in statements" :key="item" :label="item" />
+            </el-checkbox-group>
+            <p class="form-tip">仅头条号生效，引用 AI 和百家号的 AI 声明分别设置。</p>
+          </el-form-item>
+          <el-form-item label="头条号设置">
+            <el-checkbox v-model="word.syncMicro">同时发布微头条</el-checkbox>
+            <el-checkbox v-model="word.first">声明头条首发</el-checkbox>
+            <p class="form-tip">仅头条号生效。首发须原创且 72 小时内仅在头条发布，不能与百家号同发。</p>
+          </el-form-item>
+          <el-form-item label="百家号设置">
+            <el-checkbox v-model="word.podcast">自动生成播客</el-checkbox>
+            <el-checkbox v-model="word.bjhAi">采用 AI 生成内容</el-checkbox>
+            <p class="form-tip">仅百家号生效。下一步可同时勾选两平台的账号。</p>
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item label="文章文件">
+            <el-button size="mini" @click="selectArticleFile">选择 .md/.txt 文件</el-button>
+            <span class="file-name">{{ articleFileName }}</span>
+            <el-button v-if="articleFilePath" type="text" @click="articleFilePath = ''">清除</el-button>
+          </el-form-item>
+          <el-form-item label="封面图片">
+            <el-button size="mini" @click="selectCoverImage">选择封面图片</el-button>
+            <span class="file-name">{{ coverFileName }}</span>
+          </el-form-item>
+        </template>
         <el-form-item v-if="articlePlatform === '掘金'" label="分类">
           <el-input v-model="form.category" placeholder="默认 前端" />
         </el-form-item>
@@ -109,23 +128,14 @@
             placeholder="选填"
           />
         </el-form-item>
-        <el-form-item v-if="articlePlatform === '百家号'" label="保存模式">
-          <el-switch
-            v-model="saveAsDraft"
-            active-text="存草稿（仅百家号）"
-            inactive-text="立即发布"
-            @change="onDraftSwitchChange"
-          />
+        <el-form-item label="发布方式">
+          <el-radio-group v-model="delivery">
+            <el-radio label="publish">立即发布</el-radio>
+            <el-radio v-if="isWord" label="draft">存草稿</el-radio>
+            <el-radio label="schedule">定时发布</el-radio>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="articlePlatform !== '头条'" label="定时发布">
-          <el-switch
-            v-model="scheduledPublish"
-            active-text="定时"
-            inactive-text="立即"
-            @change="onScheduleSwitchChange"
-          />
-        </el-form-item>
-        <el-form-item v-if="scheduledPublish && articlePlatform !== '头条'" label="发布时间">
+        <el-form-item v-if="scheduledPublish" label="发布时间">
           <el-date-picker
             v-model="publishAt"
             type="datetime"
@@ -146,6 +156,7 @@
 
     <el-dialog
       title="选择文章发布账号"
+      :show-close="!submitting"
       :close-on-click-modal="false"
       :visible.sync="platformVisible"
       :close-on-press-escape="false"
@@ -169,13 +180,14 @@
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">{{ articlePlatform }}账号选择</el-divider>
+      <el-divider content-position="left">{{ isWord ? "头条号 / 百家号" : "掘金" }}账号选择</el-divider>
 
       <el-tree
         v-if="treeData.length > 0"
         ref="tree"
         :data="treeData"
         node-key="id"
+        @check="rememberTargets"
         show-checkbox
         default-expand-all
         :props="defaultProps"
@@ -207,16 +219,14 @@
       </el-tree>
       <el-empty
         v-if="treeData.length === 0"
-        :description="`请先添加${articlePlatform}平台账号`"
+        :description="isWord ? '请先添加头条号或百家号账号' : '请先添加掘金账号'"
       />
 
       <div slot="footer" class="dialog-footer">
-        <el-alert v-if="articlePlatform === '头条'" type="warning" :closable="false"
-          title="头条文章将公开发布，账号的「默认发布到草稿」设置仅适用于视频。" />
-        <el-button @click="platformVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleBatchPublish">{{
-          articlePlatform === "头条" ? "确认公开发布" : saveAsDraft ? "存草稿" : "发布"
-        }}</el-button>
+        <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
+        <el-button :disabled="submitting" @click="goBack">上一步</el-button>
+        <el-button :disabled="submitting" @click="platformVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="handleBatchPublish">{{ scheduledPublish ? '创建定时任务' : saveAsDraft ? '确认存草稿' : '确认公开发布' }}</el-button>
       </div>
 
       <!-- 旧的 <webview> 登录弹窗已迁移到主进程的独立 BrowserWindow，
@@ -248,14 +258,15 @@ import {
 } from "@/utils/accountLoginFlag";
 import {
   formatMarkdownImageInsert,
+  countArticleTitleLength,
   hasDocumentContentConflict,
-  isDocumentImportFile,
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
   normalizeArticleMetadata,
   resolveArticleUploadUrl,
-  validateBjhTitle,
 } from "../../shared/articleContent.js";
+
+import { TT_STATEMENTS, wordTitle, newWordSettings, platformOptions, validateWordBatch } from "../../shared/wordArticle.js";
 
 function fileBaseName(p) {
   if (!p) return "";
@@ -286,7 +297,12 @@ export default {
       metaVisible: false,
       platformVisible: false,
       articleFilePath: "",
-      articlePlatform: "掘金",
+      articlePlatform: "Word",
+      editorCache: {},
+      word: newWordSettings(),
+      statements: TT_STATEMENTS,
+      checkedKeys: [],
+      submitting: false,
       coverPath: "",
       form: {
         title: "",
@@ -297,8 +313,7 @@ export default {
       tags: ["前端", "Electron"],
       thisShow: false,
       closeWindow: true,
-      saveAsDraft: false,
-      scheduledPublish: false,
+      delivery: "publish",
       publishAt: "",
       showLoginDialog: false,
       loginData: {},
@@ -312,6 +327,10 @@ export default {
     };
   },
   computed: {
+    isWord() { return this.articlePlatform === "Word"; },
+    titleLength() { return countArticleTitleLength(this.form.title); },
+    saveAsDraft() { return this.delivery === "draft"; },
+    scheduledPublish() { return this.delivery === "schedule"; },
     articleFileName() {
       return fileBaseName(this.articleFilePath);
     },
@@ -336,6 +355,18 @@ export default {
     }
   },
   methods: {
+    fileBaseName,
+    rememberTargets() {
+      this.checkedKeys = this.$refs.tree.getCheckedKeys(true);
+    },
+    goBack() {
+      this.metaVisible = true;
+      this.platformVisible = false;
+    },
+    async chooseWordCover(index) {
+      const path = await ipcRenderer.invoke("dialog:openImageFile");
+      if (path) this.$set(this.word.covers, index, path);
+    },
     accountDisplayLabel,
     /** AI 生成素材：文章文件名 + 已填的标题 / 正文 / 摘要 / 标签 */
     getAiContext() {
@@ -375,16 +406,26 @@ export default {
     openRepublish(payload = {}) {
       const sample = payload.sample || {};
       const state = buildArticleRepublishState(sample);
-      this.articlePlatform = isSupportedArticlePlatform(sample.pt) ? sample.pt : "掘金";
+      this.resetState();
+      this.articlePlatform = isSupportedArticlePlatform(sample.pt) && sample.pt !== "掘金" ? "Word" : "掘金";
+      const records = Array.isArray(payload.records) ? payload.records : [];
+      const options = records.map(r => r.articleOptions).filter(Boolean);
+      const shared = options.find(o => o.covers && o.covers.length) || sample.articleOptions;
+      this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
+        noTtCover: options.some(o => o.coverMode === "none") || sample.articleOptions?.coverMode === "none",
+        coverMode: shared?.coverMode === "triple" ? "triple" : "single",
+        covers: [...(shared?.covers || [state.coverPath]), "", "", ""].slice(0, 3),
+      });
       this.articleFilePath = state.articleFilePath;
       this.coverPath = state.coverPath;
       this.form = state.form;
+      if (this.isWord && !sample.articleOptions && this.form.title === fileBaseName(this.articleFilePath)) {
+        this.form.title = wordTitle(this.articleFilePath);
+      }
       this.tags = state.tags;
       this.thisShow = false;
       this.closeWindow = true;
-      this.saveAsDraft =
-        this.articlePlatform === "百家号" && (sample.publishMode === "draft" || sample.publishToDraft === true);
-      this.scheduledPublish = false;
+      this.delivery = this.isWord && (sample.publishMode === "draft" || sample.publishToDraft === true) ? "draft" : "publish";
       this.publishAt = "";
       this.republishContext = {
         records: Array.isArray(payload.records) ? payload.records : [],
@@ -400,6 +441,7 @@ export default {
           this.republishContext.failedTargets
         );
         if (this.$refs.tree) {
+          this.checkedKeys = checkedKeys;
           this.$refs.tree.setCheckedKeys(checkedKeys);
         }
       });
@@ -426,51 +468,27 @@ export default {
       }
     },
 
-    onDraftSwitchChange(val) {
-      if (val) {
-        this.scheduledPublish = false;
-        this.publishAt = "";
-      }
-    },
-
-    onScheduleSwitchChange(val) {
-      if (val) {
-        this.saveAsDraft = false;
-      }
-    },
-
     onArticlePlatformChange() {
-      this.articleFilePath = "";
-      if (this.articlePlatform !== "百家号") this.saveAsDraft = false;
-      if (this.articlePlatform === "头条") this.scheduledPublish = false;
-      this.loadAccounts();
+      const previous = this.isWord ? "掘金" : "Word";
+      this.editorCache[previous] = { file: this.articleFilePath, title: this.form.title, content: this.form.content, delivery: this.delivery, publishAt: this.publishAt };
+      const saved = this.editorCache[this.articlePlatform] || {};
+      this.articleFilePath = saved.file || "";
+      this.form.title = saved.title || "";
+      this.form.content = saved.content || "";
+      this.checkedKeys = [];
+      this.republishContext = null;
+      this.delivery = saved.delivery || "publish";
+      this.publishAt = saved.publishAt || "";
     },
     async selectArticleFile() {
-      const path = await ipcRenderer.invoke(this.articlePlatform === "头条" ? "dialog:openToutiaoArticleFile" : "dialog:openArticleFile");
+      const path = await ipcRenderer.invoke("dialog:openArticleFile", this.isWord ? "word" : "juejin");
       if (!path) return;
-      if (
-        this.articlePlatform === "百家号" && isDocumentImportFile(path) &&
-        String(this.form.content || "").trim()
-      ) {
-        try {
-          await this.$confirm(
-            "当前正文框已有内容，导入 .docx/.pdf 文档需清空正文框，是否清空并使用所选文档？",
-            "提示",
-            {
-              confirmButtonText: "清空并使用文档",
-              cancelButtonText: "取消",
-              type: "warning",
-            }
-          );
-          this.form.content = "";
-        } catch (_err) {
-          return;
-        }
-      }
+      if (this.isWord && !/\.docx$/i.test(path)) return this.$message.warning("请选择 .docx 文档");
       this.articleFilePath = path;
-      if (this.articlePlatform !== "头条" && (!this.form.title || !this.form.title.trim())) {
-        this.form.title = fileStem(path);
-      }
+      if (this.isWord) {
+        this.form.content = "";
+        this.form.title = wordTitle(path);
+      } else if (!this.form.title.trim()) this.form.title = fileStem(path);
     },
 
     async selectCoverImage() {
@@ -480,9 +498,10 @@ export default {
       }
     },
 
-    buildArticlePayload() {
-      const title = this.articlePlatform === "头条" ? this.articleFileName : this.form.title.trim();
-      const metadata = normalizeArticleMetadata(this.articlePlatform, {
+    buildArticlePayload(pt) {
+      const title = this.form.title.trim();
+      const articleOptions = this.isWord ? platformOptions(pt, this.word) : undefined;
+      const metadata = normalizeArticleMetadata(pt, {
         category: this.form.category,
         tags: formatTags(this.tags),
         summary: this.form.summary,
@@ -492,9 +511,10 @@ export default {
         textType: "article",
         data: {
           title,
-          content: this.articlePlatform === "头条" ? "" : this.form.content,
+          content: this.isWord ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
-          coverPath: this.articlePlatform === "头条" ? "" : this.coverPath,
+          coverPath: articleOptions ? articleOptions.covers[0] || "" : this.coverPath,
+          articleOptions,
           ...metadata,
         },
         textOtherName: title,
@@ -503,23 +523,10 @@ export default {
     },
 
     validateArticleMeta() {
-      if (this.articlePlatform === "头条") {
-        if (!this.articleFilePath) return "请选择头条文章文档";
-        if (this.scheduledPublish) return "头条 Word 文章暂不支持定时发布";
-        return "";
-      }
-      if (!this.form.title || !this.form.title.trim()) return "请填写文章标题";
-      if (this.articlePlatform === "百家号") {
-        if (!String(this.coverPath || "").trim()) {
-          return "百家号文章封面图片为必选，请选择封面图片";
-        }
-        try {
-          validateBjhTitle(this.form.title);
-        } catch (error) {
-          return error.message || String(error);
-        }
-      }
-      if ((!this.form.content || !this.form.content.trim()) && !this.articleFilePath) return "请填写正文或选择文章文件";
+      if (this.isWord && !/\.docx$/i.test(this.articleFilePath)) return "请选择 .docx 文档";
+      if (!this.form.title.trim()) return "请填写文章标题";
+      if (this.isWord && (this.titleLength < 2 || this.titleLength > 64)) return "文章标题须为 2～64 字";
+      if (!this.form.content.trim() && !this.articleFilePath) return "请填写正文或选择文章文件";
       return this.validatePublishAt();
     },
 
@@ -544,7 +551,7 @@ export default {
       this.platformVisible = true;
       this.$nextTick(() => {
         if (this.$refs.tree) {
-          this.$refs.tree.setCheckedKeys([]);
+          this.$refs.tree.setCheckedKeys(this.checkedKeys);
         }
       });
     },
@@ -563,7 +570,10 @@ export default {
 
     resetState() {
       this.articleFilePath = "";
-      this.articlePlatform = "掘金";
+      this.articlePlatform = "Word";
+      this.editorCache = {};
+      this.word = newWordSettings();
+      this.checkedKeys = [];
       this.coverPath = "";
       this.form = {
         title: "",
@@ -574,8 +584,7 @@ export default {
       this.tags = ["前端", "Electron"];
       this.thisShow = false;
       this.closeWindow = true;
-      this.saveAsDraft = false;
-      this.scheduledPublish = false;
+      this.delivery = "publish";
       this.publishAt = "";
       this.showLoginDialog = false;
       this.loginData = {};
@@ -593,6 +602,10 @@ export default {
       }
     },
 
+    acceptsPlatform(pt) {
+      return this.isWord ? ["头条", "百家号"].includes(pt) : pt === "掘金";
+    },
+
     formatAccountTree(rawTree) {
       return Object.keys(rawTree)
         .map((phone) => {
@@ -602,13 +615,13 @@ export default {
               (child) =>
                 child &&
                 child.meta &&
-                String(child.meta.pt || "").trim() === this.articlePlatform
+                this.acceptsPlatform(child.meta.pt)
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
               const flagName = accountLoginFlagNameOf(child.meta, child.meta.pt);
               return {
-                id: child.meta.id,
+                id: `${child.meta.pt}:${child.meta.id}`,
                 pt: child.meta.pt,
                 phone: child.meta.phone,
                 group: recordGroupOf(child.meta),
@@ -714,7 +727,7 @@ export default {
       const keys = [];
       (this.treeData || []).forEach((group) => {
         (group.children || []).forEach((child) => {
-          if (targetSet.has(this.republishTargetKey(child))) {
+          if (targetSet.has(this.republishTargetKey({ ...child, partition: buildAccountPartitionOf(child, child.pt) })) || targetSet.has(this.republishTargetKey(child))) {
             keys.push(child.id);
           }
         });
@@ -761,6 +774,7 @@ export default {
         content: article.data.content,
         articleFilePath: article.data.articleFilePath,
         coverPath: article.data.coverPath,
+        articleOptions: article.data.articleOptions,
         category: article.data.category,
         summary: article.data.summary,
         useragent: this.ptConfig[p.pt].useragent,
@@ -786,21 +800,28 @@ export default {
     },
 
     async handleBatchPublish() {
+      if (this.submitting) return;
+      this.submitting = true;
+      try {
+        await this.submitArticles();
+      } catch (error) {
+        this.$message.warning(error.message || String(error));
+      } finally {
+        this.submitting = false;
+      }
+    },
+    async submitArticles() {
       const error = this.validateArticleMeta();
       if (error) {
         this.$message.warning(error);
         return;
       }
-      if (this.saveAsDraft && this.scheduledPublish) {
-        this.$message.warning("存草稿与定时发布不能同时开启");
-        return;
-      }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
-      const platforms = checked.filter(
-        (item) => item.url && item.pt === this.articlePlatform
-      );
+      const targets = checked.filter(item => item.url && this.acceptsPlatform(item.pt));
+      // 同一账号可出现在多个分组中，一次操作每个实际分区只创建一个任务。
+      const platforms = Array.from(new Map(targets.map(item => [buildAccountPartitionOf(item, item.pt), item])).values());
       if (platforms.length === 0) {
-        this.$message.warning(`请选择${this.articlePlatform}账号`);
+        this.$message.warning("请选择发布账号");
         return;
       }
       if (this.saveAsDraft && platforms.some((p) => p.pt === "掘金")) {
@@ -813,7 +834,7 @@ export default {
         this.articleFilePath &&
         !isSupportedArticleFileExt("掘金", this.articleFilePath)
       ) {
-        this.$message.warning("掘金文章仅支持 .md / .txt 文件，.docx / .pdf 请仅选择百家号账号");
+        this.$message.warning("掘金文章仅支持 .md / .txt 文件");
         return;
       }
       if (
@@ -830,7 +851,13 @@ export default {
       }
 
       const publishMode = this.saveAsDraft ? "draft" : "publish";
-      const article = this.buildArticlePayload();
+      if (this.isWord) {
+        const pts = [...new Set(platforms.map(p => p.pt))];
+        validateWordBatch(pts, this.form.title, this.word);
+        const error = await ipcRenderer.invoke("article:checkWordFiles", this.articleFilePath,
+          pts.map(pt => ({ pt, ...platformOptions(pt, this.word) })));
+        if (error) throw new Error(error);
+      }
       const currentDate = moment().format("YYYY-MM-DD");
       const scheduledAtText = String(this.publishAt || "").trim();
       const scheduledAtMs = this.scheduledPublish
@@ -839,6 +866,7 @@ export default {
       const scheduledWritePromises = [];
 
       for (let p of platforms) {
+        const article = this.buildArticlePayload(p.pt);
         const partition = buildAccountPartitionOf(p, p.pt);
         const taskId = Date.now() + Math.random();
         const shouldShow = this.thisShow;
@@ -899,6 +927,7 @@ export default {
               content: article.data.content,
               articleFilePath: article.data.articleFilePath,
               coverPath: article.data.coverPath,
+              articleOptions: article.data.articleOptions,
               category: article.data.category,
               summary: article.data.summary,
               publishAttemptCount: oldAttempt + 1,
@@ -922,8 +951,10 @@ export default {
       }
 
       if (this.scheduledPublish) {
-        await Promise.all(scheduledWritePromises);
+        const results = await Promise.all(scheduledWritePromises);
         ipcRenderer.send("scheduledPublish:refresh");
+        const failed = results.filter(r => !r || !r.success).length;
+        if (failed) throw new Error(`有 ${failed} 个定时任务写入失败，请先核对发布历史`);
       }
       const successMessage = this.scheduledPublish
         ? `已创建 ${platforms.length} 个账号定时文章任务`
@@ -949,7 +980,16 @@ export default {
   flex: 1;
   min-width: 0;
 }
+.no-cover { margin-left: 28px; }
+.no-cover small { color: #757f90; }
+.cover-row { display: flex; align-items: center; gap: 6px; line-height: 30px; margin: 4px 0; }
+.statements { display: flex; flex-wrap: wrap; line-height: 26px; }
+.summary { color: #52627a; overflow-wrap: anywhere; }
+.meta-form .el-form-item { margin-bottom: 14px; }
 .meta-form {
+  max-height: calc(92vh - 200px);
+  overflow-y: auto;
+  padding-right: 6px;
   margin-bottom: 8px;
 }
 
@@ -964,7 +1004,7 @@ export default {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #909399;
+  color: #707b8b;
 }
 
 .article-form {

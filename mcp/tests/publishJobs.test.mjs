@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, chmod, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { createFakeMatrixMedia } from './fakeMatrixMedia.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -58,12 +59,8 @@ function startServer(env) {
 }
 
 async function fakeBin(dir, { sleepMs, exitCode = 0, stdout, stderr }) {
-  const bin = path.join(dir, 'fake-matrixmedia');
   const counter = path.join(dir, 'count.txt');
-  await writeFile(
-    bin,
-    `#!/usr/bin/env node
-const fs = require('fs');
+  const source = `const fs = require('fs');
 const c = ${JSON.stringify(counter)};
 fs.writeFileSync(c, String((fs.existsSync(c) ? Number(fs.readFileSync(c, 'utf8')) : 0) + 1));
 setTimeout(() => {
@@ -71,13 +68,10 @@ setTimeout(() => {
   ${stderr ? `console.error(${JSON.stringify(stderr)});` : ''}
   process.exit(${exitCode});
 }, ${sleepMs});
-`,
-    'utf8'
-  );
-  await chmod(bin, 0o755);
+`;
+  const bin = await createFakeMatrixMedia(dir, source);
   return { bin, counter };
 }
-
 const videoArgs = { platform: 'dy', phone: '13800138000', file: '/tmp/v.mp4', title: 'jobs' };
 
 test('slow publish returns a jobId, dedupes retries, and resolves via get_publish_status', async () => {

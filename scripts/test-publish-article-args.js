@@ -79,13 +79,13 @@ for (const option of ["--category", "--tags", "--summary"]) {
   fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--cover", "./cover.png", option, "测试"], "不支持掘金分类、标签或摘要");
 }
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "字", "--content", "正文"], "标题长度需在 2-64 字之间");
+assert.equal(ok(["-p", "bjh", "--phone", "13800138000", "-t", "a".repeat(128), "--content", "正文", "--cover", "cover.png"]).title, "a".repeat(128));
+fail(["-p", "bjh", "--phone", "13800138000", "-t", "a".repeat(129), "--content", "正文", "--cover", "cover.png"], "64.5");
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "封面图片为必选");
 
 fail(["-p", "dy", "--phone", "13800138000", "-t", "标题", "--content", "正文"], "未知平台");
 fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.doc"], "仅支持 .docx");
-fail(["-p", "tt", "--phone", "13800138000", "-t", "标题", "--file", "./article.docx"], "请勿传 --title");
 fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.docx", "--content", "正文"], "勿同时传 --content");
-fail(["-p", "tt", "--phone", "13800138000", "--file", "./article.docx", "--publish-at", "2027-01-01 10:00:00"], "暂不支持 CLI 定时发布");
 fail(["-p", "juejin", "--phone", "13800138000", "--content", "正文"], "缺少 --title");
 fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题"], "缺少 --content 或 --file");
 fail(["-p", "juejin", "-t", "标题", "--content", "正文"], "缺少 --phone 或完整 --partition");
@@ -98,5 +98,15 @@ fail(["-p", "juejin", "--phone", "13800138000", "-t", "标题", "-f", "./a.docx"
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "-f", "./a.doc", "--cover", "./cover.png"], "仅支持 .md、.txt、.docx 或 .pdf");
 fail(["-p", "bjh", "--phone", "13800138000", "-t", "标题", "--content", "正文", "--cover", "./cover.png", "--draft", "--publish-at", "2026-05-13 10:00:00"], "不能同时使用");
 
-fail(["-p", "tt", "--phone", "account", "-f", "article.docx", "--draft"], "不支持");
+const tt = ["-p", "tt", "--phone", "account", "--file", "./标题.第一版.docx"];
+assert.equal(ok(tt).title, "标题.第一版");
+assert.equal(ok([...tt, "-t", "最终标题", "--draft"]).title, "最终标题");
+assert.equal(ok([...tt, "--publish-at", "2028-01-01 10:00:00"]).publishAt, "2028-01-01 10:00:00");
+assert.equal(ok([...tt, "--no-cover", "--draft"]).articleOptions.coverMode, "none");
+assert.equal(ok([...tt, "--tt-sync-micro", "--tt-statement", "引用AI"]).articleOptions.syncMicro, true);
+assert.deepEqual(ok([...tt, "--cover", "1.png", "--cover", "2.png", "--cover", "3.png"]).articleOptions.covers, ["1.png","2.png","3.png"]);
+fail([...tt, "--bjh-ai"], "仅百家号");
+fail([...tt, "--cover", "1.png", "--cover", "2.png"], "1 或 3");
+fail([...tt, "--draft", "--publish-at", "2028-01-01 10:00:00"], "不能同时使用");
+fail([...tt, "-t", "长".repeat(31)], "30");
 console.log("test-publish-article-args passed");

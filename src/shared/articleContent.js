@@ -22,6 +22,16 @@ export const INLINE_IMAGE_EXTENSIONS = [
 export const BJH_TITLE_MIN_LEN = 2;
 export const BJH_TITLE_MAX_LEN = 64;
 
+// 头条号与百家号标题计数规则一致：ASCII 英文字母和数字按半字计算，
+// 其他 Unicode 字符（包括中文标点）按一字计算。
+export function countArticleTitleLength(title) {
+  let halfUnits = 0;
+  for (const character of String(title || "").trim()) {
+    halfUnits += /^[A-Za-z0-9]$/.test(character) ? 1 : 2;
+  }
+  return halfUnits / 2;
+}
+
 export function isSupportedArticlePlatform(platform) {
   return SUPPORTED_ARTICLE_PLATFORMS.includes(String(platform || "").trim());
 }
@@ -173,9 +183,10 @@ export function validateBjhTitle(title) {
   if (!trimmed) {
     throw new Error("请填写文章标题");
   }
-  if (trimmed.length < BJH_TITLE_MIN_LEN || trimmed.length > BJH_TITLE_MAX_LEN) {
+  const length = countArticleTitleLength(trimmed);
+  if (length < BJH_TITLE_MIN_LEN || length > BJH_TITLE_MAX_LEN) {
     throw new Error(
-      `百家号文章标题长度需在 ${BJH_TITLE_MIN_LEN}-${BJH_TITLE_MAX_LEN} 字之间（当前 ${trimmed.length} 字）`
+      `百家号文章标题长度需在 ${BJH_TITLE_MIN_LEN}-${BJH_TITLE_MAX_LEN} 字之间（当前 ${length} 字）`
     );
   }
   return trimmed;

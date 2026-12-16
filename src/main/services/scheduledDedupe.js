@@ -29,7 +29,7 @@ export function scheduledKey(record) {
     norm(record.pt),
     norm(record.partition),
     norm(record.phone),
-    norm(record.filePath),
+    norm(record.textType === "article" ? record.articleFilePath || record.filePath : record.filePath),
     norm(record.textType),
     norm(record.scheduledPublishAt),
   ].join("|");
