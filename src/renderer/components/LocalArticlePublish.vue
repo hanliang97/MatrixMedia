@@ -57,17 +57,31 @@
         </el-form-item>
         <template v-if="isWord">
           <el-form-item label="文章封面">
+            <div class="cover-platform-note">头条号封面：</div>
+            <el-radio-group v-model="word.ttCoverMode">
+              <el-radio label="auto">自动使用 Word 正文图片</el-radio>
+              <el-radio label="single">手动单图</el-radio>
+              <el-radio label="triple">手动三图</el-radio>
+            </el-radio-group>
+            <template v-if="word.ttCoverMode !== 'auto'">
+              <div v-for="i in (word.ttCoverMode === 'triple' ? 3 : 1)" :key="'tt-' + i" class="cover-row">
+                <el-button size="mini" @click="chooseWordCover(i - 1, '头条')">选择头条封面{{ i }}</el-button>
+                <span class="file-name" :title="word.ttCovers[i-1]">{{ fileBaseName(word.ttCovers[i-1]) }}</span>
+                <el-button v-if="word.ttCovers[i-1]" type="text" @click="$set(word.ttCovers, i-1, '')">移除</el-button>
+              </div>
+            </template>
+            <p class="form-tip">自动模式交由头条按 Word 正文图片处理（正文无图时也不要求手选）；手动模式使用这里选择的封面。</p>
+            <div class="cover-platform-note">百家号封面（仅百家号）：</div>
             <el-radio-group v-model="word.coverMode">
               <el-radio label="single">单图</el-radio>
               <el-radio label="triple">三图</el-radio>
             </el-radio-group>
-            <el-checkbox v-model="word.noTtCover" class="no-cover">无封面 <small>仅头条号</small></el-checkbox>
             <div v-for="i in (word.coverMode === 'triple' ? 3 : 1)" :key="i" class="cover-row">
-              <el-button size="mini" @click="chooseWordCover(i - 1)">选择封面{{ i }}</el-button>
+              <el-button size="mini" @click="chooseWordCover(i - 1)">选择百家号封面{{ i }}</el-button>
               <span class="file-name" :title="word.covers[i-1]">{{ fileBaseName(word.covers[i-1]) }}</span>
               <el-button v-if="word.covers[i-1]" type="text" @click="$set(word.covers, i-1, '')">移除</el-button>
             </div>
-            <p class="form-tip">{{ word.noTtCover ? '只发头条号可留空。选择百家号时，以上封面仅用于百家号。' : '两个平台按相同顺序使用封面，建议 JPG / PNG。' }}</p>
+            <p class="form-tip">百家号按这里选择的封面发布；两平台可以使用不同图片。</p>
           </el-form-item>
           <el-form-item label="作品声明">
             <el-checkbox-group v-model="word.statements" class="statements">
@@ -185,7 +199,7 @@
       <el-tree
         v-if="treeData.length > 0"
         ref="tree"
-        :data="treeData"
+        :data="accountTreeData"
         node-key="id"
         @check="rememberTargets"
         show-checkbox
@@ -214,6 +228,7 @@
               >
               <span v-else @click="reLogin(data)">❌重新登录</span>
             </span>
+            <span v-if="data.coverRequired" class="cover-required-hint">请选择百家号封面图片</span>
           </template>
         </span>
       </el-tree>
@@ -323,6 +338,7 @@ export default {
       defaultProps: {
         children: "children",
         label: "title",
+        disabled: "disabled",
       },
     };
   },
@@ -336,6 +352,22 @@ export default {
     },
     coverFileName() {
       return fileBaseName(this.coverPath);
+    },
+    bjhCoverCount() {
+      return this.word.coverMode === "triple" ? 3 : 1;
+    },
+    hasCompleteBjhCover() {
+      const covers = this.word.covers.slice(0, this.bjhCoverCount).map(path => String(path || "").trim());
+      return covers.every(Boolean) && new Set(covers).size === this.bjhCoverCount;
+    },
+    accountTreeData() {
+      return (this.treeData || []).map(group => ({
+        ...group,
+        children: (group.children || []).map(account => {
+          const coverRequired = this.isWord && account.pt === "百家号" && !this.hasCompleteBjhCover;
+          return { ...account, disabled: coverRequired, coverRequired };
+        }),
+      }));
     },
   },
   mounted() {
@@ -363,9 +395,17 @@ export default {
       this.metaVisible = true;
       this.platformVisible = false;
     },
-    async chooseWordCover(index) {
+    async chooseWordCover(index, pt = "百家号") {
       const path = await ipcRenderer.invoke("dialog:openImageFile");
-      if (path) this.$set(this.word.covers, index, path);
+      if (!path) return;
+      if (pt === "百家号") {
+        const inspection = await ipcRenderer.invoke("bjh:inspect-cover-image", path);
+        if (!inspection || !inspection.ok) {
+          this.$message.warning((inspection && inspection.error) || "无法检查百家号封面图片尺寸");
+          return;
+        }
+      }
+      this.$set(pt === "头条" ? this.word.ttCovers : this.word.covers, index, path);
     },
     accountDisplayLabel,
     /** AI 生成素材：文章文件名 + 已填的标题 / 正文 / 摘要 / 标签 */
@@ -410,11 +450,18 @@ export default {
       this.articlePlatform = isSupportedArticlePlatform(sample.pt) && sample.pt !== "掘金" ? "Word" : "掘金";
       const records = Array.isArray(payload.records) ? payload.records : [];
       const options = records.map(r => r.articleOptions).filter(Boolean);
-      const shared = options.find(o => o.covers && o.covers.length) || sample.articleOptions;
+      const optionFor = pt => {
+        const record = records.find(r => r.pt === pt && r.articleOptions);
+        if (record) return record.articleOptions;
+        return sample.pt === pt ? sample.articleOptions : null;
+      };
+      const ttOptions = optionFor("头条");
+      const bjhOptions = optionFor("百家号");
       this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
-        noTtCover: options.some(o => o.coverMode === "none") || sample.articleOptions?.coverMode === "none",
-        coverMode: shared?.coverMode === "triple" ? "triple" : "single",
-        covers: [...(shared?.covers || [state.coverPath]), "", "", ""].slice(0, 3),
+        ttCoverMode: ["single", "triple"].includes(ttOptions?.coverMode) ? ttOptions.coverMode : "auto",
+        ttCovers: [...(ttOptions?.covers || []), "", "", ""].slice(0, 3),
+        coverMode: bjhOptions?.coverMode === "triple" ? "triple" : "single",
+        covers: [...(bjhOptions?.covers?.length ? bjhOptions.covers : [state.coverPath]), "", "", ""].slice(0, 3),
       });
       this.articleFilePath = state.articleFilePath;
       this.coverPath = state.coverPath;
@@ -817,7 +864,11 @@ export default {
         return;
       }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
-      const targets = checked.filter(item => item.url && this.acceptsPlatform(item.pt));
+      if (this.isWord && !this.hasCompleteBjhCover && checked.some(item => item.url && item.pt === "百家号")) {
+        this.$message.warning("请选择百家号封面图片后再发布百家号");
+        return;
+      }
+      const targets = checked.filter(item => item.url && this.acceptsPlatform(item.pt) && !item.disabled);
       // 同一账号可出现在多个分组中，一次操作每个实际分区只创建一个任务。
       const platforms = Array.from(new Map(targets.map(item => [buildAccountPartitionOf(item, item.pt), item])).values());
       if (platforms.length === 0) {
@@ -980,8 +1031,8 @@ export default {
   flex: 1;
   min-width: 0;
 }
-.no-cover { margin-left: 28px; }
-.no-cover small { color: #757f90; }
+.cover-platform-note { color: #606266; font-size: 13px; margin: 6px 0; }
+.cover-required-hint { color: #e6a23c; font-size: 12px; margin-left: 8px; }
 .cover-row { display: flex; align-items: center; gap: 6px; line-height: 30px; margin: 4px 0; }
 .statements { display: flex; flex-wrap: wrap; line-height: 26px; }
 .summary { color: #52627a; overflow-wrap: anywhere; }
