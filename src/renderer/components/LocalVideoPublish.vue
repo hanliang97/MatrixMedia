@@ -291,7 +291,7 @@
           <el-input
             v-model="form.collection"
             clearable
-            placeholder="选填，输入已有合集完整名称（当前支持抖音、小红书，匹配不到或同名歧义时中止发布）"
+            placeholder="选填，输入已有合集完整名称（当前支持抖音、小红书、头条，匹配不到或同名歧义时中止发布）"
           />
         </el-form-item>
       </el-form>
@@ -2133,13 +2133,6 @@ export default {
         this.$message.warning(linkError);
         return;
       }
-      if (
-        isDraftMode &&
-        platforms.some((p) => String(p.pt || "").includes("头条"))
-      ) {
-        this.$message.warning("暂无头条草稿");
-        return;
-      }
       if (isDraftMode && this.scheduledPublish) {
         this.$message.warning("发布到草稿不支持定时发布，请关闭定时发布后再试");
         return;
@@ -2608,13 +2601,6 @@ export default {
         this.getPlatformVideoLinkType(row.id, row.pt) !== "none"
       )) {
         this.$message.warning("目录批量暂不支持抖音/快手商品挂载，请改用单视频发布，或明确选择「无」后重试");
-        return;
-      }
-      if (
-        isDraftMode &&
-        platforms.some((p) => String(p.pt || "").includes("头条"))
-      ) {
-        this.$message.warning("暂无头条草稿");
         return;
       }
       if (isDraftMode && this.scheduledPublish) {
