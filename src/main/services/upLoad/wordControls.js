@@ -236,7 +236,7 @@ async function waitToutiaoCoverPreview(page, mode, count, index, original) {
   error.name = 'TimeoutError';
   throw error;
 }
-async function uploadToutiaoCover(page, filePath) {
+async function uploadToutiaoCover(page, filePath, saveWatcher) {
   const drawer = '.mp-ic-img-drawer';
   const clickVisibleText = async (texts, timeout = 15000) => {
     const target = await page.waitForFunction((selector, labels) => {
@@ -315,10 +315,7 @@ async function uploadToutiaoCover(page, filePath) {
     return button || false;
   }, { timeout: 5000, polling: 200 }, drawer);
   // 标题可能已经先存过一次，不能拿它的回执证明新封面已保存。
-  await page.evaluate(() => {
-    const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
-    if (footer) delete footer.dataset.mmSave;
-  });
+  if (saveWatcher) await saveWatcher.evaluate(watcher => watcher.reset());
   const confirmButton = confirm.asElement();
   if (!confirmButton) throw new Error('未找到可点击的封面上传「确定」按钮');
   // 通过 Puppeteer 对页面中已确认可见、可用的按钮执行实际点击，确保触发平台组件的确认事件。
@@ -326,7 +323,7 @@ async function uploadToutiaoCover(page, filePath) {
   await page.waitForSelector(drawer, { hidden: true, timeout: 15000 });
 }
 
-export async function setToutiaoCover(page, options) {
+export async function setToutiaoCover(page, options, saveWatcher) {
   if (options.coverMode === 'auto') return [];
   const mode = { single: '单图', triple: '三图', none: '无封面' }[options.coverMode];
   const count = options.covers.length;
@@ -352,7 +349,7 @@ export async function setToutiaoCover(page, options) {
             return src;
           });
           step = `${label}本地上传与确认`;
-          await uploadToutiaoCover(page, options.covers[i]);
+          await uploadToutiaoCover(page, options.covers[i], saveWatcher);
           step = `${label}等待新预览`;
           // 文档导入会按内嵌图片数量自动设置单图或三图；模式回退时恢复用户选择后继续核验。
           previews[i] = await waitToutiaoCoverPreview(page, mode, count, i, before);
