@@ -71,7 +71,7 @@
 | `xhs`  | 小红书   | xiaohongshu / 小红书   | 是     |
 | `fqsp` | 番茄视频 | fanqie / fq / 番茄视频 | 可用   |
 
-> 掘金文章请使用 CLI `publish-article`，当前无 HTTP 接口。
+> 掘金、百家号、头条和知乎文章请使用 CLI `publish-article` 或 MCP `publish_article`，当前无文章发布 HTTP 接口。
 
 ## GET /creative-statements
 

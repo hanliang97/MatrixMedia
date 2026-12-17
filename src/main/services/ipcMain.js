@@ -1,3 +1,4 @@
+import { inspectZhihuFile, checkZhihuCover } from "./zhihuArticleFile.js";
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
 import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
 import {
@@ -558,6 +559,24 @@ export default {
         return undefined;
       }
       return result.filePaths[0];
+    });
+
+    ipcMain.handle("dialog:openZhihuFile", async (event, kind) => {
+      const cover = kind === "cover";
+      const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+        properties: ["openFile"],
+        filters: [cover ? { name: "知乎封面", extensions: ["jpg", "jpeg", "png"] }
+          : { name: "知乎 Word 文档", extensions: ["docx"] }],
+      });
+      if (result.canceled || !result.filePaths.length) return undefined;
+      const filePath = result.filePaths[0];
+      try {
+        if (!cover) return inspectZhihuFile(filePath);
+        checkZhihuCover(filePath);
+        return { filePath };
+      } catch (error) {
+        return { error: error.message };
+      }
     });
 
     ipcMain.handle("dialog:openToutiaoArticleFile", async (event) => {

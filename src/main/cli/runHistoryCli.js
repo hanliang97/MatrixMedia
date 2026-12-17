@@ -155,6 +155,8 @@ export function runHistoryCli(options) {
         successCount: Number(item.publishSuccessCount) || 0,
         failCount: Number(item.publishFailCount) || 0,
         ...(status === 'success' && item.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
+        ...(status === "success" && item.pt === "知乎" && item.publishVerified && item.publishWorkUrl
+          ? { publishVerified: true, publishWorkUrl: item.publishWorkUrl } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",

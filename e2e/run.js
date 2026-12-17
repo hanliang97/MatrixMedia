@@ -62,6 +62,9 @@ function parseFlags(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--platforms" || a === "-p") out.platforms = argv[++i];
+    else if (a === "--article") out.article = argv[++i];
+    else if (a === "--cover") out.cover = argv[++i];
+    else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--video") out.video = argv[++i];
     else if (a === "--phone") out.phone = argv[++i];
     else if (a === "--show") out.show = true;
@@ -86,6 +89,8 @@ function usage() {
 用法: node e2e/run.js [选项]
 
 选项:
+  -p zhihu                单独验证知乎登录，--yes 不会公开发文
+  --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
   --platforms, -p <列表>   平台别名，逗号分隔（默认 dy,blbl,sph,xhs；可用 dy/blbl/sph/xhs/ks/bjh/tt）
   --app-mode <dev|installed> 运行模式：dev=本地构建产物（默认，免打包），installed=已安装的 App
   --app <路径>             指定应用可执行文件（等价于 --app-mode installed）
@@ -191,10 +196,12 @@ async function main() {
     return 0;
   }
 
-  const codes = resolvePlatformCodes(flags.platforms);
+  const zhihu = ["zhihu", "知乎"].includes(flags.platforms);
+  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover)) throw new Error("文章参数仅限 -p zhihu");
+  const codes = zhihu ? [] : resolvePlatformCodes(flags.platforms);
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
-  const ffmpegPath = detectFfmpeg();
-  const managePages = await loadPlatformManagePages();
+  const ffmpegPath = zhihu ? "" : detectFfmpeg();
+  const managePages = zhihu ? {} : await loadPlatformManagePages();
 
   // 命令形态：
   //   dev       → <node_modules>/electron . cli <子命令>（基于 dist 构建产物，免打包）
@@ -248,6 +255,8 @@ async function main() {
     args: [...cmdPrefix, "cli", ...cliArgs],
     cwd: cmdCwd,
   });
+
+  if (zhihu) return require("./lib/zhihuArticle")(flags, buildCommand);
 
   // 预检：App 版本 + 各平台登录态（accounts --json 只读）
   let appVersion = "";
