@@ -26,6 +26,8 @@ export function getPublishAttemptLimit(data, defaultLimit = 5) {
   if (data && (data.nativeScheduleAt || data.scheduleMode === "native")) return 1;
   if (isXhsPlatform(data && data.pt)) return 1;
   const platform = String((data && data.pt) || "");
+  // B 站指定合集后，窗口异常时不能排除上一轮已经提交，避免重复上传。
+  if (platform === "哔哩哔哩" && String(data.data?.collection || "").trim()) return 1;
   const link = data && data.publishOptions && data.publishOptions.link;
   // 挂车失败需要用户核对商品/权限；重开窗口重传既不能修复输入，
   // 也无法排除前次点击已生效。仅限制抖快显式开启的商品任务。

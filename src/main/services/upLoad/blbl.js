@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { selectBlblVideoCollection } from "./blblCollection.js";
 import { normalizeCoverForUpload } from "../coverCompat.js";
 import {
   readPageUrl,
@@ -737,6 +738,27 @@ async function selectBlblCreativeStatement(page, data) {
   await page.waitForTimeout(300);
 }
 
+// 草稿和投稿按钮相邻。只点击页面中唯一且可用的存草稿按钮，避免布局变化导致坐标落在投稿上。
+export async function clickBlblDraft(page) {
+  const clicked = await page.evaluate(() => {
+    const buttons = Array.from(document.querySelectorAll(".submit-container .submit-draft"))
+      .filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+    if (buttons.length !== 1) return false;
+    const button = buttons[0];
+    if (
+      button.matches(".submit-add, .btn-disabled, .btn-loading, [disabled], [aria-disabled=true]") ||
+      !/^(存草稿|保存草稿|存为草稿)$/.test(button.textContent.trim())
+    ) return false;
+    button.click();
+    return true;
+  });
+  if (!clicked) {
+    const err = new Error("哔哩哔哩未找到唯一可用的存草稿按钮，已停止提交");
+    err.noRetry = true;
+    throw err;
+  }
+}
+
 export default async function (page, data, window, event) {
   const isDraftMode =
     data.publishMode === "draft" || data.publishToDraft === true;
@@ -847,26 +869,18 @@ export default async function (page, data, window, event) {
     }
 
     await page.waitForTimeout(500);
-    // 点击一下空白的区域
-    await page.click("body", { delay: 200 });
-    await page.waitForSelector(".submit-container .submit-add", {
-      timeout: WAIT_SELECTOR_APPEAR_MS,
-    });
-    // 存到草稿
-    await page.waitForSelector(".submit-draft", {
-      timeout: WAIT_SELECTOR_APPEAR_MS,
-    });
+    await page.evaluate(() => document.activeElement?.blur());
+    const selector = isDraftMode
+      ? ".submit-container .submit-draft"
+      : ".submit-container .submit-add";
+    await page.waitForSelector(selector, { visible: true, timeout: WAIT_SELECTOR_APPEAR_MS });
+    await selectBlblVideoCollection(page, data.data?.collection);
     const urlBefore = readPageUrl(page);
     if (isDraftMode) {
-      await page.click(".submit-draft", { delay: 200 });
+      await clickBlblDraft(page);
     } else {
-      // 发布
-      await page.click(".submit-add", { clickCount: 2, delay: 200 });
+      await page.click(selector, { clickCount: 2, delay: 200 });
     }
-    // 检测._phone-label_1eni7_34 消失
-    console.log(
-      isDraftMode ? "✅ 哔哩哔哩视频已保存草稿" : "✅ 哔哩哔哩视频上传成功"
-    );
     await replyPublishOutcome({
       page,
       data,
@@ -886,6 +900,7 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: detail.length > 200 ? `${detail.slice(0, 200)}…` : detail,
+      extraPayload: e?.noRetry ? { noRetry: true } : {},
       closeWindow: true,
     });
     console.error("❌ 发布失败", e);

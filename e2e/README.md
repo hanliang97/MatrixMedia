@@ -41,6 +41,9 @@ node e2e/run.js --yes
 # 对已安装的打包 App 复验（发版前）
 node e2e/run.js --app-mode installed
 
+# 预览 B 站已有合集草稿验证。确认账号、合集和素材后去掉 --dry-run，实际保存一份草稿
+node e2e/run.js -p blbl --collection "示例合集" --video /path/to/test.mp4 --yes --dry-run
+
 # 只打印将执行的命令，不发布
 node e2e/run.js --dry-run
 

@@ -59,7 +59,7 @@ test('MATRIXMEDIA_BIN is used and publish_video forwards --phone for xhs', async
   }
 });
 
-test('publish_video forwards --cover and --horizontal-cover for blbl', async () => {
+test('publish_video forwards covers, collection and draft mode for blbl', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mm-bin-cover-'));
   const argsLog = path.join(dir, 'args.json');
   const bin = await fakeMatrixmedia(dir, argsLog, 'fake-matrixmedia-cover');
@@ -73,10 +73,16 @@ test('publish_video forwards --cover and --horizontal-cover for blbl', async () 
           title: 't',
           cover: '/tmp/3x4.jpg',
           horizontalCover: '/tmp/4x3.jpg',
+          collection: '  视频 系列  ',
+          draft: true,
         })
       );
       assert.equal(out.status, 'success');
       const argv = JSON.parse(await readFile(argsLog, 'utf8'));
+      assert.ok(argv.includes('--draft'));
+      const collectionIndex = argv.indexOf('--collection');
+      assert.ok(collectionIndex > 0);
+      assert.equal(argv[collectionIndex + 1], '视频 系列');
       const cIdx = argv.indexOf('--cover');
       assert.ok(cIdx > 0 && argv[cIdx + 1] === '/tmp/3x4.jpg');
       const hIdx = argv.indexOf('--horizontal-cover');
