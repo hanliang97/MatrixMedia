@@ -101,7 +101,22 @@ e2e/artifacts/<runId>/
 - 番茄视频等非默认平台未纳入用例时需先在 `e2e/lib/platforms.js` 补 `CASES`；
 - e2e 不清理平台侧草稿，删除需人工进行（标题带 `MM-E2E` 标记便于筛选）。
 
-## 头条 Word：CLI / MCP 集成冒烟（不会公开发布）
+## 知乎 Word 文章验证
+
+本地校验和登录态检查不会公开发布。真实发布需提供已登录账号及允许公开的测试稿。
+
+```sh
+node scripts/test-zhihu-article.js
+node e2e/run.js -p zhihu --yes
+```
+
+真实发布会公开提交文章。结果报告保存在 `e2e/artifacts/zhihu-*/report.md`，结果不明时先核对知乎后台。
+
+```sh
+node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --confirm-public
+```
+
+## 头条与知乎 Word 的 CLI 和 MCP 集成冒烟（不会公开发布）
 
 在仓库根目录执行（Node 20，已安装根目录和 `mcp/` 的依赖）：
 
@@ -112,6 +127,6 @@ node --test mcp/tests/publishArticle.test.mjs
 node mcp/smoke/toutiaoArticle.mjs
 ```
 
-最后一条使用本仓库的 Electron 和 MCP stdio 服务，不使用已安装的旧版。对空文档和超过 15 MB 的文档，分别验证 CLI 退出码 `2`，以及 MCP `publish_article` → `get_publish_status` 返回失败并保留校验原因。要对照已有的成功记录，可将环境变量 `MM_TT_ARTICLE_RECORD_ID` 设为 `cli history --json -p tt` 中的文章记录 ID 再运行；仅比对 CLI/MCP 的历史结果，不重新发文。
+最后一条使用本仓库的 Electron 和 MCP stdio 服务，不使用已安装的旧版。对空文档和超过平台大小限制的文档（头条 15 MB、知乎 30 MB），分别验证 CLI 退出码 `2`，以及 MCP `publish_article` → `get_publish_status` 返回失败并保留校验原因。要对照已有的成功记录，可将环境变量 `MM_TT_ARTICLE_RECORD_ID` 设为 `cli history --json -p tt` 中的文章记录 ID 再运行；仅比对 CLI/MCP 的历史结果，不重新发文。
 
 冒烟通过不等于平台本次已发布。真实正向验证应使用允许公开的新稿，只提交一次；MCP 返回 `running` 时查询原 `jobId`，不要再次调用发布。视频草稿 e2e 也不覆盖 Word 文章。

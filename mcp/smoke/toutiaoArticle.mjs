@@ -26,19 +26,22 @@ try {
     env: { ...env, MATRIXMEDIA_BIN: process.execPath, MATRIXMEDIA_INLINE_WAIT_MS: '0' } }));
   const { tools } = await client.listTools();
   const tool = tools.find(t => t.name === 'publish_article');
-  assert.ok(tool?.inputSchema.properties.platform.enum.includes('tt'), '服务未注册头条文章');
+  for (const platform of ['tt', 'zhihu']) assert.ok(tool?.inputSchema.properties.platform.enum.includes(platform), `服务未注册 ${platform} 文章`);
   const file = path.join(dir, '中文 空格.docx');
-  for (const [size, expected] of [[0, '头条文章文档为空'], [15 * 1024 * 1024 + 1, '头条文档最大支持 15 MB']]) {
+  for (const [platform, size, expected] of [
+    ['tt', 0, '头条文章文档为空'], ['tt', 15 * 1024 * 1024 + 1, '头条文档最大支持 15 MB'],
+    ['zhihu', 0, '知乎文档为空'], ['zhihu', 30 * 1024 * 1024 + 1, '知乎文档最大支持 30 MB'],
+  ]) {
     const handle = await open(file, 'w');
     try { await handle.truncate(size); } finally { await handle.close(); }
     const phone = 'mm-test-no-account';
-    const cli = spawnSync(electron, [root, 'cli', 'publish-article', '-p', 'tt', '--phone', phone, '--file', file],
+    const cli = spawnSync(electron, [root, 'cli', 'publish-article', '-p', platform, '--phone', phone, '--file', file],
       { cwd: root, env, encoding: 'utf8', timeout: 45000, windowsHide: true });
     if (cli.error) throw cli.error;
     assert.equal(cli.status, 2, 'CLI 参数错误退出码');
     assert.ok(cli.stderr.includes(expected), 'CLI 未返回预期的文件错误');
     console.log(`CLI publish-article: exit=2; ${expected}`);
-    const response = await client.callTool({ name: tool.name, arguments: { platform: 'tt', phone, file } });
+    const response = await client.callTool({ name: tool.name, arguments: { platform, phone, file } });
     assert.ok(!response.isError, '未创建 MCP 后台任务');
     let job = JSON.parse(response.content[0].text);
     assert.equal(job.status, 'running');

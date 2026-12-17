@@ -3,6 +3,13 @@
 export function isPlatformLoginUrl(platform, currentUrl) {
   const pt = String(platform || "");
   const rawUrl = String(currentUrl || "");
+  if (pt === "知乎") {
+    try {
+      const url = new URL(rawUrl);
+      return ["www.zhihu.com", "zhihu.com", "zhuanlan.zhihu.com"].includes(url.hostname) &&
+        /^\/(signin|login)(\/|$)/.test(url.pathname);
+    } catch (_) { return false; }
+  }
   if (pt === "视频号") {
     try {
       const url = new URL(rawUrl);

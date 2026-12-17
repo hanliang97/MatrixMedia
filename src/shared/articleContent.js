@@ -1,8 +1,9 @@
 "use strict";
 
-export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号", "头条"];
+export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号", "头条", "知乎"];
 
 export const ARTICLE_FILE_EXTENSIONS = {
+  知乎: [".docx"],
   头条: [".docx", ".pdf", ".txt"],
   掘金: [".md", ".txt"],
   百家号: [".md", ".txt", ".docx", ".pdf"],
@@ -18,6 +19,15 @@ export const INLINE_IMAGE_EXTENSIONS = [
   ".webp",
   ".bmp",
 ];
+
+export const ZHIHU_TITLE_MAX_LEN = 100;
+export function zhihuTitleError(value) {
+  const title = String(value || "").trim();
+  if (!title) return "无法识别知乎文章标题，请手动填写标题";
+  if (/[\r\n]/.test(title)) return "知乎文章标题不能包含换行";
+  if (Array.from(title).length > ZHIHU_TITLE_MAX_LEN) return "知乎文章标题最多 100 字，请修改后再发布";
+  return "";
+}
 
 export const BJH_TITLE_MIN_LEN = 2;
 export const BJH_TITLE_MAX_LEN = 64;

@@ -60,7 +60,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
-| `publish_article` | `cli publish-article ...` | 发布掘金、百家号或头条文章（后台任务，支持草稿/Word导入/正文插图） |
+| `publish_article` | `cli publish-article ...` | 发布掘金、百家号、头条或知乎文章（后台任务，支持平台对应的 Word 导入） |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
 
 ### 长任务与 get_publish_status
@@ -171,12 +171,12 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | 参数        | 必填   | 说明                                                                 |
 | ----------- | ------ | -------------------------------------------------------------------- |
-| `platform`  | 是     | `juejin`（掘金）或 `bjh`（百家号）或 `tt`（头条）                                   |
+| `platform`  | 是     | `juejin`（掘金）、`bjh`（百家号）、`tt`（头条）或 `zhihu`（知乎）                                   |
 | `phone`     | 是     | 已登录对应平台账号的手机号/分组名                                    |
-| `title` | 按需 | 头条 2～30 字，百家号 2～64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）。DOCX 默认使用不含扩展名的文件名，可覆盖导入标题 |
+| `title` | 按需 | 知乎可选覆盖自动识别的 Word 文首标题（最多 100 字）；头条 2～30 字，百家号 2～64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）。头条/百家号 DOCX 默认用不含扩展名的文件名，可覆盖标题 |
 | `content` | 按需 | 掘金或百家号旧接口正文，头条只接受文件 |
-| `file` | 按需 | 头条和百家号共用 `.docx`，旧接口仍可使用原格式。掘金使用 `.md` 或 `.txt` |
-| `cover` / `covers` | 百家号必填其一 | 单图路径或三张图片路径的有序数组 |
+| `file` | 按需 | 头条和百家号共用 `.docx`，旧接口仍可使用原格式。掘金使用 `.md` 或 `.txt`；知乎仅支持 30 MB 以内 `.docx` |
+| `cover` / `covers` | 百家号必填其一；知乎可选 `cover` 单图 | 单图路径或三张图片路径的有序数组 |
 | `noCover` | 否 | 仅头条无封面，与图片路径互斥 |
 | `ttStatements` | 否 | 头条作品声明原文数组，如 `["引用AI"]` |
 | `ttFirst` / `ttSyncMicro` | 否 | 头条首发和同步微头条。首发要求原创并在 72 小时内仅在头条发布 |
@@ -185,8 +185,10 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `tags`      | 否     | 标签（仅掘金）                                                       |
 | `summary`   | 否     | 摘要（仅掘金）                                                       |
 | `publishAt` | 否     | 定时发布时间                                                         |
-| `draft`     | 否     | 是否仅保存为草稿（`tt` 和 `bjh` 支持，不能同时传 `publishAt`）                                    |
+| `draft`     | 否     | 是否仅保存为草稿（`tt` 和 `bjh` 支持，不能同时传 `publishAt`；知乎不支持草稿）                                    |
 | `show`      | 否     | 是否显示底层浏览器窗口                                               |
+
+知乎立即公开发布示例：`{"platform":"zhihu","phone":"账号名","file":"C:/articles/post.docx","cover":"C:/articles/cover.png"}`。知乎不接受 `content`、`category`、`tags`、`summary`、`publishAt` 或 `draft`。识别到的文首标题只从上传副本移除；结果为 `publish_abnormal` 时先核对知乎后台，避免重复发布。
 
 头条存草稿示例 `{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx","title":"最终标题","noCover":true,"draft":true}`。每次调用指定一个账号，默认公开发布。`publishAt` 使用本地定时任务。草稿未核验时先到平台核对，避免重复提交。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
 

@@ -1992,7 +1992,7 @@ export default {
         return {
           id: phone,
           title: phone,
-          children: (node.children || []).map((child) => ({
+          children: (node.children || []).filter(child => child.meta.pt !== "知乎").map((child) => ({
             id: child.meta.id,
             pt: child.meta.pt,
             // phone 保留完整记录值；分组/账号名/登录主键按新分组模型透传
@@ -2020,7 +2020,7 @@ export default {
             })(),
           })),
         };
-      });
+      }).filter(group => group.children.length > 0);
     },
 
     verifyLogin(parent) {

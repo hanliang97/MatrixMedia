@@ -191,3 +191,25 @@ test('头条和百家号透传三图和独立声明并验证草稿', async () =>
     });
   }
 });
+
+
+test('知乎默认使用 DOCX 标题识别，可选覆盖标题和封面并保留发布异常回执', async () => {
+  const args = { platform: 'zhihu', phone: '示例账号', file: '投稿示例.docx' };
+  for (const extra of [{}, { title: '指定标题', cover: '封面.png' }]) {
+    const expected = ['publish-article', '-p', 'zhihu', '--phone', args.phone,
+      ...(extra.title ? ['-t', extra.title] : []), '--file', args.file,
+      ...(extra.cover ? ['--cover', extra.cover] : [])];
+    const script = "require('node:assert/strict').deepEqual(process.argv.slice(2)," +
+      JSON.stringify(expected) + "); console.log(JSON.stringify({channel:'puppeteerFile-done',status:false," +
+      "resultStatus:'publish_abnormal',id:17,message:'请核对'})); process.exitCode=4;";
+    await withFakeMatrixmedia(script, async () => {
+      const result = JSON.parse(await handlePublishArticle({ ...args, ...extra }));
+      assert.equal(result.status, 'publish_abnormal');
+      assert.equal(result.id, 17);
+    });
+  }
+  for (const bad of [{ draft: true }, { publishAt: '2027-01-01' }, { tags: '话题' },
+    { file: 'a.pdf' }, { cover: 'a.webp' }, { content: '正文' }, { title: '字'.repeat(101) }]) {
+    await assert.rejects(handlePublishArticle({ ...args, ...bad }), /知乎/);
+  }
+});

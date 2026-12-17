@@ -1,6 +1,6 @@
 # matrixmedia-mcp
 
-[矩媒 MatrixMedia](https://github.com/hanliang97/MatrixMedia) 的 MCP Server。让 Claude Desktop、Cursor、Cline、WorkBuddy 等 MCP 客户端直接把视频发布到抖音、快手、视频号、小红书、哔哩哔哩、百家号、头条、番茄视频，以及发布掘金文章、查询账号与发布记录。
+[矩媒 MatrixMedia](https://github.com/hanliang97/MatrixMedia) 的 MCP Server。让 Claude Desktop、Cursor、Cline、WorkBuddy 等 MCP 客户端直接把视频发布到抖音、快手、视频号、小红书、哔哩哔哩、百家号、头条、番茄视频，以及发布掘金、百家号、头条和知乎文章、查询账号与发布记录。
 
 > 需要先安装 MatrixMedia 桌面端：[GitHub Releases](https://github.com/hanliang97/MatrixMedia/releases) ·
 > [Gitee Releases](https://gitee.com/gzlingyi_0/pubtw/releases)。非抖音/视频号平台需先在桌面端登录一次。

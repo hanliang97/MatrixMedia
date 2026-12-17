@@ -85,6 +85,7 @@ const PT_ICON_STEM = {
   小红书: "xhs",
   番茄视频: "fq",
   掘金: "juejin",
+  知乎: "zhihu",
 };
 
 export default {

@@ -354,6 +354,12 @@ export function isPublishTaskActiveForPartition(partition) {
 }
 
 function isExpectedPublishUrl(data, currentUrl) {
+  if (data && data.pt === "知乎" && data.textType === "article") {
+    try {
+      const url = new URL(currentUrl);
+      return url.origin === "https://zhuanlan.zhihu.com" && /^\/(write|p\/\d+\/edit)\/?$/.test(url.pathname);
+    } catch (_) { return false; }
+  }
   if (currentUrl === data.url) return true;
   if (data && data.pt === "掘金") {
     try {
@@ -532,6 +538,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     }
   }
   const isToutiaoArticle = data.pt === "头条" && data.textType === "article";
+  const isZhihuArticle = data.pt === "知乎" && data.textType === "article";
   const maxRetries = getPublishAttemptLimit(data, 5);
   let currentAttempt = 0;
   let finished = false;
@@ -973,6 +980,14 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       win.on("closed", () => {
         cleanupAttemptWindow();
         if (finished) return;
+        if (isZhihuArticle && data.zhihuSubmitAttempted) {
+          safeReply("puppeteerFile-done", {
+            ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
+            outcome: "publish_abnormal", message: "提交后窗口关闭，请先到知乎创作中心核对，避免重复发布。",
+          });
+          finishOnce();
+          return;
+        }
         const retry =
           Boolean(win._mmRetryAfterClose) && currentAttempt < maxRetries;
         if (retry) {
@@ -1039,10 +1054,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
           safeReply("puppeteerFile-done", {
             ...data,
-            ...(isToutiaoArticle ? {
+            ...(isToutiaoArticle || (isZhihuArticle && data.zhihuSubmitAttempted) ? {
               status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
               outcome: "publish_abnormal",
-              message: "头条文章发布窗口异常关闭，请先到头条作品管理和草稿箱核对，避免重复发布。",
+              message: `${data.pt}文章发布窗口异常关闭，请先到平台作品管理和草稿箱核对，避免重复发布。`,
             } : { status: false, message: `发布页面渲染进程异常崩溃（${reason}）` }),
           });
           finishOnce();
@@ -1538,6 +1553,16 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     runtimeTask.setCancelHandler((reason) => {
       if (finished) return;
       const message = reason || "上传任务已主动中断";
+      if (isZhihuArticle && data.zhihuSubmitAttempted) {
+        safeReply("puppeteerFile-done", {
+          ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
+          outcome: "publish_abnormal", message: "提交后任务中断，请到知乎创作中心核对，避免重复发布。",
+        });
+        const publishingWindow = activeWin;
+        finishOnce();
+        closePublishWinProgrammatically(publishingWindow);
+        return;
+      }
       safeReply("puppeteerFile-done", {
         ...data,
         status: false,
