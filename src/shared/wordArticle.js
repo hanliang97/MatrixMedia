@@ -11,7 +11,8 @@ export function wordTitle(path) {
 
 export function newWordSettings() {
   return {
-    covers: ["", "", ""], coverMode: "single", noTtCover: false,
+    covers: ["", "", ""], coverMode: "single",
+    ttCovers: ["", "", ""], ttCoverMode: "auto",
     statements: [], first: false, syncMicro: false, podcast: true, bjhAi: false,
   };
 }
@@ -19,8 +20,10 @@ export function newWordSettings() {
 // 历史记录和定时任务只存本平台用到的字段。封面按用户选择的顺序传递。
 export function platformOptions(pt, settings) {
   const tt = pt === "头条";
-  const mode = tt && settings.noTtCover ? "none" : settings.coverMode;
-  const covers = settings.covers.slice(0, mode === "none" ? 0 : mode === "triple" ? 3 : 1);
+  // 两个平台共用一次 Word 导入，但各自使用独立的封面设置。
+  const mode = tt ? (settings.ttCoverMode || "auto") : settings.coverMode;
+  const selectedCovers = tt ? settings.ttCovers : settings.covers;
+  const covers = mode === "auto" ? [] : selectedCovers.slice(0, mode === "triple" ? 3 : 1);
   return {
     coverMode: mode, covers,
     ...(tt ? { statements: [...settings.statements], first: settings.first, syncMicro: settings.syncMicro }

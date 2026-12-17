@@ -1,4 +1,5 @@
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
+import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
 import {
   ipcMain,
   dialog,
@@ -617,6 +618,17 @@ export default {
         return undefined;
       }
       return result.filePaths[0];
+    });
+
+    ipcMain.handle("bjh:inspect-cover-image", async (_event, filePath) => {
+      try {
+        if (!filePath || !fs.statSync(filePath).isFile()) {
+          return { ok: false, error: "百家号封面图片文件不存在，请重新选择" };
+        }
+        return inspectBjhCoverImage(filePath, fs.readFileSync(filePath));
+      } catch (error) {
+        return { ok: false, error: `无法读取百家号封面图片：${error.message || error}` };
+      }
     });
 
     ipcMain.handle("dialog:openImageFile", async (event) => {

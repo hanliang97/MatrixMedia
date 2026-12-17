@@ -1,6 +1,6 @@
 import fs from "fs";
 import { TT_STATEMENTS, validateWordTarget } from "../../../shared/wordArticle.js";
-import { configureToutiao, setToutiaoCover } from "./wordControls.js";
+import { configureToutiao, setToutiaoCover, verifyToutiaoCoverAfterSave } from "./wordControls.js";
 import { validateToutiaoArticleFile } from "../toutiaoArticleFile.js";
 import { createArticleListReader, newSubmittedArticle } from "./ttArticleReceipt.js";
 import maybeClosePublishWindow from "./closeWindow.js";
@@ -63,7 +63,7 @@ function previewState() {
   return 'unknown';
 }
 
-async function openArticlePreview(page, beforeClick) {
+async function openArticlePreview(page, beforeClick, beforeConfirm) {
   const clickPreview = async () => {
     const button = await waitForAction(page, '预览并发布');
     beforeClick();
@@ -74,7 +74,11 @@ async function openArticlePreview(page, beforeClick) {
   let sawCoverBlock = false, retried = false;
   do {
     const state = await page.evaluate(previewState);
-    if (state === 'confirm') return waitForAction(page, '确认发布');
+    if (state === 'confirm') {
+      const confirm = await waitForAction(page, '确认发布');
+      if (beforeConfirm) await beforeConfirm();
+      return confirm;
+    }
     if (state === 'cover-required') sawCoverBlock = true;
     if (sawCoverBlock && !retried && state === 'cover-ready') {
       retried = true;
@@ -127,6 +131,7 @@ async function importToutiaoDocument(page, data) {
   }
   let stage = '等待文章编辑器';
   let importedTitle = '';
+  let expectedToutiaoCovers = [];
   let checkDraft = false;
   try {
     const editor = await page.waitForFunction(readEditor, { timeout: 30000 }, false);
@@ -193,8 +198,10 @@ async function importToutiaoDocument(page, data) {
       throw error;
     }
     if (articleOptions) {
+      stage = '等待头条识别 Word 图片';
+      await page.waitForTimeout(1000);
       stage = "设置头条封面";
-      await setToutiaoCover(page, articleOptions);
+      expectedToutiaoCovers = await setToutiaoCover(page, articleOptions);
       stage = "设置头条作品声明与同步选项";
       await configureToutiao(page, articleOptions, TT_STATEMENTS);
     }
@@ -219,7 +226,11 @@ async function importToutiaoDocument(page, data) {
     if ((await saveState.jsonValue()) !== '草稿已保存') {
       throw new Error('Word 已导入，但头条提示「保存失败」。请在同一账号的头条创作中心核对草稿，未提交发布');
     }
-    return title;
+    if (articleOptions && articleOptions.coverMode !== 'auto') {
+      stage = '核对头条保存后的封面';
+      await verifyToutiaoCoverAfterSave(page, articleOptions, expectedToutiaoCovers);
+    }
+    return { title, expectedToutiaoCovers };
   } catch (error) {
     const hint = checkDraft ? '请在该账号的头条号草稿箱检查自动保存的草稿，处理后从空白编辑器重新导入。' : '';
     const failure = new Error(`${stage}：${error.message || error} ${hint}`.trim());
@@ -234,7 +245,8 @@ export default async function publishToutiaoArticle(page, data, window, event) {
   let title = '';
   let receipt, reader, baseline, submittedAt;
   try {
-    title = await importToutiaoDocument(page, data);
+    const imported = await importToutiaoDocument(page, data);
+    title = imported.title;
     if (draft) {
       receipt = { status: true, publishMode: 'draft', draftVerified: true,
         outcome: 'draft_saved', message: '头条已确认保存文章草稿' };
@@ -249,7 +261,11 @@ export default async function publishToutiaoArticle(page, data, window, event) {
         baseline = reader && await reader.snapshot();
       } catch (_) {}
       // 从首次预览点击起，任何跳转或超时都可能意味着平台已受理。
-      const confirm = await openArticlePreview(page, () => { submittedAt ??= Date.now(); });
+      const articleOptions = data.data && data.data.articleOptions;
+      const confirm = await openArticlePreview(page, () => { submittedAt ??= Date.now(); }, async () => {
+        if (!articleOptions || articleOptions.coverMode === 'auto') return;
+        await verifyToutiaoCoverAfterSave(page, articleOptions, imported.expectedToutiaoCovers);
+      });
       if (await page.evaluate(successFeedback, feedback)) throw new Error('预览后已出现成功提示，跳过确认');
       await confirm.evaluate(el => el.click());
       await page.waitForFunction(successFeedback, { timeout: reader && baseline ? 6000 : 30000 }, feedback);
