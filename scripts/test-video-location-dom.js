@@ -46,21 +46,34 @@ function installFixture(platform, scenario, name) {
       <div class="content-child-V0CB7w"><div class="anchor-container-hgj7gj">
         <div class="semi-select" aria-controls="other">无</div>
         <div class="semi-select" aria-controls="type">无</div>
-        <div id="douyin_creator_pc_anchor_jump"><input placeholder="搜索位置" hidden></div>
+        <div id="douyin_creator_pc_anchor_jump"><div class="semi-select semi-select-filterable" hidden>
+          <span class="semi-select-selection-placeholder">输入地理位置</span>
+        </div></div>
       </div></div></div>
       <div role="listbox" id="other" hidden><div role="option">影视演艺</div></div>
       <div role="listbox" id="type" hidden><div role="option"><div class="select-dropdown-option-video">位置</div></div></div>
       <div role="listbox" id="results" hidden></div>`;
-    for (const trigger of body.querySelectorAll(".semi-select")) {
+    for (const trigger of body.querySelectorAll(".semi-select[aria-controls]")) {
       const menu = document.getElementById(trigger.getAttribute("aria-controls"));
       trigger.onclick = () => { menu.hidden = !menu.hidden; };
     }
-    input = $("input");
+    const filter = $(".semi-select-filterable");
+    input = document.createElement("input");
+    input.className = "semi-select-input";
+    filter.onclick = () => {
+      filter.replaceChildren(input);
+      input.focus();
+      const tabs = document.createElement("div");
+      tabs.className = "tab-test";
+      tabs.innerHTML = "<view>本地</view><view>国内</view><view>国际</view>";
+      tabs.children[1].onclick = (event) => { event.stopPropagation(); input.dataset.domestic = "1"; };
+      setTimeout(() => filter.append(tabs), 70);
+    };
     list = $("#results");
     $("#type [role=option]").onclick = () => {
       $("#type").hidden = true;
       $('[aria-controls="type"]').textContent = "位置";
-      input.hidden = false;
+      filter.hidden = false;
     };
     select = () => {
       $("#douyin_creator_pc_anchor_jump").innerHTML = `<span class="poi-item-title">${selectedName}</span>`;
@@ -103,23 +116,26 @@ function installFixture(platform, scenario, name) {
   } else {
     body.innerHTML = '<wujie-app class="wujie_iframe"></wujie-app>';
     const root = $("wujie-app").attachShadow({ mode: "open" });
-    root.innerHTML = `<div class="position-display-wrap">选择地点</div>
-      <input placeholder="搜索附近位置" hidden><div class="common-option-list-wrap" hidden></div>`;
+    root.innerHTML = `<div class="feed-extra"><div class="position">其他位置</div></div>
+      <div class="position-display-wrap">选择地点</div>
+      <div class="location-filter-wrap"><input placeholder="搜索附近位置" hidden>
+        <button class="weui-desktop-search__btn"><i class="weui-desktop-icon__search"></i></button>
+      </div><div class="common-option-list-wrap" hidden></div>`;
     const card = root.querySelector(".position-display-wrap");
     input = root.querySelector("input");
     list = root.querySelector(".common-option-list-wrap");
     card.onclick = () => { input.hidden = false; };
     select = (address) => {
       input.hidden = true;
-      card.innerHTML = `<span class="name">${selectedName}</span><span class="desc">${address}</span>
-        <span class="yes-icon"><svg width="16" height="16"></svg></span>`;
+      card.innerHTML = `<div class="place"><span class="location-name">${name}</span></div>`;
+      root.querySelector(".position").textContent = selectedName;
     };
   }
 
   const popup = ks ? $("#results") : list;
-  input.oninput = () => {
+  const populate = () => {
     list.replaceChildren();
-    popup.hidden = input.value !== name;
+    popup.hidden = input.value !== name || (dy && !input.dataset.domestic);
     if (ks) input.setAttribute("aria-expanded", String(!popup.hidden));
     if (popup.hidden) return;
     const locations = [[name + "西门", "西门路"], [name, "中山大道"]];
@@ -142,6 +158,21 @@ function installFixture(platform, scenario, name) {
       list.append(row);
     }
   };
+  if (dy && scenario === "ambiguous") {
+    // 切换范围后本地旧列表仍有一条同名项；国内响应稍后返回两条，不得抢点旧项。
+    input.oninput = () => {
+      if (!input.dataset.domestic) return;
+      if (!input.value) {
+        popup.hidden = false;
+        list.innerHTML = '<div role="option"><div class="poi-item-title"></div></div>';
+        list.firstChild.firstChild.textContent = name;
+        list.firstChild.onclick = () => clicks.push(["old"]);
+      } else {
+        setTimeout(populate, 350);
+      }
+    };
+  } else if (dy || ks) input.oninput = populate;
+  else input.parentElement.querySelector("button").onclick = populate;
 }
 
 async function main() {

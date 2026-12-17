@@ -133,9 +133,30 @@ export function locationDom({ platform, action, index, expected, keyword, candid
 
   const search = () => {
     if (platform === "ks") return only(all(ksSelect(), "input.ant-select-selection-search-input:not([readonly])"));
-    if (platform === "dy") return only(all(dyContent(), 'input[placeholder*="位置"],input[placeholder*="地点"]'));
+    if (platform === "dy") return only(all(dyContent(),
+      '#douyin_creator_pc_anchor_jump .semi-select-filterable input,input[placeholder*="位置"],input[placeholder*="地点"]'));
     return only(all(root(), 'input[placeholder="搜索附近位置"]'));
   };
+  if (action === "openSearch") {
+    // 抖音的「输入地理位置」是选择框提示；展开后才挂载真正的 input。
+    if (search()) return true;
+    const filter = only(all(dyContent(), "#douyin_creator_pc_anchor_jump .semi-select-filterable"));
+    if (!enabled(filter) || !matches(filter, "输入地理位置")) return false;
+    filter.click();
+    return true;
+  }
+  if (action === "domestic") {
+    // 抖音默认只搜「本地」，异地 POI 需在位置控件内切换到「国内」。
+    const anchor = dyContent()?.querySelector("#douyin_creator_pc_anchor_jump");
+    if (!anchor?.querySelector(".semi-select-filterable")) return true;
+    const tabs = all(anchor, '[class^="tab-"]');
+    if (!tabs.length) return false;
+    const tab = only(tabs);
+    const target = only(all(tab, "view,div,span").filter((el) => matches(el, "国内") && ![...el.children].some((child) => matches(child, "国内"))));
+    if (!enabled(target)) throw new Error("抖音国内位置范围不唯一或不可用");
+    target.click();
+    return true;
+  }
   const popups = () => {
     if (platform === "sph") return all(root(), ".common-option-list-wrap")
       .filter((el) => el.querySelector(".location-item-info"));
@@ -167,6 +188,19 @@ export function locationDom({ platform, action, index, expected, keyword, candid
     setValue(input, keyword);
     return input.value === keyword;
   }
+  if (action === "focusNearby") {
+    const input = search();
+    if (!enabled(input) || input.readOnly) return false;
+    input.focus();
+    return root().activeElement === input && !input.value;
+  }
+  if (action === "searchNearby") {
+    const input = search();
+    if (!enabled(input) || input.value !== keyword) return false;
+    const button = only(all(input.closest(".location-filter-wrap"), "button.weui-desktop-search__btn"));
+    if (enabled(button) && !button.form && button.querySelector(".weui-desktop-icon__search")) button.click();
+    return true;
+  }
   if (action === "readback") {
     // 只读已选择的值；检索词、仍展开的选项及相似名称不是选中凭证。
     if (popups().some((el) => rows(el).length)) return false;
@@ -175,7 +209,13 @@ export function locationDom({ platform, action, index, expected, keyword, candid
       selected = only(all(ksSelect(), ".ant-select-selection-item"));
     } else if (platform === "sph") {
       selected = card();
-      if (!selected || !selected.querySelector(".yes-icon svg")) return false;
+      if (!selected) return false;
+      if (!selected.querySelector(".yes-icon svg")) {
+        // 新版关闭下拉后不再保留对勾，要求表单和视频预览都显示所选地点。
+        const preview = only(all(root(), ".feed-extra .position"));
+        if (!preview || !matches(preview, candidate.name)) return false;
+        selected = only(all(selected, ".place .location-name"));
+      }
     } else {
       const content = dyContent();
       const area = content?.querySelector("#douyin_creator_pc_anchor_jump") || content;
@@ -191,6 +231,7 @@ export function locationDom({ platform, action, index, expected, keyword, candid
   }
   const lists = popups();
   const items = lists.length === 1 ? rows(lists[0]) : [];
+  if (action === "snapshot") return items.map(read);
   if (action === "empty") return lists.length <= 1 && !items.length;
   if (action === "candidates") {
     if (lists.length !== 1 || norm(search()?.value) !== norm(keyword)) return [];
@@ -239,6 +280,7 @@ export async function selectLocationPoi(page, platform, value) {
       }
       if (status === "ready") break;
     }
+    await wait(() => run("openSearch"), "地点搜索入口不可用");
   } else if (code === "ks") {
     const status = await wait(() => run("openRegion", { expected: region[0] }), "地区选择框不可用");
     if (status === "opened") {
@@ -251,10 +293,23 @@ export async function selectLocationPoi(page, platform, value) {
   }
 
   await wait(() => run("type", { keyword: "" }), "地点搜索框不可用");
-  await wait(() => run("empty"), "未能清空旧地点候选列表");
-  if (!await run("type", { keyword })) throw new Error(platform + "地点搜索框写入失败");
+  if (code === "dy") {
+    await wait(() => run("domestic"), "地点搜索范围未出现");
+    await wait(() => run("type", { keyword: "" }), "地点搜索框不可用");
+  }
+  if (code !== "dy") await wait(() => run("empty"), "未能清空旧地点候选列表");
+  // 抖音空搜索会展示推荐列表；旧列表未更新时，即使有唯一同名项也不能点击。
+  const previous = code === "dy" ? await run("snapshot") : [];
+  if (code === "sph") {
+    if (!await run("focusNearby")) throw new Error("视频号地点搜索框未聚焦");
+    await page.keyboard.type(keyword, { delay: 60 });
+    if (!await run("searchNearby", { keyword })) throw new Error("视频号地点搜索词未生效");
+  } else if (!await run("type", { keyword })) {
+    throw new Error(platform + "地点搜索框写入失败");
+  }
   const candidates = await wait(async () => {
     const items = await run("candidates", { keyword });
+    if (previous.length && JSON.stringify(items) === JSON.stringify(previous)) return false;
     return items.some((item) => normalizeForCompare(item.name) === normalizeForCompare(keyword)) && items;
   }, `没有返回地点「${keyword}」的精确候选`);
   const match = resolveUniquePoi(candidates, keyword);
