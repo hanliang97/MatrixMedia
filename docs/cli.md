@@ -235,9 +235,9 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 
 | 参数                      | 说明                                                                                              |
 | ------------------------- | ------------------------------------------------------------------------------------------------- |
-| `-p` / `--platform`       | 发布平台：`juejin` / `jj` / `掘金`、`bjh` / `baijiahao` / `百家号` 或 `tt` / `toutiao` / `头条`                              |
+| `-p` / `--platform`       | 发布平台：`juejin` / `jj` / `掘金`、`bjh` / `baijiahao` / `百家号` 或  `tt` / `toutiao` / `头条` 或 `zhihu` / `知乎`                              |
 | `--phone` / `--partition` | 会话分区，与 GUI 对应账号一致                                                                     |
-| `-t` / `--title`          | 头条和百家号 DOCX 默认取文件名，可用 `-t` 覆盖。头条 2–30 字，百家号 2–64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）                                                                    |
+| `-t` / `--title`          | 头条和百家号 DOCX 默认取文件名，可用 `-t` 覆盖；知乎自动识别 Word 文首标题并允许覆盖（最多 100 字）。头条 2–30 字，百家号 2–64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）                                                                    |
 | `--content`               | 文章正文（百家号仅按段落与本地插图 `![alt](本地路径)` 解析，不渲染 Markdown 语法），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
 | `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`，其中百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法），至少与 `--content` 提供一个 |
 | `--cover`                 | 封面图片路径，百家号文章必填，掘金文章可选                                                        |
@@ -246,6 +246,19 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 | `--summary`               | 可选摘要，不传则由掘金自动生成（仅掘金）                                                          |
 | `--publish-at`            | 一次性定时发布，格式 `YYYY-MM-DD HH:mm:ss`                                                        |
 | `--draft`                 | 仅保存为平台草稿，不公开发布（头条和百家号支持，不能与 `--publish-at` 同用）                          |
+
+## 发布知乎 Word 文章
+
+知乎仅支持 30 MB 以内的 .docx，可选 JPG/JPEG/PNG 封面；立即公开发布，不支持草稿或定时。GUI、CLI 和 MCP 均复用已登录的知乎账号。
+
+```bash
+matrixmedia cli accounts -p zhihu --json
+matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png
+matrixmedia cli history -p zhihu --json
+```
+
+- 自动识别 Word 文首标题，可用 `--title` 覆盖，标题最多 100 字。识别到的标题只从临时上传副本移除，原始文档不变；未识别时使用文件名作为建议标题，用户可修改。
+- 知乎不接受 `--content`、`--category`、`--tags`、`--summary`、`--draft` 和 `--publish-at`。发布结果不明时返回退出码 `4` 并记为 `abnormal`，请先核对知乎，避免重复发布。
 
 ## 头条号和百家号 Word 文章
 

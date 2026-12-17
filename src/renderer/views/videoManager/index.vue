@@ -10,7 +10,7 @@
         <el-radio-button label="article">文章管理</el-radio-button>
       </el-radio-group>
       <p class="page-desc">
-        {{ managementKind === "article" ? "一份 Word 文档发布到头条号和百家号，或发布掘金 Markdown 文章" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
+        {{ managementKind === "article" ? "发布知乎、头条、百家号或掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
       </p>
     </div>
 
@@ -108,7 +108,7 @@
                     <el-tag
                       size="mini"
                       :type="publishStatusType(sub.publishStatus)"
-                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus) }}</el-tag
+                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus, sub.pt) }}</el-tag
                     >
                     <el-button
                       v-if="canInspectPublishWindow(scope.row, sub)"
@@ -610,7 +610,8 @@ export default {
       if (status === "login_required") return "danger";
       return "warning";
     },
-    publishStatusText(status, reviewStatus) {
+    publishStatusText(status, reviewStatus, pt) {
+      if (pt === "知乎" && status === "success" && reviewStatus === "pending") return "审核中";
       if (status === 'success' && reviewStatus === 'pending') return '已发布';
       if (status === "success") return "成功";
       if (status === "fail" || status === "failed") return "失败";
@@ -627,6 +628,8 @@ export default {
     },
     isPublishFailed(row) {
       if (!row) return false;
+      // 知乎提交结果不明时禁止自动勾选重发，需先人工核对作品。
+      if (row.pt === "知乎" && row.publishStatus === "abnormal") return false;
       if (
         ["fail", "failed", "expired", "abnormal", "login_required"].includes(
           String(row.publishStatus || "")
@@ -1098,18 +1101,18 @@ export default {
             : row.publishFailCount + 1,
           publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
           ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-          publishStatus: success
+          publishStatus: donePayload.pt === "知乎" && donePayload.loginRequired ? "login_required" : success
             ? isDraftMode
               ? "draft"
               : "success"
             : "failed",
           // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
           failScreenshot: success ? "" : failScreenshot,
-          ...(donePayload.textType === 'article' && donePayload.pt === '头条'
+          ...(donePayload.textType === 'article' && ['头条', '知乎'].includes(donePayload.pt)
             ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
           ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
             ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
-          ...(donePayload.textType === "article" && donePayload.pt === "头条" && donePayload.title
+          ...(donePayload.textType === "article" && ["头条", "知乎"].includes(donePayload.pt) && donePayload.title
             ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
             : {}),
           lastPublishMessage:
@@ -1122,6 +1125,9 @@ export default {
           lastPublishAt: Date.now(),
         },
       });
+      if (!success && donePayload.pt === "知乎" && donePayload.textType === "article") {
+        this.$notify({ title: "知乎文章未发布", message: donePayload.message, type: "warning", duration: 0 });
+      }
       if (!success && donePayload.pt === "头条" && donePayload.textType === "article") {
         this.$notify({
           title: /超过 30 字/.test(donePayload.message || "") ? "头条文章标题过长" : "头条文章未发布",

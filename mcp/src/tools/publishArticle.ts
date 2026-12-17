@@ -35,14 +35,14 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金、百家号文章或导入头条 Word 文章。头条和百家号 DOCX 默认用文件名作标题，可指定标题，支持存草稿和本地定时，默认公开发布。',
+  description: '发布掘金、百家号、头条或知乎文章。知乎支持 DOCX 标题识别与可选封面，并立即公开发布；头条和百家号 Word 参数及草稿能力按平台规则生效。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin', 'bjh', 'tt'],
-        description: '头条 tt 从文档导入，其他目标平台：juejin（掘金）或 bjh（百家号）。',
+        enum: ['juejin', 'bjh', 'tt', 'zhihu'],
+        description: 'zhihu（知乎 DOCX）、tt（头条）、bjh（百家号）或 juejin（掘金）。',
       },
       phone: {
         type: 'string',
@@ -50,7 +50,7 @@ export const publishArticleTool: Tool = {
       },
       title: {
         type: 'string',
-        description: '文章标题，头条 2～30 字，百家号 2～64 字（中文及中文标点按 1 字、英文和数字按 0.5 字计）。DOCX 默认取文件名。',
+        description: '文章标题（知乎可选，最多 100 字；头条 2～30 字；百家号 2～64 字）。头条/百家号 DOCX 默认取文件名。',
       },
       content: {
         type: 'string',
@@ -58,7 +58,7 @@ export const publishArticleTool: Tool = {
       },
       file: {
         type: 'string',
-        description: '文章文件路径（掘金支持 .md/.txt，百家号支持 .md/.txt/.docx/.pdf；百家号 .md 仅按段落和本地插图解析，不渲染 Markdown 语法）。content 和 file 至少提供一个。',
+        description: '文章文件路径（知乎 .docx 最大 30 MB；掘金 .md/.txt；百家号 .md/.txt/.docx/.pdf）。知乎和头条必须传文件。',
       },
       cover: {
         type: 'string',
@@ -102,8 +102,8 @@ export const publishArticleTool: Tool = {
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt') {
-    throw new Error('platform must be juejin or bjh or tt');
+  if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt' && args.platform !== 'zhihu') {
+    throw new Error('platform must be juejin or bjh or tt or zhihu');
   }
   const platform = args.platform;
 
@@ -124,7 +124,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const file = getNonEmptyString(args.file);
   const cover = getNonEmptyString(args.cover);
   const covers = args.covers;
-  if (covers !== undefined && (!Array.isArray(covers) || covers.length !== 3 || covers.some(item => !getNonEmptyString(item)) || cover || platform === 'juejin')) {
+  if (covers !== undefined && (!Array.isArray(covers) || covers.length !== 3 || covers.some(item => !getNonEmptyString(item)) || cover || platform === 'juejin' || platform === 'zhihu')) {
     throw new Error('covers 必须是三张图片，不能与 cover 一起使用');
   }
   if (args.noCover && (covers || cover)) throw new Error('noCover 与封面图片冲突');
@@ -137,11 +137,18 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   for (const key of ['draft', 'ttFirst', 'ttSyncMicro', 'noCover', 'bjhAi', 'bjhPodcast']) {
     if (args[key] != null && typeof args[key] !== 'boolean') throw new Error(`${key} must be boolean`);
   }
-  if (platform !== 'tt' && !(platform === 'bjh' && file && /\.docx$/i.test(file)) && title === null) throw new Error('title must be non-empty string');
+  if (platform !== 'tt' && platform !== 'zhihu' && !(platform === 'bjh' && file && /\.docx$/i.test(file)) && title === null) throw new Error('title must be non-empty string');
   if (platform === 'bjh' && cover === null && !covers) {
     throw new Error('cover must be a non-empty local image path for bjh articles');
   }
-  if (args.platform === 'tt') {
+  if (platform === 'zhihu') {
+    for (const key of ['content', 'category', 'tags', 'summary', 'publishAt', 'draft', 'covers']) {
+      if (args[key] != null) throw new Error('知乎文档导入不接受 ' + key);
+    }
+    if (file === null || !/\.docx$/i.test(file)) throw new Error('知乎 file 必须是 .docx');
+    if (args.title != null && (!title || Array.from(title).length > 100 || /[\r\n]/.test(title))) throw new Error('知乎标题需为 1–100 字单行文本');
+    if (cover !== null && !/\.(jpe?g|png)$/i.test(cover)) throw new Error('知乎封面仅支持 JPG、JPEG、PNG');
+  } else if (args.platform === 'tt') {
     for (const key of ['content', 'category', 'tags', 'summary']) {
       if (args[key] != null) throw new Error(`头条文档导入不接受 ${key}`);
     }
@@ -224,7 +231,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     });
   }
 
-  if (platform === 'tt' && result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
+  if ((platform === 'tt' || platform === 'zhihu') && result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
     return JSON.stringify({ status: result.lastJson.resultStatus, id: result.lastJson.id, message: result.lastJson.message });
   }
   if (result.exitCode === 4) {

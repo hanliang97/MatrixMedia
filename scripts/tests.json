@@ -56,6 +56,11 @@
       "description": "AI Key 本地存储：加密落盘、打码返回、编辑留空沿用原 Key、删除与默认配置"
     },
     {
+      "name": "zhihu-article",
+      "file": "scripts/test-zhihu-article.js",
+      "description": "知乎 Word 标题识别、上传副本去重、原稿保护及 CLI 参数"
+    },
+    {
       "name": "article-republish",
       "file": "scripts/test-article-republish.js"
     },

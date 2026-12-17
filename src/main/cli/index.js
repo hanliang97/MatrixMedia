@@ -1,6 +1,7 @@
 "use strict";
 
 import { validateToutiaoArticleFile } from "../services/toutiaoArticleFile.js";
+import { validateZhihuArticle } from "../services/zhihuArticleFile.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import path from "path";
 import fs from "fs";
@@ -726,6 +727,18 @@ export async function runCliMain(argv = process.argv) {
     const articleOptions = v.articleOptions && {
       ...v.articleOptions, covers: v.articleOptions.covers.map(file => path.resolve(file)),
     };
+    const wordOnly = v.platform === "头条" || v.platform === "知乎";
+    let zhihuFields = {};
+    if (v.platform === "知乎") {
+      try {
+        const checked = validateZhihuArticle({ articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover });
+        v.title = checked.title;
+        zhihuFields = { sourceTitle: checked.sourceTitle };
+      } catch (error) {
+        console.error(error.message);
+        return 2;
+      }
+    }
     const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
     const publishMode = v.draft ? "draft" : "publish";
     if (v.platform === "头条") {
@@ -739,8 +752,8 @@ export async function runCliMain(argv = process.argv) {
       pt: v.platform,
     });
     const title = String(v.title || "").trim() || path.basename(resolvedArticleFile);
-    const category = String(v.category || "").trim();
-    const tags = String(v.tags || "").trim();
+    const category = wordOnly ? "" : String(v.category || "").trim();
+    const tags = wordOnly ? "" : String(v.tags || "").trim();
     const summary = String(v.summary || "");
     const content = String(v.content || "");
     const selectedFile = articleFileName(resolvedArticleFile);
@@ -753,6 +766,7 @@ export async function runCliMain(argv = process.argv) {
       data: {
         title: v.title ? title : "",
         articleOptions,
+        ...zhihuFields,
         content,
         articleFilePath: resolvedArticleFile,
         coverPath: resolvedCover,
@@ -786,6 +800,7 @@ export async function runCliMain(argv = process.argv) {
       bq: tags,
       articleFilePath: resolvedArticleFile,
       articleOptions,
+      ...zhihuFields,
       coverPath: resolvedCover,
       category,
       summary,
@@ -977,8 +992,8 @@ export async function runCliMain(argv = process.argv) {
                 console.log(
                   JSON.stringify({
                     channel,
-                    status: v.platform === "头条" ? completion.exitCode === 0 : ok,
-                    resultStatus: v.platform === "头条" ? completion.status : resultStatus,
+                    status: wordOnly ? completion.exitCode === 0 : ok,
+                    resultStatus: wordOnly ? completion.status : resultStatus,
                     ...verified,
                     publishMode,
                     ...(typeof payload?.draftVerified === "boolean"
@@ -1000,10 +1015,10 @@ export async function runCliMain(argv = process.argv) {
                     : "文章发布成功"
                   : "文章发布失败";
                 updateRecord(
-                  v.platform === "头条" || v.draft ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
+                  wordOnly || v.draft ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
                   (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
                 );
-                finish(v.platform === "头条" ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
+                finish(wordOnly ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {
                 if (
                   payload &&
