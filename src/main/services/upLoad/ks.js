@@ -13,6 +13,7 @@ import {
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
 import { normalizeForCompare } from "./textReadback.js";
 import { selectLocationPoi } from "./locationPoi.js";
+import { watchKsDraftLocation } from "./ksDraftLocation.js";
 
 const KS_MANAGE_URL = "https://cp.kuaishou.com/article/manage/video";
 
@@ -694,6 +695,7 @@ export default async function (page, data, window, event) {
   }
 
   let productAttachmentPending = false;
+  let draftLocation;
   try {
     // 用 pollPageUntil 替代 waitForSelector，避免 puppeteer 默认 protocolTimeout
     // (约 180s) 在大文件/弱网下把单次 Runtime.callFunctionOn 砍掉。
@@ -706,6 +708,7 @@ export default async function (page, data, window, event) {
     );
 
     const address = String((data.data && data.data.address) || "").trim();
+    if (isDraftMode && address) draftLocation = watchKsDraftLocation(page, descFillText);
     if (address) await selectLocationPoi(page, "快手", address);
 
     // 自定义封面：仅当传入 coverPath；失败抛错中止本次发布
@@ -753,6 +756,7 @@ export default async function (page, data, window, event) {
         throw new Error("提交前校验失败：快手描述编辑器为空（可能被页面重置），已中止发布");
       }
     }
+    if (draftLocation) await draftLocation.beforeLeave();
     const urlBefore = readPageUrl(page);
     const publishClickedAt = Date.now();
     const clicked = await page.evaluate((text) => {
@@ -786,9 +790,11 @@ export default async function (page, data, window, event) {
     }
     console.log(
       isDraftMode
-        ? `✅ 快手已点击存草稿入口（网页端无草稿箱，未能核验），click via=${clicked.via}`
+        ? `✅ 快手已点击存草稿入口，click via=${clicked.via}`
         : `✅ 快手视频已触发发布，click via=${clicked.via}`
     );
+    const draftVerdictOverride = draftLocation && await draftLocation.verify();
+    const locationVerified = draftVerdictOverride?.outcome === "verified";
     await replyPublishOutcome({
       page,
       data,
@@ -796,10 +802,11 @@ export default async function (page, data, window, event) {
       event,
       urlBefore,
       isDraftMode,
-      successMessage: isDraftMode
-        ? "已点击取消发布/存草稿入口（快手网页端无草稿箱，无法核验）"
-        : "上传成功",
-      extraPayload: isDraftMode ? { draftUnverified: true } : {},
+      draftVerdictOverride,
+      successMessage: !isDraftMode ? "上传成功" : locationVerified
+        ? "已核对快手草稿位置；网页「继续编辑」会重置位置，发布前请重新确认"
+        : "已点击取消发布/存草稿入口（快手网页端无草稿箱，无法核验）",
+      extraPayload: isDraftMode && !locationVerified ? { draftUnverified: true } : {},
       // 直接发布：与抖音/视频号/番茄同策略，成功信号命中后经作品管理页反查核验
       verifyPublishOutcome: isDraftMode
         ? undefined
@@ -821,5 +828,7 @@ export default async function (page, data, window, event) {
       } : {}),
     });
     console.error("❌ 发布失败", e);
+  } finally {
+    if (draftLocation) draftLocation.dispose();
   }
 }

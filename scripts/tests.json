@@ -200,6 +200,11 @@
       "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："
     },
     {
+      "name": "ks-draft-location",
+      "file": "scripts/test-ks-draft-location.js",
+      "description": "快手草稿地点：自动保存与重新读取的稿件、地点 ID 核对及监听清理"
+    },
+    {
       "name": "ks-no-download",
       "file": "scripts/test-ks-no-download.js",
       "description": "快手禁下载参数单元测试（不依赖 Electron / 平台页面）："

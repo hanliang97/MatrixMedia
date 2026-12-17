@@ -119,9 +119,11 @@ export function locationDom({ platform, action, index, expected, keyword, candid
     const menus = all(document, ".ant-cascader-menu");
     const options = all(menus[index], ".ant-cascader-menu-item").filter(enabled);
     if (!options.length) return false;
-    const match = only(expected ? options.filter((el) => matches(el, expected)) : options);
-    if (!match) throw new Error("快手地区未匹配或不唯一，请填写 省/市/区|地点名称");
-    match.click();
+    // 菜单可能先显示加载项，再异步填入地区。未命中时沿用外层有界等待。
+    const candidates = expected ? options.filter((el) => matches(el, expected)) : options;
+    if (!candidates.length) return false;
+    if (candidates.length > 1) throw new Error("快手地区不唯一，请填写 省/市/区|地点名称");
+    candidates[0].click();
     return true;
   }
   if (action === "openCard") {
@@ -285,7 +287,7 @@ export async function selectLocationPoi(page, platform, value) {
     const status = await wait(() => run("openRegion", { expected: region[0] }), "地区选择框不可用");
     if (status === "opened") {
       for (let index = 0; index < Math.max(1, region.length); index++) {
-        await wait(() => run("region", { index, expected: region[index] }), "地区候选未出现");
+        await wait(() => run("region", { index, expected: region[index] }), "地区未匹配，请核对 省/市/区|地点名称");
       }
     }
   } else {

@@ -99,6 +99,11 @@ function installFixture(platform, scenario, name) {
       menu.className = "ant-cascader-menu";
       menu.innerHTML = `<li class="ant-cascader-menu-item">${region[i]}</li>`;
       menus.append(menu);
+      if (i === 0 && scenario === "success") {
+        // 快手可能先挂载地区菜单，再异步填充名称。
+        menu.firstChild.textContent = "加载中";
+        setTimeout(() => { menu.firstChild.textContent = region[i]; }, 350);
+      }
       menu.firstChild.onclick = () => {
         if (i < region.length - 1) return openLevel(i + 1);
         menus.hidden = true;

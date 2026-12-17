@@ -162,6 +162,7 @@ async function main() {
   // 原样执行 ks.js 的发布分支，只替换外部系统依赖；挂车模块使用真实实现。
   const imports = {
     "./locationPoi.js": url(`export async function selectLocationPoi() { throw new Error("未设置位置不应操作地点控件"); }`),
+    "./ksDraftLocation.js": url(`export function watchKsDraftLocation() { throw new Error("未设置位置不应监听草稿地点"); }`),
     "./ksProductLink.js": url(moduleSource),
     "./textReadback.js": url(textReadbackSource),
     "../coverCompat.js": url(`export const normalizeCoverForUpload=async(p)=>p;`),
