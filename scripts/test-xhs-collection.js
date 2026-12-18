@@ -27,10 +27,10 @@ const {
 } = require("../src/main/services/upLoad/xhsCollection");
 
 // 1. 基础常量与名称归一化
-assert.deepStrictEqual(SUPPORTED_COLLECTION_PLATFORMS, ["抖音", "小红书"]);
+assert.deepStrictEqual(SUPPORTED_COLLECTION_PLATFORMS, ["抖音", "小红书", "百家号"]);
 assert.strictEqual(isCollectionSupportedPlatform("抖音"), true);
 assert.strictEqual(isCollectionSupportedPlatform("小红书"), true);
-assert.strictEqual(isCollectionSupportedPlatform("百家号"), false);
+assert.strictEqual(isCollectionSupportedPlatform("百家号"), true);
 assert.ok(COLLECTION_PLACEHOLDER_LABELS.includes("选择合集"));
 assert.ok(COLLECTION_PLACEHOLDER_LABELS.includes("不选择合集"));
 assert.strictEqual(isCollectionPlaceholder("选择合集"), true);
