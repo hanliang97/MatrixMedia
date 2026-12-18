@@ -8,7 +8,7 @@ require("@babel/register")({
   presets: [["@babel/preset-env", { targets: { node: "20" }, modules: "commonjs" }]],
 });
 const assert = require("node:assert/strict");
-const { JSDOM } = require("jsdom");
+let JSDOM;
 const { parsePublishArgs, publishBodyToArgv } = require("../src/main/cli/parsePublishArgs");
 const { selectBjhCollection } = require("../src/main/services/upLoad/bjhCollection");
 
@@ -45,6 +45,38 @@ async function test() {
   const data = { data: parsed.value };
   await selectBjhCollection(null, { data: {} });
 
+  // 基础用例无需额外依赖，覆盖入口参数、轮询、回读及提交前表单重置。
+  const steps = [];
+  let selected = "";
+  const mockPage = {
+    evaluate: async (_fn, action, name) => {
+      assert.equal(name, "旅行");
+      steps.push(action);
+      if (action === "read") return { selected };
+      if (action === "choose") {
+        if (steps.length === 2) return { pending: true };
+        selected = name;
+      }
+      return { ok: true };
+    },
+    waitForTimeout: async () => {},
+  };
+  const check = await selectBjhCollection(mockPage, data);
+  assert.deepEqual(steps, ["open", "choose", "choose", "read"]);
+  await check();
+  selected = "";
+  await assert.rejects(check, /提交前回读不一致/);
+  await assert.rejects(selectBjhCollection(null, { collection: "请选择合集" }), /完整名称/);
+  console.log("test-bjh-collection: HTTP, CLI and pre-submit checks passed");
+
+  try {
+    require.resolve("jsdom");
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") throw err;
+    console.log("跳过可选 DOM 用例：请安装 jsdom@24 后重跑");
+    return;
+  }
+  ({ JSDOM } = require("jsdom"));
   const native = html => '<select aria-label="合集"><option>请选择合集</option>' + html + "</select>";
   const page = fixture(native("<option>旅行记录</option><option>旅行</option>"));
   let changed = 0;
