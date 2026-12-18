@@ -30,6 +30,13 @@ async function run() {
     { title: '存草稿未收到新回执', save: 'stale', rename: true, draft: true, timeout: true, ok: true },
     { title: '同标题草稿已保存', save: 'immediate', draft: true, ok: true },
     { title: '保存后正文丢失', save: 'empty', ok: false },
+    { title: '作品声明异步勾选', statement: 'check', ok: true },
+    { title: '作品声明异步取消', statement: 'uncheck', ok: true },
+    { title: '先取消旧声明再选择新声明', statement: 'switch', ok: true },
+    { title: '声明已经勾选时不重复点击', statement: 'matched', ok: true },
+    { title: '平台锁定作品声明', statement: 'disabled', ok: false },
+    { title: '声明点击后未生效', statement: 'ignored', ok: false },
+    { title: '旧版多选声明在导入前拦截', statement: 'exclusive', ok: false },
     { title: '测试', existing: '请输入正文', ok: false }, // 同样的文字，真正的用户段落不可覆盖
     { title: '预览直接发布', previewOnly: 'new', ok: true },
     { title: '提交后审核中', previewOnly: 'pending', ok: true },
@@ -39,7 +46,7 @@ async function run() {
   ];
   const originalReader = receiptModule.createArticleListReader;
   try {
-    for (const { title, counter, existing, emptyTitle, saveFailed, coverDelay, previewOnly, ok, save, rename, draft, timeout } of cases) {
+    for (const { title, counter, existing, emptyTitle, saveFailed, coverDelay, previewOnly, ok, save, rename, draft, timeout, statement } of cases) {
       const currentFile = emptyTitle || save ? path.join(dir, '文章.docx') : file;
       fs.writeFileSync(currentFile, title);
       const page = await browser.newPage();
@@ -91,6 +98,33 @@ async function run() {
         page.waitForFunction = (fn, opts, ...args) =>
           wait(fn, opts.timeout === 60000 ? { ...opts, timeout: 1500 } : opts, ...args);
       }
+      if (statement) {
+        await page.evaluate(mode => {
+          const source = document.createElement('div');
+          source.className = 'source-info-wrap';
+          source.innerHTML = '<label><input type="checkbox">取材网络</label><label><input type="checkbox">引用站内</label>';
+          document.body.append(source);
+          const [network, site] = source.querySelectorAll('input');
+          network.checked = mode === 'uncheck' || mode === 'matched';
+          network.disabled = mode === 'disabled';
+          site.checked = mode === 'switch';
+          window.statementClicks = [];
+          source.addEventListener('click', event => {
+            const input = event.target;
+            if (!input.matches('input')) return;
+            const wanted = input.checked;
+            // 受控复选框会先回滚浏览器默认状态，再异步替换节点。
+            event.preventDefault();
+            window.statementClicks.push(input.parentElement.textContent);
+            if (mode === 'ignored' || (mode === 'switch' && input === network && source.querySelectorAll('input')[1].checked)) return;
+            setTimeout(() => {
+              const next = input.cloneNode();
+              next.checked = wanted;
+              input.replaceWith(next);
+            }, 250);
+          });
+        }, statement);
+      }
       let reads = 0;
       if (previewOnly) {
         receiptModule.createArticleListReader = () => ({
@@ -112,10 +146,31 @@ async function run() {
       let receipt;
       const data = { articleFilePath: currentFile };
       if (save) data.title = title;
+      if (statement) {
+        const statements = statement === 'uncheck' ? [] :
+          statement === 'exclusive' ? ['取材网络', '虚构演绎，故事经历'] : ['取材网络'];
+        data.title = title;
+        data.articleOptions = { coverMode: 'auto', covers: [], statements };
+        await page.evaluate(() => { document.querySelector('#saveState').className = 'footer-draft-save'; });
+      }
       await publish(page, {data, publishToDraft: !!draft}, null, {reply: (_, value) => { receipt=value; }});
-      assert.equal(receipt.status, ok, receipt.message);
+      assert.equal(receipt.status, ok, `${title}: ${receipt.message}`);
+      if (statement === 'exclusive') {
+        assert.match(receipt.message, /头条作品声明最多选择一项/);
+        assert.deepEqual(await page.evaluate(() => window.actions), []);
+        assert.equal(receipt.noRetry, true);
+        await page.close();
+        continue;
+      }
       assert.deepEqual(await page.evaluate(()=>window.actions), existing ? [] : previewOnly ? ['import','upload','preview'] : coverDelay ? ['import','upload','preview','preview','confirm'] : ok && !draft ? ['import','upload','preview','confirm'] : ['import','upload']);
       if (save) assert.equal(await page.evaluate(() => window.edits > 0), !!rename, title);
+      if (statement) {
+        const clicks = await page.evaluate(() => window.statementClicks);
+        const expectedClicks = {
+          matched: [], disabled: [], switch: ['引用站内', '取材网络'],
+        };
+        assert.deepEqual(clicks, expectedClicks[statement] || ['取材网络'], title);
+      }
       if (draft) {
         assert.equal(receipt.draftVerified, !timeout);
         assert.equal(receipt.outcome, timeout ? 'draft_unverified' : 'draft_saved');
@@ -123,7 +178,9 @@ async function run() {
       }
       if (!existing) assert.equal(receipt.title, title);
       if (!ok) assert.match(receipt.message, existing ? /避免覆盖草稿/ : saveFailed ? /Word 已导入.*保存失败/ :
-        timeout ? /未能确认本次草稿已保存/ : save === 'empty' ? /正文为空/ : /超过 30 字/);
+        timeout ? /未能确认本次草稿已保存/ : save === 'empty' ? /正文为空/ :
+        statement === 'disabled' ? /「取材网络」.*不可操作/ :
+        statement === 'ignored' ? /等待「取材网络」勾选超时/ : /超过 30 字/);
       if (previewOnly) {
         assert.ok(reads >= 2, '预览前后各读取一次作品管理');
         assert.equal(resolvePublishCompletion(receipt).exitCode, ['new','pending'].includes(previewOnly) ? 0 : 4);

@@ -97,10 +97,14 @@
             <p class="form-tip">百家号按这里选择的封面发布；两平台可以使用不同图片。</p>
           </el-form-item>
           <el-form-item label="作品声明">
-            <el-checkbox-group v-model="word.statements" class="statements">
-              <el-checkbox v-for="item in statements" :key="item" :label="item" />
-            </el-checkbox-group>
-            <p class="form-tip">仅头条号生效，引用 AI 和百家号的 AI 声明分别设置。</p>
+            <el-radio-group v-model="ttStatement" class="statements">
+              <el-radio label="">不声明</el-radio>
+              <el-radio v-for="item in statements" :key="item" :label="item">{{ item }}</el-radio>
+            </el-radio-group>
+            <p v-if="word.statements.length > 1" class="statement-warning" role="alert">
+              原记录包含多项声明（{{ word.statements.join("、") }}），请为头条号重新选择一项或选「不声明」。
+            </p>
+            <p class="form-tip">头条号作品声明仅可单选，引用 AI 和百家号的 AI 声明分别设置。</p>
           </el-form-item>
           <el-form-item label="头条号设置">
             <el-checkbox v-model="word.syncMicro">同时发布微头条</el-checkbox>
@@ -371,6 +375,16 @@ export default {
     isZhihu() { return this.articlePlatform === "知乎"; },
     wordOnly() { return this.isWord || this.isZhihu; },
     titleLength() { return countArticleTitleLength(this.form.title); },
+    // 历史记录和发布参数继续使用数组。旧版多选记录必须由用户重新确认。
+    ttStatement: {
+      get() {
+        const items = this.word.statements;
+        return items.length > 1 ? null : items[0] || "";
+      },
+      set(value) {
+        this.word.statements = value ? [value] : [];
+      },
+    },
     saveAsDraft() { return this.delivery === "draft"; },
     scheduledPublish() { return this.delivery === "schedule"; },
     articleFileName() {
@@ -485,6 +499,7 @@ export default {
       const ttOptions = optionFor("头条");
       const bjhOptions = optionFor("百家号");
       this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
+        statements: [...(ttOptions?.statements || [])],
         ttCoverMode: ["single", "triple"].includes(ttOptions?.coverMode) ? ttOptions.coverMode : "auto",
         ttCovers: [...(ttOptions?.covers || []), "", "", ""].slice(0, 3),
         coverMode: bjhOptions?.coverMode === "triple" ? "triple" : "single",
@@ -508,8 +523,14 @@ export default {
           ? payload.failedTargets
           : [],
       };
-      this.metaVisible = false;
       this.loadAccounts();
+      if (this.isWord && this.word.statements.length > 1) {
+        this.checkedKeys = this.resolveRepublishCheckedKeys(this.republishContext.failedTargets);
+        this.platformVisible = false;
+        this.metaVisible = true;
+        return true;
+      }
+      this.metaVisible = false;
       this.platformVisible = true;
       this.$nextTick(() => {
         const checkedKeys = this.resolveRepublishCheckedKeys(
@@ -637,6 +658,7 @@ export default {
         return zhihuTitleError(this.form.title);
       }
       if (this.isWord && !/\.docx$/i.test(this.articleFilePath)) return "请选择 .docx 文档";
+      if (this.isWord && this.word.statements.length > 1) return "请为头条号重新选择一项作品声明或选「不声明」";
       if (!this.form.title.trim()) return "请填写文章标题";
       if (this.isWord && (this.titleLength < 2 || this.titleLength > 64)) return "文章标题须为 2～64 字";
       if (!this.form.content.trim() && !this.articleFilePath) return "请填写正文或选择文章文件";
@@ -1105,7 +1127,8 @@ export default {
 .cover-platform-note { color: #606266; font-size: 13px; margin: 6px 0; }
 .cover-required-hint { color: #e6a23c; font-size: 12px; margin-left: 8px; }
 .cover-row { display: flex; align-items: center; gap: 6px; line-height: 30px; margin: 4px 0; }
-.statements { display: flex; flex-wrap: wrap; line-height: 26px; }
+.statements { display: flex; flex-wrap: wrap; row-gap: 12px; padding: 8px 0; }
+.statement-warning { margin: 4px 0; color: #b45309; line-height: 1.5; }
 .summary { color: #52627a; overflow-wrap: anywhere; }
 .meta-form .el-form-item { margin-bottom: 14px; }
 .meta-form {

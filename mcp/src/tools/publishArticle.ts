@@ -66,7 +66,7 @@ export const publishArticleTool: Tool = {
       },
       covers: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3, description: '按顺序指定三张封面，和 cover 互斥。' },
       noCover: { type: 'boolean', description: '仅头条无封面。' },
-      ttStatements: { type: 'array', items: { type: 'string' }, description: '头条作品声明文案数组，例如引用AI。' },
+      ttStatements: { type: 'array', maxItems: 1, items: { type: 'string' }, description: '头条作品声明最多选择一项，例如 ["引用AI"]，空数组表示不声明。' },
       ttFirst: { type: 'boolean', description: '声明头条首发，须符合 72 小时独家要求。' },
       ttSyncMicro: { type: 'boolean', description: '同步发布微头条。' },
       bjhAi: { type: 'boolean', description: '百家号声明采用 AI 生成内容。' },
@@ -131,6 +131,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   if (platform !== 'tt' && ['noCover', 'ttFirst', 'ttStatements', 'ttSyncMicro'].some(key => args[key] !== undefined)) throw new Error('仅头条支持头条专属参数');
   if (platform !== 'bjh' && (args.bjhAi !== undefined || args.bjhPodcast !== undefined)) throw new Error('仅百家号支持百家号专属参数');
   if (args.ttStatements !== undefined && (!Array.isArray(args.ttStatements) || args.ttStatements.some(item => !getNonEmptyString(item)))) throw new Error('ttStatements 必须是声明数组');
+  if (Array.isArray(args.ttStatements) && args.ttStatements.length > 1) throw new Error('头条作品声明最多选择一项，请重新选择或不声明');
   for (const key of ['title', 'cover', 'publishAt']) {
     if (args[key] != null && !getNonEmptyString(args[key])) throw new Error(`${key} must be a non-empty string`);
   }
