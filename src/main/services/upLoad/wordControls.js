@@ -1,14 +1,15 @@
 // 控件按文案匹配，忽略正文、预览等区域。只在状态不符时点击，最后整体回读，防止平台互斥选项被静默取消。
-async function updateChecks(page, selector, fields) {
+async function updateChecks(page, selector, fields, optionalFields = []) {
   const entries = Object.entries(fields).filter(([, value]) => typeof value === "boolean");
   if (!entries.length) return;
-  const apply = (root, items, change, required) => {
+  const apply = (root, items, change, changedFields, optional) => {
     const labels = Array.from(document.querySelectorAll(root)).filter(el =>
       el.getClientRects().length && !el.closest("article,[contenteditable]"));
     for (const [text, wanted] of items) {
       const label = labels.find(el => el.textContent.replace(/\s/g, "") === text.replace(/\s/g, ""));
       const input = label && label.querySelector('input[type="checkbox"]');
-      if (!input && !wanted && !required.includes(text)) continue;
+      if (!input && optional.includes(text) && !changedFields.includes(text)) continue;
+      if (!input && !wanted && !changedFields.includes(text)) continue;
       if (!input) return { error: `找不到「${text}」` };
       if (input.checked === wanted) continue;
       if (!change) return { error: `「${text}」状态与设置不符` };
@@ -22,7 +23,7 @@ async function updateChecks(page, selector, fields) {
   };
   const changed = [];
   for (const entry of entries) {
-    const { error, clicked } = await page.evaluate(apply, selector, [entry], true, changed);
+    const { error, clicked } = await page.evaluate(apply, selector, [entry], true, changed, optionalFields);
     if (error) throw new Error(error);
     if (!clicked) continue;
 
@@ -33,14 +34,14 @@ async function updateChecks(page, selector, fields) {
     let matched = 0;
     while (matched < 2) {
       await page.waitForTimeout(100);
-      const result = await page.evaluate(apply, selector, [entry], false, changed);
+      const result = await page.evaluate(apply, selector, [entry], false, changed, optionalFields);
       matched = result.error ? 0 : matched + 1;
       if (matched < 2 && Date.now() >= deadline) {
         throw new Error(`等待「${text}」${wanted ? "勾选" : "取消勾选"}超时，未确认设置生效`);
       }
     }
   }
-  const { error } = await page.evaluate(apply, selector, entries, false, changed);
+  const { error } = await page.evaluate(apply, selector, entries, false, changed, optionalFields);
   if (error) throw new Error(error);
 }
 
@@ -58,7 +59,7 @@ export function configureToutiao(page, options, labels) {
     for (const label of labels) if (!selected.has(label)) fields[label] = false;
     for (const label of labels) if (selected.has(label)) fields[label] = true;
   }
-  return updateChecks(page, '.pgc-edit-cell label.byte-checkbox, .source-info-wrap label', fields);
+  return updateChecks(page, '.pgc-edit-cell label.byte-checkbox, .source-info-wrap label', fields, ["发布得更多收益"]);
 }
 
 // 同一页的多个原生 radio 可以同时 checked。以组件的可见选中态和实际格数为准。
