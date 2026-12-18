@@ -278,7 +278,7 @@ export function publishArticleHelpText() {
   -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；知乎 .docx 最大 30 MB；百家号 .md 不渲染 Markdown 语法）
       --cover <path>    封面图片路径，三图按顺序重复传三次（百家号必填；知乎可选单张 JPG/PNG）
       --no-cover        头条无封面，不与 --cover 同用
-      --tt-statement <文案>  头条作品声明，如 引用AI，可重复
+      --tt-statement <文案>  头条作品声明，如 引用AI，最多指定一次
       --tt-first        声明头条首发，须符合 72 小时独家要求
       --tt-sync-micro   同步发布微头条
       --bjh-ai          百家号声明采用 AI 生成内容

@@ -70,6 +70,12 @@ process.exit(0);
 
 const toutiao = { platform: 'tt', phone: 'test-group', file: '测试 文件.docx' };
 
+test('头条拒绝多个作品声明，不创建发布任务', async () => {
+  await assert.rejects(handlePublishArticle({
+    ...toutiao, ttStatements: ['取材网络', '虚构演绎，故事经历'],
+  }), /头条作品声明最多选择一项/);
+});
+
 // 走真实 stdio tools/call → 发布任务 → CLI 子进程，只替代最后的发布程序。
 test('头条 Word 文档通过 MCP 原样传参，并返回核验结果', async () => {
   const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));

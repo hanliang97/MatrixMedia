@@ -104,6 +104,8 @@ assert.equal(ok([...tt, "-t", "最终标题", "--draft"]).title, "最终标题")
 assert.equal(ok([...tt, "--publish-at", "2028-01-01 10:00:00"]).publishAt, "2028-01-01 10:00:00");
 assert.equal(ok([...tt, "--no-cover", "--draft"]).articleOptions.coverMode, "none");
 assert.equal(ok([...tt, "--tt-sync-micro", "--tt-statement", "引用AI"]).articleOptions.syncMicro, true);
+assert.deepEqual(ok([...tt, "--tt-statement", "虚构演绎，故事经历"]).articleOptions.statements, ["虚构演绎，故事经历"]);
+fail([...tt, "--tt-statement", "取材网络", "--tt-statement", "虚构演绎，故事经历"], "头条作品声明最多选择一项");
 assert.deepEqual(ok([...tt, "--cover", "1.png", "--cover", "2.png", "--cover", "3.png"]).articleOptions.covers, ["1.png","2.png","3.png"]);
 fail([...tt, "--bjh-ai"], "仅百家号");
 fail([...tt, "--cover", "1.png", "--cover", "2.png"], "1 或 3");
