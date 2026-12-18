@@ -383,6 +383,11 @@
       "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
     },
     {
+      "name": "stats-work-title",
+      "file": "scripts/test-stats-work-title.js",
+      "description": "作品统计按标题查询：归一化后的匹配优先级、空查询与 Unicode 前缀边界"
+    },
+    {
       "name": "telemetry-preference",
       "file": "scripts/test-telemetry-preference.js"
     },
