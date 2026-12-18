@@ -37,6 +37,8 @@ async function run() {
     { title: '平台锁定作品声明', statement: 'disabled', ok: false },
     { title: '声明点击后未生效', statement: 'ignored', ok: false },
     { title: '旧版多选声明在导入前拦截', statement: 'exclusive', ok: false },
+    { title: '账号没有同步微头条入口时继续发布', syncMicro: 'missing', ok: true },
+    { title: '账号有同步微头条入口时正常勾选', syncMicro: 'available', ok: true },
     { title: '测试', existing: '请输入正文', ok: false }, // 同样的文字，真正的用户段落不可覆盖
     { title: '预览直接发布', previewOnly: 'new', ok: true },
     { title: '提交后审核中', previewOnly: 'pending', ok: true },
@@ -46,7 +48,7 @@ async function run() {
   ];
   const originalReader = receiptModule.createArticleListReader;
   try {
-    for (const { title, counter, existing, emptyTitle, saveFailed, coverDelay, previewOnly, ok, save, rename, draft, timeout, statement } of cases) {
+    for (const { title, counter, existing, emptyTitle, saveFailed, coverDelay, previewOnly, ok, save, rename, draft, timeout, statement, syncMicro } of cases) {
       const currentFile = emptyTitle || save ? path.join(dir, '文章.docx') : file;
       fs.writeFileSync(currentFile, title);
       const page = await browser.newPage();
@@ -125,6 +127,29 @@ async function run() {
           });
         }, statement);
       }
+      if (syncMicro) {
+        await page.evaluate(mode => {
+          const source = document.createElement('div');
+          source.className = 'pgc-edit-cell';
+          if (mode === 'available') {
+            source.innerHTML = '<label class="byte-checkbox"><input type="checkbox">发布得更多收益</label>';
+          }
+          document.body.append(source);
+          window.syncMicroClicks = [];
+          source.addEventListener('click', event => {
+            const input = event.target;
+            if (!input.matches('input')) return;
+            const wanted = input.checked;
+            event.preventDefault();
+            window.syncMicroClicks.push(input.parentElement.textContent);
+            setTimeout(() => {
+              const next = input.cloneNode();
+              next.checked = wanted;
+              input.replaceWith(next);
+            }, 250);
+          });
+        }, syncMicro);
+      }
       let reads = 0;
       if (previewOnly) {
         receiptModule.createArticleListReader = () => ({
@@ -146,11 +171,11 @@ async function run() {
       let receipt;
       const data = { articleFilePath: currentFile };
       if (save) data.title = title;
-      if (statement) {
-        const statements = statement === 'uncheck' ? [] :
+      if (statement || syncMicro) {
+        const statements = !statement ? undefined : statement === 'uncheck' ? [] :
           statement === 'exclusive' ? ['取材网络', '虚构演绎，故事经历'] : ['取材网络'];
         data.title = title;
-        data.articleOptions = { coverMode: 'auto', covers: [], statements };
+        data.articleOptions = { coverMode: 'auto', covers: [], statements, syncMicro: Boolean(syncMicro) };
         await page.evaluate(() => { document.querySelector('#saveState').className = 'footer-draft-save'; });
       }
       await publish(page, {data, publishToDraft: !!draft}, null, {reply: (_, value) => { receipt=value; }});
@@ -170,6 +195,10 @@ async function run() {
           matched: [], disabled: [], switch: ['引用站内', '取材网络'],
         };
         assert.deepEqual(clicks, expectedClicks[statement] || ['取材网络'], title);
+      }
+      if (syncMicro) {
+        const clicks = await page.evaluate(() => window.syncMicroClicks);
+        assert.deepEqual(clicks, syncMicro === 'available' ? ['发布得更多收益'] : [], title);
       }
       if (draft) {
         assert.equal(receipt.draftVerified, !timeout);
