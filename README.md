@@ -525,7 +525,7 @@ yarn build
 
 | 赞助商 | 说明 |
 | :---: | --- |
-| <a href="https://lovetokenai.xyz/"><img src="./lib/sponsor/lovetokenai.png" alt="lovetokenai" width="96" /></a> | **Token 赞助 · [lovetokenai](https://lovetokenai.xyz/)**（[lovetokenai.xyz](https://lovetokenai.xyz/)）<br><br>lovetokenai 面向开发者与团队提供稳定、开放、高性价比的多模型 API 聚合服务，可供企业使用，蒸馏特用，个人稳定使用，日常低价模型消耗，主流模型的低价渠道均可放心选择。 |
+| [![lovetokenai](./lib/sponsor/lovetokenai.png)](https://lovetokenai.xyz/) | **Token 赞助 · [lovetokenai](https://lovetokenai.xyz/)**（[lovetokenai.xyz](https://lovetokenai.xyz/)）<br><br>lovetokenai 面向开发者与团队提供稳定、开放、高性价比的多模型 API 聚合服务，可供企业使用，蒸馏特用，个人稳定使用，日常低价模型消耗，主流模型的低价渠道均可放心选择。 |
 
 ---
 
