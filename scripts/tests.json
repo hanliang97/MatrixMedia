@@ -425,6 +425,11 @@
       "description": "主窗口导航守卫回归测试（Issue #35「安全审计 · Electron 安全配置」）"
     },
     {
+      "name": "ks-collection",
+      "file": "scripts/test-ks-collection.js",
+      "description": "快手合集精确匹配、歧义阻断、选中回读与参数透传（#84）"
+    },
+    {
       "name": "xhs-collection",
       "file": "scripts/test-xhs-collection.js",
       "description": "小红书视频合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"

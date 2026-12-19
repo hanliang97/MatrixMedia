@@ -160,7 +160,11 @@ async function main() {
   }
 
   // 原样执行 ks.js 的发布分支，只替换外部系统依赖；挂车模块使用真实实现。
+  const collectionShared = fs.readFileSync(path.join(root, "src/shared/videoCollection.js"), "utf8");
+  const collectionSource = fs.readFileSync(path.join(root, "src/main/services/upLoad/ksCollection.js"), "utf8")
+    .replace('"../../../shared/videoCollection.js"', `"${url(collectionShared)}"`);
   const imports = {
+    "./ksCollection.js": url(collectionSource),
     "./ksProductLink.js": url(moduleSource),
     "./textReadback.js": url(textReadbackSource),
     "../coverCompat.js": url(`export const normalizeCoverForUpload=async(p)=>p;`),
@@ -195,6 +199,18 @@ async function main() {
         assert.equal(globalThis.__ksProductTest[0].kind, "failure");
         assert.equal(globalThis.__ksProductTest[0].extraPayload.outcome, "product_link_failed");
       }
+      // 挂车已成功但合集未命中，草稿与直接发布均不得继续。
+      globalThis.__ksProductTest = [];
+      const missing = pageFor();
+      const evaluate = missing.evaluate;
+      missing.evaluate = (fn, arg) => arg === "list" ? { names: ["其他"] } : evaluate(fn, arg);
+      await publish(missing, { filePath: "/offline/sample.mp4", data: { collection: "日常" },
+        publishMode, publishOptions: { link } }, {}, {});
+      assert.ok(!missing.events.some((x) => x[0] === "submit"));
+      assert.equal(globalThis.__ksProductTest.length, 1);
+      assert.equal(globalThis.__ksProductTest[0].kind, "failure");
+      assert.match(globalThis.__ksProductTest[0].message, /未找到目标合集/);
+
       for (const configuredLink of [undefined, link]) {
         globalThis.__ksProductTest = [];
         const page = pageFor();
