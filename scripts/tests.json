@@ -378,6 +378,11 @@
       "file": "scripts/test-stale-publish-reconcile.js"
     },
     {
+      "name": "stats-help",
+      "file": "scripts/test-stats-help.js",
+      "description": "统计命令帮助：三条 CLI 命令各显示对应功能说明"
+    },
+    {
       "name": "stats-trend",
       "file": "scripts/test-stats-trend.js",
       "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
