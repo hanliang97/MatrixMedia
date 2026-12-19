@@ -265,10 +265,10 @@ matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx
 matrixmedia cli accounts --json
 matrixmedia cli history --json --days 7
 
-# 数据统计：先采集，再读快照 / 查单个视频
+# 数据统计：同一分组和平台先采集，再读快照 / 查刚采集的作品
 matrixmedia cli stats-sync -p sph --phone 123
 matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "视频完整标题"
+matrixmedia cli stats-work -p sph --phone 123 --title "刚采集的视频完整标题"
 
 # 评论互动：拉评论 → dry-run 校验 → 人工核准后真发
 matrixmedia cli comments -p ks --phone 123

@@ -309,10 +309,12 @@ matrixmedia cli publish-article -p bjh --phone 账号名 -f ./文章.docx -t "�
 示例：
 
 ```bash
+matrixmedia cli stats-sync -p sph --phone 123
 matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-sync -p dy --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
+matrixmedia cli stats-work -p sph --phone 123 --title "刚采集的视频完整标题"
 ```
+
+将最后一条命令的标题替换为此次采集到的作品完整标题；三个命令须使用同一分组和平台，避免读取其他账号的旧快照。
 
 ## 评论互动命令（comments / comments-reply / comments-probe）
 
