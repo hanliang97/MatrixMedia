@@ -1,4 +1,5 @@
 import path from "path";
+import { selectBjhCollection } from "./bjhCollection.js";
 import {
   readPageUrl,
   replyPublishFailure,
@@ -487,6 +488,7 @@ export default async function (page, data, window, event) {
     );
     await page.waitForTimeout(1000);
 
+    const verifyCollection = await selectBjhCollection(page, data);
     const actionText = isDraftMode ? "存草稿" : "发布";
 
     // 草稿 / 发布 二选一点击，不能两个都点（先点存草稿会改变页面状态，发布按钮就摸不到了）
@@ -547,12 +549,15 @@ export default async function (page, data, window, event) {
     let clickSuccess = false;
     const urlBefore = readPageUrl(page);
     for (let attempt = 1; attempt <= 10; attempt++) {
-      await page.mouse.click(cx, cy, { delay: 80 });
-      console.log(
-        `[bjh] 第 ${attempt} 次点击「${actionText}」at (${Math.round(
-          cx
-        )}, ${Math.round(cy)})`
-      );
+      if (verifyCollection) {
+        // 合集选择可能导致表单重排。回读后按操作名称点击，避免旧坐标误触发布。
+        await verifyCollection();
+        const action = await clickBjhActionButton(page, actionText);
+        if (!action.ok) throw new Error("百家号操作按钮不可用：" + actionText);
+      } else {
+        await page.mouse.click(cx, cy, { delay: 80 });
+      }
+      console.log(`[bjh] 第 ${attempt} 次点击「${actionText}」`);
 
       // 等最多 10s，监听消息框出现
       const appeared = await page
