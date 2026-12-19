@@ -88,6 +88,21 @@ let tray;
 let mainWin = null;
 let allowQuit = false;
 
+// 主窗口关闭时只是隐藏（托盘常驻），macOS 点 Dock 图标触发 activate、
+// 再次启动触发 second-instance，都要把隐藏的主窗口重新显示出来，
+// 否则会出现「Dock 只剩图标、点了没界面」。
+function showMainWindow() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (mainWin.isMinimized()) mainWin.restore();
+  if (!mainWin.isVisible()) mainWin.show();
+  mainWin.focus();
+}
+
+if (!cliMode) {
+  app.on("activate", showMainWindow);
+  app.on("second-instance", showMainWindow);
+}
+
 function notifyQuitWarning() {
   const win = mainWin && !mainWin.isDestroyed() ? mainWin : null;
   if (win && win.webContents && !win.webContents.isDestroyed()) {
@@ -108,8 +123,9 @@ function performQuit() {
 }
 
 function requestQuit() {
-  if (allowQuit) {
-    app.quit();
+  if (allowQuit || !hasActivePublishTasks()) {
+    // 没有正在发布的任务时直接退出，不弹「退出会停止正在发布的视频」确认框
+    performQuit();
     return;
   }
   notifyQuitWarning();
@@ -189,6 +205,10 @@ async function checkUpdateFromTray(win) {
 if (!cliMode) {
   app.on("before-quit", (event) => {
     if (allowQuit) return;
+    if (!hasActivePublishTasks()) {
+      allowQuit = true;
+      return;
+    }
     // ponytail: 本地开发热重启会被 kill，跳过退出二次确认，避免卡死
     if (process.env.NODE_ENV === "development") {
       allowQuit = true;
@@ -291,7 +311,7 @@ function onAppReady() {
       {
         label: "显示主界面",
         click: () => {
-          win.show();
+          showMainWindow();
         },
       },
       {
