@@ -15,6 +15,17 @@ const STATS_CANONICAL = [
 
 const ACTIONS = new Set(["get", "sync", "work"]);
 
+/** 读一个参数值：缺值或下一个 token 是另一个选项时明确报错。
+ *  与 parseHistoryArgs.js 的 readValue 保持一致——此前这里用 args[++i] 直接取值，
+ *  `--phone --json` 会把 --json 当成分组名，json 标志静默丢失。 */
+function readValue(args, i, flag) {
+  const v = args[i + 1];
+  if (v === undefined || (typeof v === "string" && /^-/.test(v))) {
+    return { ok: false, error: `${flag} 需要一个值，例如 ${flag} <值>` };
+  }
+  return { ok: true, value: v, next: i + 1 };
+}
+
 export function parseStatsArgs(subArgv, action) {
   const args = Array.isArray(subArgv) ? subArgv : [];
   if (args.includes("--help") || args.includes("-h")) {
@@ -24,11 +35,20 @@ export function parseStatsArgs(subArgv, action) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--platform" || a === "-p") {
-      out.platform = args[++i];
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.platform = v.value;
+      i = v.next;
     } else if (a === "--phone") {
-      out.phone = args[++i];
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.phone = v.value;
+      i = v.next;
     } else if (a === "--title") {
-      out.title = args[++i];
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.title = v.value;
+      i = v.next;
     } else if (a === "--json") {
       out.json = true;
     } else {

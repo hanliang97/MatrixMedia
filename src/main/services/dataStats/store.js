@@ -19,12 +19,50 @@ function baseDir() {
   return path.join(app.getPath("userData"), "data-stats");
 }
 
+/**
+ * 把分组名/平台名转成安全的目录分段。
+ *
+ * 不能只做「非法字符 → 下划线」的替换：那样「华东/一店」和「华东_一店」两个**不同**分组
+ * 会映射到同一个目录，读写互相覆盖（#155：分组表少一行、两个组的作品混在一起）。
+ * 做法：保留可读前缀，再追加原名的短哈希，保证不同原名一定落到不同目录。
+ */
 function safeSeg(name) {
+  const raw = String(name || "未命名");
+  // 可读部分：非法字符换成下划线，并限制长度避免路径过长
+  let readable = raw.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_").slice(0, 60);
+  if (!readable) readable = "_";
+  // 只有原名本身就是「安全字符」时才不加后缀，保持已有目录兼容
+  if (readable === raw) return readable;
+  // 原名含非法字符：追加哈希后缀，区分「华东/一店」与「华东_一店」
+  let h = 0;
+  for (let i = 0; i < raw.length; i++) {
+    h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+  }
+  return `${readable}__${h.toString(36)}`;
+}
+
+/** 旧规则（非法字符统一替换成下划线）的目录名，仅用于读取老数据时兼容 */
+function legacySeg(name) {
   return String(name || "未命名").replace(/[\\/:*?"<>|]/g, "_");
 }
 
+/**
+ * 解析某分组/平台的数据目录。
+ * 新规则优先；若该目录还不存在但旧规则目录存在，则沿用旧目录，
+ * 避免升级后读不到历史数据（用户会以为统计被清空了）。
+ */
+function resolveSegDir(parent, name) {
+  const next = path.join(parent, safeSeg(name));
+  if (fs.existsSync(next)) return next;
+  const legacy = path.join(parent, legacySeg(name));
+  if (legacy !== next && fs.existsSync(legacy)) return legacy;
+  return next;
+}
+
 function accountDir(group, platform) {
-  return path.join(baseDir(), safeSeg(group), safeSeg(platform));
+  const root = baseDir();
+  const groupDir = resolveSegDir(root, group);
+  return resolveSegDir(groupDir, platform);
 }
 
 function readJson(file, fallback) {

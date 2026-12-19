@@ -1,4 +1,5 @@
 import { spawn, execSync } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -228,8 +229,12 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
       }
     };
 
+    // 多字节字符（汉字、emoji）的 UTF-8 字节可能被分块边界切断。
+    // 直接 chunk.toString('utf8') 会把半个字符解成 U+FFFD 替换字符，
+    // 汉字/表情在历史标题里就变成乱码（#160）。StringDecoder 会缓存未完成的多字节序列。
+    const stdoutDecoder = new StringDecoder('utf8');
     child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
+      const text = stdoutDecoder.write(chunk);
       stdoutRaw += text;
       // Also do live per-line parsing for publish progress events
       stdoutBuf += text;
@@ -242,8 +247,9 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
       }
     });
 
+    const stderrDecoder = new StringDecoder('utf8');
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderr += stderrDecoder.write(chunk);
     });
 
     child.on('error', (err: Error) => {

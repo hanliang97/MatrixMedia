@@ -119,8 +119,12 @@ const ADAPTERS = {
     return (Math.floor(now / ${DAY_MS}) * ${DAY_MS} - 8 * 3600e3 - ago * ${DAY_MS}) / 1000;
   };
   // 1) 粉丝趋势：一次拉 365 天（视频号支持历史回溯）
+  // 注意：起点必须在请求「之前」算好并固定下来。
+  // 原实现在请求前后各调一次 dayStart()，若请求跨过北京时间零点，
+  // 后一次会算出新的一天，导致返回的整段历史日期整体偏移一天（#167）。
+  const fansStartTs = dayStart(365);
   const fans = await __post("/cgi-bin/mmfinderassistant-bin/statistic/fans_trend", {
-    startTs: String(dayStart(365)), endTs: String(dayStart(0)),
+    startTs: String(fansStartTs), endTs: String(dayStart(0)),
     interval: 3, timestamp: String(Date.now()),
     _log_finder_uin: "", _log_finder_id: "", rawKeyBuff: "",
     pluginSessionId: null, scene: 7, reqScene: 7,
@@ -130,7 +134,8 @@ const ADAPTERS = {
   if (totals.length) {
     out.overview.fans = totals[totals.length - 1];
     out.fansHistory = totals.map((v, i) => {
-      const d = new Date((dayStart(365) + i * 86400) * 1000 + 8 * 3600e3);
+      // 用请求时固定的 fansStartTs，不再重新 dayStart(365)
+      const d = new Date((fansStartTs + i * 86400) * 1000 + 8 * 3600e3);
       return { date: d.toISOString().slice(0, 10), value: __num(v) };
     });
   }
@@ -460,8 +465,18 @@ const ADAPTERS = {
   const { total } = harvest();
 
   // 3) 总量：有 total 用 total 口径校验，播放/赞/评累加作品值
+  // 注意：翻页/滚动时相邻两屏可能重叠，同一作品会被抓进 out.works 两次。
+  // 存储层 mergeWorks 会按 workId 去重，但这里的累加发生在去重之前，
+  // 不去重会把同一份互动量算两遍（#132）。
+  const __uniq = new Map();
+  for (const w of out.works) {
+    const __id = String((w && w.workId) || "");
+    if (!__id) continue;
+    if (!__uniq.has(__id)) __uniq.set(__id, w);
+  }
+  const __uniqWorks = __uniq.size ? Array.from(__uniq.values()) : out.works;
   let plays = 0, likes = 0, comments = 0;
-  for (const w of out.works) { plays += w.play; likes += w.like; comments += w.comment; }
+  for (const w of __uniqWorks) { plays += w.play; likes += w.like; comments += w.comment; }
   Object.assign(out.overview, { plays, likes, comments });
   return out;
 })()

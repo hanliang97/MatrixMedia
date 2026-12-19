@@ -62,8 +62,9 @@ async function collectAccounts(accounts, sender) {
       progress("success");
     } catch (err) {
       const message = (err && err.message) || String(err);
+      // 失败时不能更新 lastCollectAt：那会让账号页把「这次失败的时刻」显示成数据同步时间，
+      // 用户看不出本地数据其实是旧的（#131）。只记错误，时间戳保留上次成功值。
       store.writeMeta(acc.group, acc.platform, {
-        lastCollectAt: Date.now(),
         lastError: message,
       });
       results.push({

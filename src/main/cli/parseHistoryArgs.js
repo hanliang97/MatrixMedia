@@ -55,6 +55,25 @@ function readValue(args, i, flag) {
   return { ok: true, value: v, next: i + 1 };
 }
 
+/**
+ * 校验 YYYY-MM-DD 是否为**真实存在**的日期。
+ * 只看正则不够：「2026-02-30」「2026-13-01」都能通过格式检查，
+ * 后续被 Date 静默进位成 3 月 2 日 / 次年 1 月，用户查到的数据就错位了（#150）。
+ */
+function isValidYmd(value) {
+  const s = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  // 回读校验：进位过的日期（2 月 30 日 → 3 月 2 日）在这里会被抓出来
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 /** 严格正整数：拒绝 "30garbage"、"2.5"、"-3" 之类被 parseInt 静默截断的输入 */
 function readPositiveInt(args, i, flag, unit) {
   const v = readValue(args, i, flag);
@@ -151,11 +170,15 @@ export function parseHistoryArgs(subArgv) {
     out.status = st;
   }
 
-  if (out.since && !/^\d{4}-\d{2}-\d{2}$/.test(out.since)) {
-    return { ok: false, error: "--since 需为 YYYY-MM-DD" };
+  if (out.since && !isValidYmd(out.since)) {
+    return { ok: false, error: "--since 需为有效的 YYYY-MM-DD 日期" };
   }
-  if (out.until && !/^\d{4}-\d{2}-\d{2}$/.test(out.until)) {
-    return { ok: false, error: "--until 需为 YYYY-MM-DD" };
+  if (out.until && !isValidYmd(out.until)) {
+    return { ok: false, error: "--until 需为有效的 YYYY-MM-DD 日期" };
+  }
+  // 起止倒置会让区间变成空集、静默返回「无记录」，用户以为没数据（#150）
+  if (out.since && out.until && out.since > out.until) {
+    return { ok: false, error: `--since (${out.since}) 不能晚于 --until (${out.until})` };
   }
 
   return { ok: true, value: out };

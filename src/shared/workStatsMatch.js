@@ -10,7 +10,7 @@
 
 export function normalizeWorkTitle(value) {
   return String(value || "")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[\u200B\uFEFF]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -28,17 +28,32 @@ export function findWorkByTitle(works, queryTitle) {
   if (!query) return null;
 
   // 1. 精确匹配（title 或 itemTitle）
-  const exact = list.find((w) => {
+  // 注意：归一化会抹平零宽字符等差异，两条不同标题可能归一化成同一个串。
+  // 此时不能「取第一条」——那会把 A 的播放量算到 B 头上（#162）。
+  // 若精确匹配命中多条，再按原始标题二次区分；仍无法唯一确定就返回 null（宁可查不到，也不给错数）。
+  const exactMatches = list.filter((w) => {
     if (!w) return false;
     if (normalizeWorkTitle(w.title) === query) return true;
     if (w.itemTitle && normalizeWorkTitle(w.itemTitle) === query) return true;
     return false;
   });
-  if (exact) return exact;
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) {
+    // 先用未归一化的原始标题做一次严格相等，能唯一确定就用它
+    const raw = String(queryTitle || "").trim();
+    const strict = exactMatches.filter(
+      (w) => String(w.title || "").trim() === raw || String(w.itemTitle || "").trim() === raw
+    );
+    if (strict.length === 1) return strict[0];
+    // 无法唯一确定：返回 null，让调用方报「未找到」，而不是返回错误作品的数据
+    return null;
+  }
 
   // 2. 边界感知前缀匹配（兼容抖音「标题 简介 #话题」拼接存储）
   if (Array.from(query).length < 4) return null;
-  const boundaryMatch = list.find((w) => {
+  // 前缀匹配同样可能命中多条（不同作品共用同一标题前缀），
+  // 命中多条时无法确定是哪一条，返回 null 而不是随便取第一条（#162）。
+  const boundaryMatches = list.filter((w) => {
     if (!w) return false;
     const wt = normalizeWorkTitle(w.title);
     if (!wt.startsWith(query)) return false;
@@ -46,5 +61,5 @@ export function findWorkByTitle(works, queryTitle) {
     const nextChar = wt.slice(query.length, query.length + 1);
     return /^[\s#]$/.test(nextChar);
   });
-  return boundaryMatch || null;
+  return boundaryMatches.length === 1 ? boundaryMatches[0] : null;
 }

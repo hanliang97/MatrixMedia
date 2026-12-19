@@ -129,7 +129,6 @@ export default {
     copyError(text) {
       if (!text) return;
       copyToClipboard(String(text));
-      this.$message.success("错误信息已复制");
     },
   },
 };
