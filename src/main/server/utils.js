@@ -360,6 +360,13 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       if (newList.length === list.length) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
+      // 记录被删掉后，内存里的定时器还在跑，到点会对已删除的任务发起发布（#146）
+      try {
+        const { cancelScheduledRecord } = require("../services/scheduledPublish.js");
+        cancelScheduledRecord(item.date, item.id);
+      } catch (e) {
+        // 定时模块不可用时不影响删除本身
+      }
       writeDayData(filePath, newList);
       return { success: true, data: newList };
     }

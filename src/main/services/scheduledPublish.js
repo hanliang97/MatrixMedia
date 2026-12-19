@@ -350,6 +350,21 @@ export function schedulePublishRecord(record, nowMs = Date.now()) {
   scheduledTimers.set(key, timer);
 }
 
+/**
+ * 取消某条记录的定时发布任务。
+ *
+ * 删除记录时必须调用：定时器存在内存里，删掉 JSON 记录并不会让它停下，
+ * 到点仍会调发布入口，对一条用户已经删掉的任务发起发布（#146）。
+ */
+export function cancelScheduledRecord(date, id) {
+  if (id == null) return false;
+  const key = `${date || ""}:${id}`;
+  if (!scheduledTimers.has(key)) return false;
+  clearTimeout(scheduledTimers.get(key));
+  scheduledTimers.delete(key);
+  return true;
+}
+
 export function refreshScheduledPublishScheduler() {
   const nowMs = Date.now();
   // 同一轮触发里同一任务只处理一次：历史数据里可能存在同键重复记录
