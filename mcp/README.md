@@ -27,7 +27,9 @@
 
 ## 工具
 
-`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats`
+默认实例提供 10 个工具：`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats` · `list_comments` · `reply_comment`。
+
+设置 `MM_MCP_COMMENTS_ONLY=1` 时只提供 `list_comments` 和 `reply_comment` 两个评论工具。
 
 详见 [docs/mcp.md](https://github.com/hanliang97/MatrixMedia/blob/main/docs/mcp.md)。
 

@@ -129,7 +129,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 }
 ```
 
-重启 AI 工具后，以下 9 个 tool 即可在对话中直接调用（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
+重启 AI 工具后，默认实例提供以下 10 个 tool（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
 
 | Tool                 | 说明                                                        |
 | -------------------- | ----------------------------------------------------------- |
@@ -137,11 +137,14 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 | `list_history`       | 查询本机发布记录，支持按平台 / 状态 / 天数过滤              |
 | `publish_video`      | 发布视频到指定平台（最长 35 分钟，支持定时发布）            |
 | `publish_article`    | 发布掘金、头条号、百家号或知乎文章（需已登录对应账号）                            |
+| `get_publish_status` | 按返回的 `jobId` 查询仍在执行的发布任务进度与结果   |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
 | `get_work_stats`     | 按完整标题查某个视频的发布数据（含发布时间、互动数据）      |
 | `list_comments`      | 拉取账号已发布作品的评论列表（抖音/快手/视频号，只读）      |
 | `reply_comment`      | 回复评论/发顶层评论（默认 dry-run，`confirm=true` 才真发）  |
+
+发布返回 `{ status: "running", jobId }` 时，用该 `jobId` 调用 `get_publish_status` 查询结果。MCP Server 重启后若任务已不在内存中，先用 `list_history` 核对结果，避免重复发布。设置 `MM_MCP_COMMENTS_ONLY=1` 时只提供 `list_comments` 和 `reply_comment` 两个评论工具。
 
 > **登录说明**：所有平台均需在 GUI 中完成登录后再通过 MCP 发布。MCP 运行在无头 stdio 环境，无法弹出扫码窗口。
 
