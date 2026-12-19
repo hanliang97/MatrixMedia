@@ -8,6 +8,7 @@ import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import { attachDyProductLink } from "./dyProductLink.js";
 import { selectDyVideoCollection } from "./dyCollection.js";
 import { normalizeCollectionName } from "../../../shared/videoCollection.js";
+import { selectLocationPoi } from "./locationPoi.js";
 import { pickDyCoverSlotCandidate } from "./dyCoverSlot.js";
 import { resolveDyCreativeStatementLabel } from "../../../shared/creativeStatement.js";
 import { isPlatformLoginUrl } from "../../../shared/platformPageState.js";
@@ -1843,6 +1844,9 @@ export default async function (page, data, window, event) {
 
     // 挂车未确认成功时必须进入同一失败分支，不能继续发布无商品的视频。
     const productLink = resolveVideoLinkOption("抖音", data.publishOptions);
+    const address = String((data.data && data.data.address) || "").trim();
+    if (address && productLink.enabled) throw new Error("抖音商品挂车与发布位置暂不兼容");
+    if (address) await selectLocationPoi(page, "抖音", address);
     if (productLink.enabled) await attachDyProductLink(page, productLink);
 
     // 发布前最后一道闸：复核简介未重复/未残缺（中间步骤可能动过编辑器状态），

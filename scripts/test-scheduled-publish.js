@@ -136,6 +136,7 @@ const fixedNow = new Date(2026, 4, 5, 8, 0, 0).getTime();
   assert.strictEqual(payload.bookName, "任务名");
   assert.strictEqual(payload.data.bt1, "标题");
   assert.strictEqual(payload.data.textOtherName, "视频文本名");
+  assert.strictEqual(payload.data.address, "广州");
   assert.strictEqual(payload.pt, "抖音");
   assert.strictEqual(payload.publishOptions.link.value, "10000591263144");
   assert.notStrictEqual(payload.taskId, "old");

@@ -21,11 +21,33 @@ const overrides = new Map([
       return globalThis.${stateKey}.attach("快手", link);
     }
   `)],
+  ["src/main/services/upLoad/locationPoi.js", asModule(`
+    export async function selectLocationPoi(page, platform, address) {
+      const state = globalThis.${stateKey};
+      state.calls.push("select:" + platform + ":" + address);
+      return { selected: true, name: address.split("|").pop() };
+    }
+  `)],
+  ["src/main/services/upLoad/ksDraftLocation.js", asModule(`
+    export function watchKsDraftLocation(page) {
+      const state = globalThis.${stateKey};
+      state.calls.push("watch");
+      return {
+        async beforeLeave() { state.calls.push("beforeLeave"); },
+        async verify() {
+          state.calls.push("verify");
+          return state.draftVerdict;
+        },
+        dispose() { state.calls.push("dispose"); },
+      };
+    }
+  `)],
   ["src/main/services/upLoad/uploadTimeouts.js", asModule(`
     export const WAIT_SELECTOR_APPEAR_MS = 1;
     export const WAIT_UPLOAD_PROCESSING_MS = 1;
     export function isPageClosedError() { return false; }
     export function assertPageOpen() {}
+    export async function waitStepOrPageClose() {}
     export async function pollPageUntil() { return true; }
   `)],
   ["src/main/services/upLoad/failureScreenshot.js", asModule(`
@@ -70,8 +92,8 @@ function makeHarness(platform, options = {}) {
   const calls = [];
   const replies = [];
   let submitCount = 0;
-  const submit = () => {
-    calls.push("submit");
+  const submit = (button) => {
+    calls.push(options.draftVerdict ? button : "submit");
     submitCount++;
   };
   const handle = (selector) => ({
@@ -102,7 +124,7 @@ function makeHarness(platform, options = {}) {
       // 快手最终按钮在 inline evaluate 中；成功用例同时验证该 spy 确实能捕获点击。
       if (platform === "快手" && ["发布", "取消"].includes(args[0]) &&
           callback.toString().includes("#setting-tours + div")) {
-        submit();
+        submit(args[0]);
         return { ok: true, via: "button" };
       }
       // 主进程 dy.js 演进后页面探针变多：按「参数形态 + 回调特征」区分返回值
@@ -149,6 +171,7 @@ function makeHarness(platform, options = {}) {
   };
   const state = {
     page, calls, replies,
+    draftVerdict: options.draftVerdict,
     async attach(actualPlatform, link) {
       assert.equal(actualPlatform, platform);
       assert.equal(link.enabled, true);
@@ -256,6 +279,39 @@ async function main() {
       }
       assert.equal(getPublishAttemptLimit({ pt: platform, publishOptions: { link: product } }, 3), 1);
       assert.equal(getPublishAttemptLimit({ pt: platform, publishOptions: { link: { ...product, value: "" } } }), 1);
+    }
+    // 快手点击“取消”会跳转，只有重新加载的本次草稿保留地点才算核验通过。
+    const address = "广东省/广州市/天河区|天河公园";
+    for (const draftVerdict of [
+      { outcome: "unverified", evidence: "本次草稿地点为空" },
+      { outcome: "unverified", evidence: "恢复的稿件与本次不匹配" },
+      { outcome: "verified", evidence: "本次草稿地区及地点一致" },
+    ]) {
+      const label = "快手：" + draftVerdict.evidence;
+      const state = makeHarness("快手", { draftVerdict, queueTransport: true });
+      globalThis[stateKey] = state;
+      const data = {
+        pt: "快手", filePath: "fixture.mp4", publishMode: "draft",
+        data: { title: "测试", tags: [], creativeStatement: "none", address },
+      };
+      await ks(state.page, data, {}, state.event);
+      assert.equal(state.replies.length, 1, label);
+      const payload = state.replies[0];
+      const completion = resolvePublishCompletion(payload);
+      const verified = draftVerdict.outcome === "verified";
+      assert.equal(payload.draftVerified, verified, label);
+      assert.equal(payload.status, true, label);
+      assert.equal(completion.status, verified ? "draft" : "needs_attention", label);
+      assert.equal(completion.exitCode, verified ? 0 : 4, label);
+      assert.equal(completion.recordStatus, verified ? "draft" : "draft_unverified", label);
+      assert.equal(getPublishAttemptLimit(data), 1, label);
+      assert.deepEqual(state.calls.slice(0, 2).sort(), ["select:快手:" + address, "watch"], label);
+      assert.deepEqual(state.calls.slice(2), ["beforeLeave", "取消", "verify", "dispose"], label);
+      scenarioCount++;
+    }
+    for (const pt of ["抖音", "快手", "视频号"]) {
+      assert.equal(getPublishAttemptLimit({ pt, data: { address: "天河公园" } }), 1, "选址未确认不自动重传");
+      assert.equal(getPublishAttemptLimit({ pt, data: { address: " " } }), 5);
     }
     for (const pt of ["视频号", "哔哩哔哩", "百家号"]) {
       assert.equal(getPublishAttemptLimit({ pt, publishOptions: { link: { enabled: true, type: "product" } } }), 5);

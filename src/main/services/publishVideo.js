@@ -237,6 +237,7 @@ async function runSingleFilePublishInner(
       description: metadata.description,
       shortTitle: metadata.shortTitle,
       tags: metadata.tags,
+      address: String(v.address || "").trim(),
       ...metadata.legacy,
       creativeStatement: normalizeCreativeStatement(v.creativeStatement || ""),
       coverPath,
@@ -278,6 +279,7 @@ async function runSingleFilePublishInner(
     description: metadata.description,
     shortTitle: metadata.shortTitle,
     tags: metadata.tags,
+    address: String(v.address || "").trim(),
     ...metadata.legacy,
     creativeStatement: normalizeCreativeStatement(v.creativeStatement || ""),
     coverPath,
@@ -355,6 +357,7 @@ async function runSingleFilePublishInner(
               it.scheduledPublishAt === scheduledRecord.scheduledPublishAt &&
               it.textOtherName === scheduledRecord.textOtherName &&
               it.pt === scheduledRecord.pt &&
+              it.partition === scheduledRecord.partition &&
               it.selectedFile === scheduledRecord.selectedFile &&
               it.textType === scheduledRecord.textType
           );
@@ -402,6 +405,7 @@ async function runSingleFilePublishInner(
           (it) =>
             it.textOtherName === recordItem.textOtherName &&
             it.pt === recordItem.pt &&
+            it.partition === recordItem.partition &&
             it.selectedFile === recordItem.selectedFile &&
             it.textType === recordItem.textType
         );
