@@ -89,4 +89,15 @@ assert.strictEqual(ai.extractCompletionText({ choices: [{ message: { content: "h
 assert.strictEqual(ai.extractCompletionText({ choices: [{ message: { content: [{ type: "text", text: "a" }, { text: "b" }] } }] }), "ab");
 assert.strictEqual(ai.extractCompletionText({}), "");
 
+// 模型列表解析：标准 { data: [{ id }] }，兼容数组和 { models }；格式不对返回空数组
+assert.deepStrictEqual(ai.parseModelList({ object: "list", data: [{ id: "gpt-4o-mini" }, { id: "gpt-4o" }] }), ["gpt-4o-mini", "gpt-4o"]);
+assert.deepStrictEqual(ai.parseModelList({ data: ["a", "b", "a", "  ", { id: "c" }] }), ["a", "b", "c"]);
+assert.deepStrictEqual(ai.parseModelList({ models: [{ id: "m1" }] }), ["m1"]);
+assert.deepStrictEqual(ai.parseModelList([{ id: "x" }]), ["x"]);
+assert.deepStrictEqual(ai.parseModelList({ data: "nope" }), []);
+assert.deepStrictEqual(ai.parseModelList({ error: { message: "x" } }), []);
+assert.deepStrictEqual(ai.parseModelList(null), []);
+assert.strictEqual(ai.parseModelList({ data: Array.from({ length: 800 }, (_, i) => ({ id: `m${i}` })) }).length, 500);
+assert.deepStrictEqual(ai.parseModelList({ data: [{ id: "x".repeat(300) }, { id: "ok" }] }), ["ok"]);
+
 console.log("test-ai-content: 全部断言通过");

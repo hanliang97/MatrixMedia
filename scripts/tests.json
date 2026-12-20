@@ -48,7 +48,7 @@
     {
       "name": "ai-content-ipc",
       "file": "scripts/test-ai-content-ipc.js",
-      "description": "AI IPC 端到端：来源校验 + 真实 axios 请求本地 OpenAI 兼容模拟服务（生成、测试连接、错误打码）"
+      "description": "AI IPC 端到端：来源校验 + 真实 axios 请求本地 OpenAI 兼容模拟服务（生成、测试连接、获取模型列表、错误打码）"
     },
     {
       "name": "ai-key-store",

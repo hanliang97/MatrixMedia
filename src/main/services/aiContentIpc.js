@@ -1,7 +1,13 @@
 "use strict";
 
-import { AI_GENERATE_KINDS, hasGenerateMaterial, normalizeProviderInput } from "../../shared/aiContent.js";
-import { generateContent, testConnection } from "./aiClient.js";
+import {
+  AI_GENERATE_KINDS,
+  hasGenerateMaterial,
+  normalizeBaseURL,
+  normalizeProviderInput,
+  validateBaseURL,
+} from "../../shared/aiContent.js";
+import { fetchModels, generateContent, testConnection } from "./aiClient.js";
 
 /**
  * AI 生成相关 IPC。只接受本应用自己的页面（file:// 或 dev 的 localhost）调用，
@@ -36,7 +42,10 @@ function wrap(handler) {
   };
 }
 
-export function registerAiContentIpc(ipcMain, { store, generate = generateContent, test = testConnection }) {
+export function registerAiContentIpc(
+  ipcMain,
+  { store, generate = generateContent, test = testConnection, models = fetchModels }
+) {
   /** 进行中的生成请求：requestId -> AbortController，供 ai:cancel-generate 中止 */
   const pending = new Map();
 
@@ -83,6 +92,27 @@ export function registerAiContentIpc(ipcMain, { store, generate = generateConten
         provider = { baseURL: v.baseURL, model: v.model, apiKey };
       }
       return test(provider);
+    })
+  );
+
+  /**
+   * 获取可用模型列表（GET {baseURL}/models）。
+   * 只带 id 时用已保存的接口地址和 Key；带了 baseURL 就以表单里的为准；
+   * Key 留空且带 id 时沿用已保存的 Key（明文 Key 不回传渲染进程）。
+   * 拉取失败时抛错，界面退回手动填写模型。
+   */
+  ipcMain.handle(
+    "ai:list-models",
+    wrap(async (input) => {
+      const payload = input || {};
+      const id = String(payload.id || "").trim();
+      const saved = id ? store.resolve(id) : null;
+      const baseURL = payload.baseURL ? normalizeBaseURL(payload.baseURL) : saved ? saved.baseURL : "";
+      const urlError = validateBaseURL(baseURL);
+      if (urlError) throw new Error(urlError);
+      const apiKey = String(payload.apiKey || "").trim() || (saved ? saved.apiKey : "");
+      if (!apiKey) throw new Error("请填写 API Key");
+      return { models: await models({ baseURL, apiKey }) };
     })
   );
 
