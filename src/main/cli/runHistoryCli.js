@@ -6,6 +6,9 @@ import { app } from "electron";
 import { reconcileStalePushData } from "../services/publishReconcile.js";
 // 状态推断统一走共享模块，与 GUI「视频管理」唯一真源一致（#154）
 import { resolvePublishStatus } from "../../shared/publishStatusResolve.js";
+import { workLinkFields, reviewLabel } from "../../shared/publishedWorkLink.js";
+import { buildPublishHistoryCsv } from "../../shared/publishHistoryCsv.js";
+import { refreshWorkLinks } from "../services/publishedWorkLinks.js";
 
 function getPushDataDir() {
   const documents = app.getPath("documents");
@@ -112,6 +115,7 @@ export function runHistoryCli(options) {
   }
 
   const rows = [];
+  const sourceRows = new Map();
   for (const f of targetFiles) {
     let list;
     try {
@@ -121,12 +125,15 @@ export function runHistoryCli(options) {
     }
     if (!Array.isArray(list)) continue;
     for (const item of list) {
+      if (options.id && String(item.id) !== String(options.id)) continue;
+      if (options.textType && item.textType !== options.textType) continue;
       if (options.platform && item.pt !== options.platform) continue;
       if (options.phone && String(item.phone) !== String(options.phone)) continue;
       const status = normalizeStatus(item);
       if (options.status && status !== options.status) continue;
-      rows.push({
+      const row = {
         date: f.date,
+        kind: item.textType === "article" ? "article" : "video",
         phone: item.phone || "",
         pt: item.pt || "",
         title: item.bt || item.data?.bt1 || item.bookName || "",
@@ -138,20 +145,47 @@ export function runHistoryCli(options) {
         nativeScheduleVerified: item.nativeScheduleVerified,
         attemptCount: Number(item.publishAttemptCount) || 1,
         successCount: Number(item.publishSuccessCount) || 0,
+        ...workLinkFields(item),
         failCount: Number(item.publishFailCount) || 0,
-        ...(status === 'success' && item.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
-        ...(status === "success" && item.pt === "知乎" && item.publishVerified && item.publishWorkUrl
-          ? { publishVerified: true, publishWorkUrl: item.publishWorkUrl } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",
         id: item.id || "",
-      });
+      };
+      rows.push(row);
+      if (options.exportCsv || !options.json) sourceRows.set(row, item);
     }
   }
 
   rows.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   const limited = rows.slice(0, options.limit);
+
+  if (options.refreshLinks && limited.length) {
+    return refreshWorkLinks({ records: limited, recheck: options.recheckLinks === true }).then(() =>
+      runHistoryCli({ ...options, refreshLinks: false }));
+  }
+
+  if (options.exportCsv) {
+    const grouped = {};
+    for (const row of limited) {
+      if (!grouped[row.date]) grouped[row.date] = [];
+      grouped[row.date].push({ ...sourceRows.get(row), publishStatus: row.status, showAlltype: undefined });
+    }
+    const { csv, recordCount } = buildPublishHistoryCsv(grouped);
+    const target = options.exportCsv === "auto"
+      ? path.join(app.getPath("documents"), "MatrixMedia", "exports", `MatrixMedia-${Date.now()}-${process.pid}.csv`)
+      : path.resolve(options.exportCsv);
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, csv, { encoding: "utf8", flag: "wx" });
+    } catch (err) {
+      console.error(err.code === "EEXIST" ? "CSV 已存在，请换一个文件名" : "导出 CSV 失败：" + err.message);
+      return 1;
+    }
+    console.log(options.json ? JSON.stringify({ filePath: target, recordCount }) :
+      `已导出 ${recordCount} 条发布记录到 ${target}`);
+    return 0;
+  }
 
   if (options.json) {
     console.log(JSON.stringify(limited, null, 2));
@@ -163,7 +197,7 @@ export function runHistoryCli(options) {
     return 0;
   }
 
-  const header = ["时间", "账号", "平台", "状态", "次数", "标题", "说明"];
+  const header = ["时间", "账号", "平台", "状态", "次数", "标题", "说明", "作品链接", "审核状态"];
   const MAX_TITLE = 30;
   const MAX_MSG = 24;
   const lines = limited.map(r => [
@@ -174,6 +208,8 @@ export function runHistoryCli(options) {
     `${r.successCount}/${r.attemptCount}`,
     truncate(r.title, MAX_TITLE),
     truncate(r.lastMessage, MAX_MSG),
+    r.publishWorkUrl || "-",
+    reviewLabel(sourceRows.get(r)) || "-",
   ]);
   const widths = header.map((h, i) =>
     Math.max(displayWidth(h), ...lines.map(row => displayWidth(row[i])))

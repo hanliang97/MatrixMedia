@@ -112,6 +112,8 @@
 
 ## POST /publish
 
+单平台发布成功且已经取得作品链接时，响应包含 `publishWorkUrl` 和字符串 `publishWorkId`。多平台异步提交后，可通过 `POST /changeData` 读取 `pushData`，以返回的记录 ID 定位各账号的发布记录。桌面端自动查询缺失链接，成功后记录的 `videoLinkStatus` 为 `ready`。公开作品页请使用 `publishWorkUrl`，记录中的 `url` 指向创作者后台。链接待查不会改变发布结果或触发重发。
+
 发布视频到单平台或多平台（本地路径或 `http(s)` 远程 URL）。参数解析与 `cli publish` 共用 `parseMultiPublishRequest`。
 
 视频元数据字段与 GUI / CLI 一致：`title` 为标题，`description` 为简介，`shortTitle` 仅视频号短标题，`tags` 为标签。抖音 / 快手 / 视频号会把简介与标签拼进正文；小红书正文写简介、标签走话题控件；哔哩哔哩简介和标签各自独立填写；头条 / 百家号只写标题。旧字段 `bt2` 仍兼容：视频号当短标题，其他平台当简介。

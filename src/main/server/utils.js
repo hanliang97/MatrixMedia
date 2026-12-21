@@ -3,6 +3,8 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
+const { initialWorkLink, linkNextAt } = require("../../shared/publishedWorkLink.js");
+const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
   reconcileStalePushData,
@@ -122,7 +124,10 @@ function isSamePushDataRecord(existingItem, newItem) {
     );
   }
 
-  return existingItem.selectedFile === newItem.selectedFile;
+  // 视频重发只合并同一账号的同一素材，分组中可以有多个同平台账号。
+  const account = item => item.partition || item.accountKey || item.phone || "";
+  return existingItem.selectedFile === newItem.selectedFile &&
+    account(existingItem) === account(newItem);
 }
 
 // 核心 CRUD
@@ -346,8 +351,16 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       if (index === -1) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
-      list[index] = { ...list[index], ...item };
+      const previous = list[index];
+      list[index] = { ...previous, ...item };
+      if (folder.name === "pushData" && item.publishStatus === "success" &&
+          previous.publishStatus !== "success") {
+        Object.assign(list[index], initialWorkLink(list[index], item, previous));
+      }
       writeDayData(filePath, list);
+      if (folder.name === "pushData" && linkNextAt(list[index])) {
+        workLinkEvents.emit("pending", linkNextAt(list[index]));
+      }
       return { success: true, data: list };
     }
 
@@ -451,6 +464,27 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
 }
 
 
+// 只读作品链接任务。无需触发「获取历史」附带的失联发布任务清理。
+function readWorkRecords(dates) {
+  const { folderPath } = resolveDataFolder("pushData");
+  if (!isInsideDir(getDataDir(), folderPath)) return [];
+  const files = dates ? Array.from(dates, date => date + ".json") : fs.readdirSync(folderPath);
+  const records = [];
+  for (const file of files) {
+    if (!DATA_DAY_FILE_RE.test(file)) continue;
+    const filePath = path.join(folderPath, file);
+    if (!isInsideDir(folderPath, filePath)) continue;
+    const list = readJsonFile(filePath);
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (row && row.id && ["local", "article"].includes(row.textType)) records.push({ ...row, date: file.slice(0, 10) });
+    }
+  }
+  return records;
+}
+
 module.exports = {
   changeData,
+  readWorkRecords,
+  workLinkEvents,
 };

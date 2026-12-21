@@ -89,7 +89,23 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `days`     | 否   | 最近 N 天，默认 7                                 |
 | `platform` | 否   | 平台过滤                                          |
 | `status`   | 否   | `success` / `failed` / `publishing` / `scheduled` / `native_scheduled` / `draft_unverified` / `expired` / `draft` / `drafting` / `abnormal` / `skipped` / `login_required` |
-| `all`      | 否   | 为 `true` 时返回全部历史                          |
+| `all`      | 否   | 为 `true` 时解除日期限制，仍受 `limit` 限制 |
+| `id`       | 否   | 本地发布记录 ID，可配合 `all: true` 查单条历史 |
+| `limit`    | 否   | 返回条数上限，默认 50 |
+| `kind` | 否 | `article` 或 `video`，默认两类。文章平台可选 `zhihu`、`tt`、`bjh`、`juejin` |
+| `refreshLinks` | 否 | 为 `true` 时使用已登录账号补查符合条件的成功作品，不重发 |
+| `recheckLinks` | 否 | 为 `true` 时核对筛选范围内已发布的作品，包括已取得链接的记录。优先于 `refreshLinks` |
+| `exportCsv` | 否 | 为 `true` 时保存 CSV 到本机文档目录的 `MatrixMedia/exports`，返回 `filePath`、`recordCount` |
+
+`publish_article` 和 `publish_video` 有作品地址时返回 `publishWorkUrl`、`publishWorkId`。桌面端可在发布后自动补查。使用 `list_history` 查看 `workLinkStatus` 和 `reviewStatus`。未要求导出时仍返回 JSON 数组。默认最多 50 条。
+
+用 `list_history` 补齐并导出最多 100 条成功文章的参数如下。
+
+```json
+{"kind":"article","status":"success","all":true,"limit":100,"refreshLinks":true,"exportCsv":true}
+```
+
+将 `kind` 改为 `video` 即可导出视频。CSV 包含作品链接、审核状态。用 `{"id":"123456789","all":true,"recheckLinks":true}` 核对单条记录。`workLinkStatus` 为 `not_found` 表示未找到、可能已删除，`deleted` 表示平台明确标记删除，`reviewing` 表示审核中。原发布结果和计数不受影响。详见 [CLI 作品链接与 CSV 导出](./cli.md#作品链接与-csv-导出)。
 
 ### publish_video
 

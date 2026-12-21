@@ -5,7 +5,8 @@ import path from "path";
 import { ipcMain } from "electron";
 import ptConfig from "../config/ptConfig";
 import { runPuppeteerTask } from "./puppeteerFile";
-import { changeData } from "../server/utils";
+import { linkNextAt } from "../../shared/publishedWorkLink.js";
+import { changeData, workLinkEvents } from "../server/utils";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
 import { isRemotePublishFile, resolvePublishFile } from "./resolvePublishFile";
@@ -162,6 +163,9 @@ function listScheduledRecords() {
   const rows = [];
   Object.keys(data).forEach((date) => {
     (data[date] || []).forEach((item) => {
+      if (item?.publishStatus === "success" && linkNextAt(item)) {
+        workLinkEvents.emit("pending", linkNextAt(item));
+      }
       if (
         item &&
         item.scheduledTask === true &&
@@ -197,6 +201,7 @@ function finishScheduledRecord(record, payload) {
     publishFailCount: ok ? 0 : 1,
     publishAbnormalCount: abnormal ? 1 : 0,
     ...(ok && !abnormal ? {} : { failScreenshot }),
+    ...(record.textType === "article" && payload?.title ? { bt: payload.title, textOtherName: payload.title, bookName: payload.title } : {}),
     ...(payload?.reviewStatus === "pending" ? { reviewStatus: "pending" } : {}),
     ...(payload?.publishVerified && payload.publishWorkUrl ? { publishVerified: true, publishWorkUrl: payload.publishWorkUrl } : {}),
     lastPublishMessage:

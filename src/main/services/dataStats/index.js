@@ -13,6 +13,8 @@
 const { ipcMain } = require("electron");
 const { collectAccount } = require("./collector");
 const store = require("./store");
+const { findVideoWork } = require("../publishedWorkLinks.js");
+const { supportsVideoLink } = require("../../../shared/publishedVideoLink.js");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -169,6 +171,13 @@ function registerDataStatsIpc() {
           if (key && !byTitle.has(key)) byTitle.set(key, w);
         }
         for (const t of groupTasks) {
+          if (supportsVideoLink(platform) && t.lastPublishAt && !t.article) {
+            const { work } = findVideoWork({ ...t, pt: platform }, data.works);
+            matches[t.key] = work && !work.reviewing && !work.deleted && !work.rejected && !work.unavailable
+              ? { found: true, url: work.url || "", workId: work.workId }
+              : { found: false };
+            continue;
+          }
           const hit = byTitle.get(normalizeTitle(t.title));
           matches[t.key] = hit
             ? { found: true, url: hit.url || "", workId: hit.workId }

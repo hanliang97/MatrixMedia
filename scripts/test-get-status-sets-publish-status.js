@@ -9,22 +9,23 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { buildSync } = require("esbuild");
 
-// #154：fillPublishStats 的状态推断已收敛到共享模块，vm 沙箱里要给它真实实现，
-// 场景 4（超时收敛为待核对）依赖其 stalePublishing 语义，不能扔 stub。
-const statusBundle = path.join(
-  path.join(__dirname, ".."),
-  "test/.cache/publish-status-resolve-getstatus.cjs"
-);
+// 用真实的共享模块核对列表文案、CSV 状态说明和超时判断（#128、#154）。
+const statusBundle = path.join(__dirname, "../test/.cache/publish-status-resolve-getstatus.cjs");
 buildSync({
-  entryPoints: [
-    path.join(path.join(__dirname, ".."), "src/shared/publishStatusResolve.js"),
-  ],
+  stdin: {
+    resolveDir: path.join(__dirname, "../src/shared"),
+    contents: `
+      export { resolvePublishStatus } from "./publishStatusResolve.js";
+      export { publishStatusText } from "./publishStatusText.js";
+      export { buildPublishHistoryCsv } from "./publishHistoryCsv.js";
+    `,
+  },
   bundle: true,
   platform: "node",
   format: "cjs",
   outfile: statusBundle,
 });
-const { resolvePublishStatus } = require(statusBundle);
+const statusHelpers = require(statusBundle);
 
 async function main() {
   const root = path.join(__dirname, "..");
@@ -57,7 +58,7 @@ async function main() {
   stubs.recordAccountKeyOf = (row) => String((row && row.accountKey) || (row && row.phone) || "");
   stubs.buildAccountPartitionOf = () => "test-partition";
   stubs.recordGroupOf = () => "test-group";
-  stubs.resolvePublishStatus = resolvePublishStatus;
+  Object.assign(stubs, statusHelpers, require("../src/shared/publishedWorkLink.js"));
 
   const context = vm.createContext({ ...stubs });
   vm.runInContext(script, context);
@@ -92,7 +93,7 @@ async function main() {
     invoke: async (channel, args) => {
       invokeCalls.push({ channel, args });
       return {
-        matches: { 0: { found: true, url: "https://www.bilibili.com/video/BV1" } },
+        matches: { 0: { found: true, url: "https://www.bilibili.com/video/BV1234567890" } },
         errors: [],
       };
     },
@@ -119,7 +120,7 @@ async function main() {
         title: "视频B",
         selectedFile: "b.mp4",
         publishStatus: "success",
-        videoLink: "https://www.bilibili.com/video/BVold",
+        videoLink: "https://www.bilibili.com/video/BVold1234567",
       },
       {
         textType: "local", pt: "抖音", title: "定时视频",
@@ -138,7 +139,7 @@ async function main() {
   assert.equal(updates.length, 1, "命中记录回写一次");
   assert.equal(updates[0].publishStatus, "success", "命中必须回写 publishStatus");
   assert.equal(updates[0].publishSuccessCount, 1, "成功数递增");
-  assert.equal(updates[0].videoLink, "https://www.bilibili.com/video/BV1", "写入作品链接");
+  assert.equal(updates[0].videoLink, "https://www.bilibili.com/video/BV1234567890", "写入作品链接");
   assert.equal(updates[0].status, true);
   assert.ok(updates[0].lastPublishMessage, "写入确认文案");
 
@@ -192,6 +193,35 @@ async function main() {
   await state.handleGetStatus(rowA);
   assert.equal(updates.length, 0, "未命中不能改状态");
   assert.ok(messages.some(([kind]) => kind === "warning"), "未命中给出提示");
+
+  for (const textType of ["article", "local"]) {
+    messages.length = 0;
+    const row = { textType, pt: "头条", date: "2026-12-18", id: "row", publishStatus: "success",
+      publishWorkUrl: "https://www.toutiao.com/item/123/" };
+    context.ipcRenderer.invoke = async (channel, args) => {
+      assert.equal(channel, "work-links:refresh");
+      assert.equal(args.records[0].id, row.id);
+      return { total: 1, ready: 0, not_found: 1 };
+    };
+    await state.handleGetStatus({ ...row, showAlltype: [row] });
+    assert.ok(messages.some(([, msg]) => msg.includes("可能已删除") && !msg.includes("审核中")));
+    const statusKey = textType === "article" ? "workLinkStatus" : "videoLinkStatus";
+    for (const [link, review, expected, label] of [
+      ["not_found", "pending", "可能已删除", "未找到，可能已删除"],
+      ["deleted", "pending", "已删除", "已删除"],
+      ["reviewing", "pending", "审核中", "审核中"],
+      ["rejected", "rejected", "审核未通过", "审核未通过"],
+    ]) {
+      const item = { ...row, [statusKey]: link, reviewStatus: review };
+      const text = state.publishStatusText(item.publishStatus, review, item.pt, state.workLinkStatus(item));
+      assert.equal(text, expected);
+      const { csv } = statusHelpers.buildPublishHistoryCsv({ [row.date]: [item] });
+      const [header, line] = csv.split("\r\n");
+      assert.ok(header.includes('"发布状态","发布状态说明"') && header.endsWith('"作品链接","审核状态"'));
+      assert.ok(line.includes(`"成功","${text}"`), "保留发布结果，状态说明与列表一致");
+      assert.ok(line.endsWith(`"","${label}"`), "链接留空，保留审核或删除状态");
+    }
+  }
 
   // 场景 4：发布中超 10 分钟 → 展示层收敛为待核对；新鲜记录不受影响
   const stale = state.fillPublishStats({

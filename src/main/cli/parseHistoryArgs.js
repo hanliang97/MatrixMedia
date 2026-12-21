@@ -6,7 +6,8 @@ import {
 } from "../../shared/publishPlatforms.js";
 
 // 平台别名与可筛选平台列表复用发布侧的单一来源，避免新增平台（如小红书）时这里漏改（#49）
-const CANONICAL = [...VIDEO_PUBLISH_CANONICAL, "知乎"];
+const ARTICLE_ALIASES = { zhihu: "知乎", juejin: "掘金" };
+const CANONICAL = [...VIDEO_PUBLISH_CANONICAL, ...Object.values(ARTICLE_ALIASES)];
 const STATUS_ALIASES = {
   success: "success",
   ok: "success",
@@ -139,6 +140,25 @@ export function parseHistoryArgs(subArgv) {
       if (!v.ok) return v;
       out.until = v.value;
       i = v.next;
+    } else if (a === "--id") {
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.id = v.value;
+      i = v.next;
+    } else if (a === "--kind" || a === "--export-csv") {
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      if (a === "--kind") {
+        if (!["video", "article"].includes(v.value)) return { ok: false, error: "--kind 仅支持 video 或 article" };
+        out.textType = v.value === "video" ? "local" : "article";
+      } else {
+        if (v.value !== "auto" && !/\.csv$/i.test(v.value)) return { ok: false, error: "--export-csv 需要 .csv 文件路径或 auto" };
+        out.exportCsv = v.value;
+      }
+      i = v.next;
+    } else if (a === "--refresh-links" || a === "--recheck-links") {
+      out.refreshLinks = true;
+      if (a === "--recheck-links") out.recheckLinks = true;
     } else if (a === "--all") {
       // 读全部历史（不限天数）。--days 默认 7，脚本里想拉全量时用它
       out.all = true;
@@ -147,14 +167,14 @@ export function parseHistoryArgs(subArgv) {
     } else {
       return {
         ok: false,
-        error: `未知参数: ${a}（可用: -p/--platform、--phone、-s/--status、-d/--days、-n/--limit、--since、--until、--all、--json）`,
+        error: `未知参数: ${a}（可用: -p/--platform、--phone、-s/--status、-d/--days、-n/--limit、--since、--until、--all、--id、--kind、--refresh-links、--recheck-links、--export-csv、--json）`,
       };
     }
   }
 
   if (out.platform) {
     const raw = String(out.platform).trim();
-    const pt = raw.toLowerCase() === "zhihu" ? "知乎" : PLATFORM_ALIASES[raw] || PLATFORM_ALIASES[raw.toLowerCase()] || raw;
+    const pt = ARTICLE_ALIASES[raw.toLowerCase()] || PLATFORM_ALIASES[raw] || PLATFORM_ALIASES[raw.toLowerCase()] || raw;
     if (!CANONICAL.includes(pt)) {
       return { ok: false, error: `未知平台: ${out.platform}` };
     }
@@ -192,7 +212,7 @@ export function historyHelpText() {
 数据来源：<Documents>/MatrixMedia/data/pushData/YYYY-MM-DD.json。
 
 选项:
-  -p, --platform <id>   仅列某个平台：dy|抖音、tt|头条、ks|快手、blbl|哔哩哔哩、bjh|百家号、sph|视频号、xhs|小红书、fqsp|番茄视频、zhihu|知乎
+  -p, --platform <id>   仅列某个平台：dy|抖音、tt|头条、ks|快手、blbl|哔哩哔哩、bjh|百家号、sph|视频号、xhs|小红书、fqsp|番茄视频、zhihu|知乎、juejin|掘金
       --phone <id>      仅列某个手机号
   -s, --status <s>      仅列某个状态：success|failed|publishing|scheduled|native_scheduled|expired|
                           draft|draft_unverified|drafting|abnormal|skipped|login_required
@@ -200,6 +220,11 @@ export function historyHelpText() {
                           已保存草稿|草稿未核验|保存草稿中|发布异常|已跳过|需重新登录）
   -d, --days <n>        读取最近 N 天，默认 7；与 --since/--until 冲突时以 since/until 为准
       --all             读取全部历史（不限天数，等价于把所有日期文件都读进来）
+      --id <id>         仅查看指定发布记录
+      --kind <类型>     video 视频或 article 文章，默认两者
+      --refresh-links   补查筛选结果中缺失的作品链接，需要对应账号已登录
+      --recheck-links   重新核对筛选结果中的作品，包括已有链接，检查是否仍在平台列表中
+      --export-csv <路径|auto>  导出筛选结果，auto 保存至文档/MatrixMedia/exports，不覆盖已有文件
       --since <date>    起始日期（含），YYYY-MM-DD
       --until <date>    结束日期（含），YYYY-MM-DD
   -n, --limit <n>       最多输出条数，默认 50（按时间倒序）
@@ -211,6 +236,7 @@ export function historyHelpText() {
 示例:
   matrixmedia cli history
   matrixmedia cli history -p dy -d 30 -s failed
+  matrixmedia cli history --kind article --refresh-links --export-csv auto --json
   matrixmedia cli history --since 2026-04-01 --until 2026-04-18 --json
 `.trim();
 }
