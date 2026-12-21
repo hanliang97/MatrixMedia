@@ -223,8 +223,10 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
 
     return JSON.stringify({
       status: 'success',
-      ...(lastJson.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
-      ...(lastJson.publishVerified === true && typeof lastJson.publishWorkUrl === 'string' ? { publishVerified:true, publishWorkUrl:lastJson.publishWorkUrl } : {}),
+      ...(!draft && typeof lastJson.reviewStatus === 'string' ? { reviewStatus: lastJson.reviewStatus } : {}),
+      ...(!draft && typeof lastJson.workLinkStatus === 'string' ? { workLinkStatus: lastJson.workLinkStatus } : {}),
+      ...(!draft && lastJson.publishVerified === true && typeof lastJson.publishWorkUrl === 'string'
+        ? { publishVerified: true, publishWorkUrl: lastJson.publishWorkUrl, publishWorkId: lastJson.publishWorkId } : {}),
       ...((lastJson as any)?.id != null ? { id: (lastJson as any).id } : {}),
       ...(draft ? { publishMode: 'draft' } : {}),
       ...(draft && draftVerified !== undefined ? { draftVerified } : {}),

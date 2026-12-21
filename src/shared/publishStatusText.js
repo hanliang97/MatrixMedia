@@ -13,14 +13,21 @@
  * 发布状态 → 列表/导出展示文案。
  *
  * @param {string} status 发布状态（publishStatus，fail 视为 failed）
- * @param {string} reviewStatus 平台审核状态（textarea 文章发布时可能为 pending）
+ * @param {string} reviewStatus 平台审核状态
  * @param {string} pt 平台名
+ * @param {string} [linkStatus] 作品核对结果，缺省时沿用旧记录的平台文案
  * @returns {string}
  */
-export function publishStatusText(status, reviewStatus, pt) {
-  if (pt === "知乎" && status === "success" && reviewStatus === "pending") return "审核中";
-  if (status === "success" && reviewStatus === "pending") return "已发布";
-  if (status === "success") return "成功";
+export function publishStatusText(status, reviewStatus, pt, linkStatus) {
+  if (status === "success") {
+    // 复查结果优先于旧回执的待审核标记，原发布结果仍为成功。
+    if (linkStatus === "not_found") return "可能已删除";
+    if (linkStatus === "deleted") return "已删除";
+    if (linkStatus === "rejected" || reviewStatus === "rejected") return "审核未通过";
+    if (linkStatus === "reviewing") return "审核中";
+    if (reviewStatus === "pending") return pt === "知乎" ? "审核中" : "已发布";
+    return "成功";
+  }
   if (status === "fail" || status === "failed") return "失败";
   if (status === "abnormal") return "发布异常";
   if (status === "scheduled") return "等待定时发布";

@@ -4,6 +4,8 @@ import { BrowserWindow } from "electron";
 import pie from "puppeteer-in-electron";
 import { markNativeScheduleSubmitting } from "../nativeScheduleGuard.js";
 import { normalizeCoverForUpload } from "../coverCompat.js";
+import { DY_WORK_LIST_PARSER } from "../../../shared/douyinWorkList.js";
+import { matchesVideoTitle } from "../../../shared/workStatsMatch.js";
 import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import { attachDyProductLink } from "./dyProductLink.js";
 import { selectDyVideoCollection } from "./dyCollection.js";
@@ -713,14 +715,17 @@ export async function verifyDyPublishLanded(
             "/janus/douyin/creator/pc/work_list?scene=star_atlas&device_platform=android&status=0&count=12&max_cursor=0&aid=1128&support_h265=1",
             { credentials: "include" }
           );
-          const j = await resp.json();
+          ${DY_WORK_LIST_PARSER}
+          const j = await parseDouyinWorks(resp);
           if (!j || j.status_code !== 0) {
             return { ok: false, error: "work_list: " + ((j && (j.status_msg || j.status_code)) || resp.status) };
           }
           return {
             ok: true,
             items: (j.items || []).map((it) => ({
-              id: String(it.id),
+              id: douyinWorkId(it),
+              itemTitle: String(it.item_title || ""),
+              unavailable: Boolean(it.status && (it.status.is_reviewing || it.status.is_prohibited || it.status.is_delete)),
               title: String(it.description || it.item_title || ""),
               createTime: Number(it.create_time) * 1000,
             })),
@@ -731,16 +736,20 @@ export async function verifyDyPublishLanded(
       })()`)
       .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
     if (r.ok) {
-      const hit = (r.items || []).find(
+      const hits = (r.items || []).filter(
         (w) =>
           w.createTime >= sinceFloor &&
           normalizeForCompare(w.title).replace(/#/g, "").includes(expected)
       );
+      const hit = hits[0];
       if (hit) {
         return {
           verified: true,
-          workId: hit.id,
-          workUrl: "https://www.douyin.com/video/" + hit.id,
+          // 多条同名作品可沿用原来的发布判据，但不能擅自认领其中一条链接。
+          ...(hits.length === 1 && !hit.unavailable && /^\d+$/.test(hit.id) &&
+            matchesVideoTitle("抖音", expectedTitle, hit) ? {
+            workId: hit.id, workUrl: "https://www.douyin.com/video/" + hit.id,
+          } : {}),
           evidence: `作品列表已出现新作品「${hit.title.slice(0, 30)}」（id ${hit.id}）`,
         };
       }

@@ -15,6 +15,18 @@ export function normalizeWorkTitle(value) {
     .trim();
 }
 
+/** 回填公开链接时只允许完整标题或正文拼接边界，避免在简介中误认同名词。 */
+export function matchesVideoTitle(platform, expected, work) {
+  const title = normalizeWorkTitle(expected);
+  if (!title || !work) return false;
+  const text = normalizeWorkTitle(work.title);
+  const itemTitle = normalizeWorkTitle(work.itemTitle);
+  if (itemTitle) return itemTitle === title;
+  if (text === title) return true;
+  return ["抖音", "快手"].includes(platform) && text.startsWith(title) &&
+    /^[\s#]/.test(text.slice(title.length));
+}
+
 /**
  * 在作品列表中按标题查找对应作品（列表默认按发布时间倒序）：
  * 1) 优先精确匹配归一化后的 w.title 或 w.itemTitle；

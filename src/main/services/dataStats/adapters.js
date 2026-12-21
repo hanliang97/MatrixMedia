@@ -15,6 +15,8 @@
  * 不做任何签名构造。
  */
 
+const { DY_WORK_LIST_PARSER } = require("../../../shared/douyinWorkList");
+
 const DAY_MS = 86400000;
 // 注：粉丝趋势裁剪逻辑以**字面量**内联在下面视频号的 collectScript 里（见
 // "clamp-begin/end" 标记）。不要改成 `${fn.toString()}` 注入——打包器会最小化
@@ -38,6 +40,13 @@ const FETCH_HELPER = `
   };
   const __sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const __num = (v) => Number(v) || 0;
+  const __flag = v => v === true || v === 1 || v === "1" || v === "true";
+  const __workState = text => ({
+    deleted: /已被?删除/.test(text),
+    reviewing: /审核中|待审核|正在审核/.test(text),
+    rejected: /未通过|审核失败|已驳回|已下架/.test(text),
+    unavailable: /草稿|待发布|定时发布|仅自己可见/.test(text),
+  });
 `;
 
 const ADAPTERS = {
@@ -45,42 +54,52 @@ const ADAPTERS = {
     landingPage: "https://creator.douyin.com/creator-micro/data-center/operation",
     settleMs: 6000, // 等 secsdk 初始化（自动给 fetch 注入 x-secsdk-csrf-token）
     loginUrlPattern: /login|passport/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
   const fmt = (t) => new Date(t + 8 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
-  // 1) 数据中心看板：近 30 天（total_fans_cnt 日序列用于回填粉丝历史）
-  const dash = await __post("/janus/douyin/creator/data/overview/dashboard", {
-    recent_days: 30,
-    date_range: { start_date: fmt(Date.now() - 30 * ${DAY_MS}), end_date: fmt(Date.now() - ${DAY_MS}) },
-  });
-  if (dash.json.status_code !== 0) throw new Error("dashboard: " + (dash.json.status_msg || dash.json.status_code));
-  for (const m of dash.json.metrics || []) {
-    if (m.english_metric_name === "total_fans_cnt") {
-      out.overview.fans = __num(m.metric_value);
-      out.fansHistory = (m.trends || []).map((t) => ({
-        date: String(t.date_time).replace(/(\\d{4})(\\d{2})(\\d{2})/, "$1-$2-$3"),
-        value: __num(t.value),
-      }));
+  if (!${Boolean(worksOnly)}) {
+    // 1) 数据中心看板：近 30 天（total_fans_cnt 日序列用于回填粉丝历史）
+    const dash = await __post("/janus/douyin/creator/data/overview/dashboard", {
+      recent_days: 30,
+      date_range: { start_date: fmt(Date.now() - 30 * ${DAY_MS}), end_date: fmt(Date.now() - ${DAY_MS}) },
+    });
+    if (dash.json.status_code !== 0) throw new Error("dashboard: " + (dash.json.status_msg || dash.json.status_code));
+    for (const m of dash.json.metrics || []) {
+      if (m.english_metric_name === "total_fans_cnt") {
+        out.overview.fans = __num(m.metric_value);
+        out.fansHistory = (m.trends || []).map((t) => ({
+          date: String(t.date_time).replace(/(\\d{4})(\\d{2})(\\d{2})/, "$1-$2-$3"),
+          value: __num(t.value),
+        }));
+      }
     }
   }
+  ${DY_WORK_LIST_PARSER}
   // 2) 作品列表（游标分页 max_cursor）
   let cursor = 0, guard = 0;
   let plays = 0, likes = 0, comments = 0, shares = 0, favorites = 0;
-  while (guard++ < 50) {
-    const r = await __get(
+  while (guard++ < ${recent ? 2 : 50}) {
+    const r = await fetch(
       "/janus/douyin/creator/pc/work_list?scene=star_atlas&device_platform=android&status=0&count=12&max_cursor=" +
-        cursor + "&aid=1128&support_h265=1"
+        cursor + "&aid=1128&support_h265=1",
+      { credentials: "include", headers: { accept: "application/json, text/plain, */*" } }
     );
-    const j = r.json;
+    const j = await parseDouyinWorks(r);
     if (j.status_code !== 0) throw new Error("work_list: " + (j.status_msg || j.status_code));
+    if (!Array.isArray(j.items)) throw new Error("抖音作品列表不可用");
     for (const it of j.items || []) {
+      const id = douyinWorkId(it);
+      if (!id) continue;
       const mt = it.metrics || {};
       const w = {
-        workId: String(it.id),
-        url: "https://www.douyin.com/video/" + it.id,
+        workId: id,
+        url: "https://www.douyin.com/video/" + id,
         title: it.description || it.item_title || "(无标题)",
+        reviewing: __flag(it.status?.is_reviewing),
+        deleted: __flag(it.status?.is_delete),
+        rejected: __flag(it.status?.is_prohibited),
         itemTitle: it.item_title || "",
         publishTime: __num(it.create_time) * 1000,
         play: __num(mt.view_count),
@@ -93,7 +112,7 @@ const ADAPTERS = {
       plays += w.play; likes += w.like; comments += w.comment; shares += w.share; favorites += w.favorite;
       out.works.push(w);
     }
-    if (!j.has_more) break;
+    if (!j.has_more) { out.complete = j.has_more === false || j.has_more === 0 || j.items.length < 12; break; }
     cursor = j.max_cursor;
     await __sleep(800);
   }
@@ -206,37 +225,42 @@ const ADAPTERS = {
     landingPage: "https://member.bilibili.com/platform/home",
     settleMs: 5000,
     loginUrlPattern: /passport|login/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
-  // 1) 账号总量看板（含昨日增量）
-  const stat = await __get("/x/web/data/index/stat");
-  if (stat.json.code !== 0) throw new Error("index/stat: " + (stat.json.message || stat.json.code));
-  const s = stat.json.data || {};
-  out.overview = {
-    fans: __num(s.total_fans),
-    plays: __num(s.total_click),
-    likes: __num(s.total_like),
-    comments: __num(s.total_reply),
-    shares: __num(s.total_share),
-    favorites: __num(s.total_fav),
-  };
+  if (!${Boolean(worksOnly)}) {
+    // 1) 账号总量看板（含昨日增量）
+    const stat = await __get("/x/web/data/index/stat");
+    if (stat.json.code !== 0) throw new Error("index/stat: " + (stat.json.message || stat.json.code));
+    const s = stat.json.data || {};
+    out.overview = {
+      fans: __num(s.total_fans),
+      plays: __num(s.total_click),
+      likes: __num(s.total_like),
+      comments: __num(s.total_reply),
+      shares: __num(s.total_share),
+      favorites: __num(s.total_fav),
+    };
+  }
   // 2) 稿件列表（页码分页）
   let pn = 1, guard = 0;
-  while (guard++ < 50) {
+  while (guard++ < ${recent ? 2 : 50}) {
     const r = await __get(
       "/x/web/archives?status=is_pubing,pubed,not_pubed&pn=" + pn + "&ps=20&coop=1&interactive=1"
     );
     const j = r.json;
     if (j.code !== 0) throw new Error("archives: " + (j.message || j.code));
     const data = j.data || {};
+    if (!Array.isArray(data.arc_audits) && data.page?.count !== 0) throw new Error("稿件列表不可用");
     for (const item of data.arc_audits || []) {
       const a = item.Archive || {};
       const st = item.stat || {};
       out.works.push({
         workId: String(a.bvid || a.aid || ""),
         url: a.bvid ? "https://www.bilibili.com/video/" + a.bvid : "",
+        ...__workState(a.state_desc || a.stateDesc || item.state_desc || ""),
+        unavailable: a.state != null && Number(a.state) !== 0,
         title: a.title || "(无标题)",
         publishTime: __num(a.ptime) * 1000,
         play: __num(st.view),
@@ -248,7 +272,10 @@ const ADAPTERS = {
       });
     }
     const page = data.page || {};
-    if (!page.count || pn * 20 >= page.count) break;
+    if (!page.count || pn * 20 >= page.count) {
+      out.complete = page.count != null || data.arc_audits.length < 20;
+      break;
+    }
     pn += 1;
     await __sleep(800);
   }
@@ -261,31 +288,36 @@ const ADAPTERS = {
     landingPage: "https://baijiahao.baidu.com/builder/rc/home",
     settleMs: 5000,
     loginUrlPattern: /login|passport/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
-  // 1) 首页概览
-  const home = await __get("/pcui/home/index");
-  const core = (home.json.data && home.json.data.coreData) || home.json.coreData;
-  if (!core) throw new Error("home/index: 未取到 coreData（可能未登录）");
-  out.overview = { fans: __num(core.fansCount), plays: __num(core.viewCount) };
+  if (!${Boolean(worksOnly)}) {
+    // 1) 首页概览
+    const home = await __get("/pcui/home/index");
+    const core = (home.json.data && home.json.data.coreData) || home.json.coreData;
+    if (!core) throw new Error("home/index: 未取到 coreData（可能未登录）");
+    out.overview = { fans: __num(core.fansCount), plays: __num(core.viewCount) };
+  }
   // 2) 内容列表（页码分页；video_set 合集跳过）
   let page = 1, guard = 0;
   let likes = 0, comments = 0, shares = 0, favorites = 0;
-  while (guard++ < 50) {
+  while (guard++ < ${recent ? 2 : 50}) {
     const r = await __get(
       "/pcui/article/lists?currentPage=" + page +
         "&pageSize=10&search=&type=&collection=&startDate=&endDate=&clearBeforeFetch=false&dynamic=1"
     );
     const j = r.json;
-    const list = Array.isArray(j.list) ? j.list : (j.data && j.data.list) || [];
+    const list = Array.isArray(j.list) ? j.list : j.data && j.data.list;
+    if (!Array.isArray(list) || Number(j.errno || 0) !== 0) throw new Error("百家号作品列表不可用");
     const pageInfo = j.page || (j.data && j.data.page) || {};
     for (const it of list) {
       if (it.type === "video_set") continue; // 合集不是单作品
+      if (${Boolean(worksOnly)} && ["article", "image", "news", "graphic"].includes(it.type)) continue;
       const w = {
         workId: String(it.article_id || it.nid || ""),
         url: it.url || "",
+        ...__workState([it.status_name, it.status_desc, it.status_text, it.status].join(" ")),
         title: it.title || "(无标题)",
         publishTime: it.publish_time ? new Date(String(it.publish_time).replace(/-/g, "/")).getTime() : 0,
         play: __num(it.read_amount),
@@ -298,7 +330,10 @@ const ADAPTERS = {
       likes += w.like; comments += w.comment; shares += w.share; favorites += w.favorite;
       out.works.push(w);
     }
-    if (!pageInfo.totalPage || page >= pageInfo.totalPage) break;
+    if (!pageInfo.totalPage || page >= pageInfo.totalPage) {
+      out.complete = !!pageInfo.totalPage || list.length < 10;
+      break;
+    }
     page += 1;
     await __sleep(800);
   }
@@ -311,16 +346,18 @@ const ADAPTERS = {
     landingPage: "https://mp.toutiao.com/profile_v4/index",
     settleMs: 5000,
     loginUrlPattern: /login|passport/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
-  // 1) 首页聚合：粉丝总量 + 总播放阅读
-  const home = await __get("/mp/fe_api/home/merge_v2?app_id=1231");
-  const st = home.json && home.json.data && home.json.data.statistic && home.json.data.statistic.data;
-  if (!st) throw new Error("home/merge_v2: 未取到 statistic（可能未登录）");
-  out.overview.fans = __num(st.total_subscribe_count);
-  out.overview.plays = __num(st.total_read_play_count);
+  if (!${Boolean(worksOnly)}) {
+    // 1) 首页聚合：粉丝总量 + 总播放阅读
+    const home = await __get("/mp/fe_api/home/merge_v2?app_id=1231");
+    const st = home.json && home.json.data && home.json.data.statistic && home.json.data.statistic.data;
+    if (!st) throw new Error("home/merge_v2: 未取到 statistic（可能未登录）");
+    out.overview.fans = __num(st.total_subscribe_count);
+    out.overview.plays = __num(st.total_read_play_count);
+  }
   // 2) 作品列表（offset 毫秒游标分页；visited_uid 从 localStorage 取）
   let uid = "";
   try {
@@ -328,10 +365,12 @@ const ADAPTERS = {
     uid = String(tokens.user_unique_id || "");
   } catch (e) { /* ignore */ }
   if (!uid) throw new Error("未能获取作者 uid（localStorage.__tea_cache_tokens_1231）");
-  const genreSwitch = encodeURIComponent(JSON.stringify({ repost: 1, small_video: 1, toutiao_graphic: 1, weitoutiao: 1, xigua_video: 1 }));
+  const genreSwitch = encodeURIComponent(JSON.stringify(${Boolean(worksOnly)}
+    ? { small_video: 1, xigua_video: 1 }
+    : { repost: 1, small_video: 1, toutiao_graphic: 1, weitoutiao: 1, xigua_video: 1 }));
   let offset = 0, pageIndex = 1, guard = 0;
   let likes = 0, comments = 0, favorites = 0;
-  while (guard++ < 50) {
+  while (guard++ < ${recent ? 2 : 50}) {
     const clientExtra = encodeURIComponent(JSON.stringify({
       category: "mp_all", real_app_id: "1231", need_forward: "true",
       offset_mode: "1", page_index: String(pageIndex), status: "8", source: "0",
@@ -342,14 +381,17 @@ const ADAPTERS = {
         "&offset=" + offset + "&count=200&keyword=&client_extra_params=" + clientExtra + "&app_id=1231"
     );
     const j = r.json;
-    const list = j.data || [];
-    if (list.length === 0) break; // 空页即终止（has_more 是 feed 惯性标记，不可信）
+    const list = j.data;
+    if (!Array.isArray(list) || (j.err_no && Number(j.err_no) !== 0)) throw new Error("头条作品列表不可用");
+    if (list.length === 0) { out.complete = pageIndex === 1 && !j.has_more; break; }
     for (const it of list) {
       const cell = (it.assembleCell && it.assembleCell.itemCell) || {};
       const base = cell.articleBase || {};
       const counter = cell.itemCounter || {};
+      if (${Boolean(worksOnly)} && ["toutiao_graphic", "weitoutiao", "article"].includes(base.genre)) continue;
       const w = {
         workId: String(base.gidStr || base.groupID || ""),
+        ...__workState(base.statusText || base.statusDesc || ""),
         url: base.gidStr ? "https://www.toutiao.com/a" + base.gidStr + "/" : "",
         title: base.title || base.abstractText || "(无标题)",
         publishTime: __num(base.publishTime) * 1000,
@@ -370,7 +412,7 @@ const ADAPTERS = {
     // （实测 56 条作品 + has_more:false）。count=10 时只会拿到首屏 10 条，作品数与
     // 评论/点赞/收藏总量随之被截断，且首屏最新作品评论多为 0，评论总数会显示成 0。
     // 因此这里以 has_more 作为终止条件，并保留游标是否推进的兜底判断防止空转。
-    if (!j.has_more) break;
+    if (!j.has_more) { out.complete = j.has_more === false || j.has_more === 0 || list.length < 200; break; }
     const nextOffset = j.offset == null ? "" : String(j.offset);
     if (!nextOffset || nextOffset === String(offset)) break;
     offset = nextOffset;
@@ -390,16 +432,18 @@ const ADAPTERS = {
     settleMs: 6000,
     loginUrlPattern: /login|passport/,
     sniffer: true,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
-  // 1) 用户信息（粉丝；此接口不验签，可直接请求）
-  const apiPh = (document.cookie.match(/(?:^|;\\s*)kuaishou\\.web\\.cp\\.api_ph=([^;]+)/) || [])[1] || "";
-  const info = await __post("/rest/cp/creator/pc/home/userInfo", { "kuaishou.web.cp.api_ph": apiPh });
-  if (info.json.result !== 1) throw new Error("userInfo: " + (info.json.message || info.json.result));
-  const core = (info.json.data && info.json.data.coreUserInfo) || {};
-  out.overview.fans = __num(core.fansNum);
+  if (!${Boolean(worksOnly)}) {
+    // 1) 用户信息（粉丝；此接口不验签，可直接请求）
+    const apiPh = (document.cookie.match(/(?:^|;\\s*)kuaishou\\.web\\.cp\\.api_ph=([^;]+)/) || [])[1] || "";
+    const info = await __post("/rest/cp/creator/pc/home/userInfo", { "kuaishou.web.cp.api_ph": apiPh });
+    if (info.json.result !== 1) throw new Error("userInfo: " + (info.json.message || info.json.result));
+    const core = (info.json.data && info.json.data.coreUserInfo) || {};
+    out.overview.fans = __num(core.fansNum);
+  }
 
   // 2) 作品列表：从 preload 嗅探到的「页面自己发的」photo/list 响应读取
   const sniffed = () => (window.__mmSniffed || []).filter((x) => x.url && x.url.includes("photo/list") && x.json && x.json.result === 1);
@@ -413,6 +457,7 @@ const ADAPTERS = {
         out.works.push({
           workId: id,
           url: "https://www.kuaishou.com/short-video/" + id,
+          ...__workState(v.statusText || v.statusDesc || ""),
           title: v.title || "(无标题)",
           publishTime: __num(v.uploadTime),
           play: __num(v.playCount),
@@ -452,7 +497,7 @@ const ADAPTERS = {
     };
     throw new Error("未嗅探到作品列表请求 " + JSON.stringify(diag));
   }
-  for (let round = 0; round < 30; round++) {
+  for (let round = 0; round < ${recent ? 1 : 30}; round++) {
     const { total, cursor } = harvest();
     if (cursor === "no_more") break;
     if (total > 0 && out.works.length >= total) break;
@@ -462,7 +507,10 @@ const ADAPTERS = {
     if (sniffed().length === before) await __sleep(1000); // 没发新请求时多等一下
     if (sniffed().length === before && round > 2) break;  // 连续无新请求视为到底
   }
-  const { total } = harvest();
+  const { total, cursor } = harvest();
+  const lastList = sniffed().slice(-1)[0]?.json?.data;
+  out.complete = Array.isArray(lastList?.list) && (cursor === "no_more" ||
+    (lastList.total != null && out.works.length >= total));
 
   // 3) 总量：有 total 用 total 口径校验，播放/赞/评累加作品值
   // 注意：翻页/滚动时相邻两屏可能重叠，同一作品会被抓进 out.works 两次。
@@ -486,7 +534,7 @@ const ADAPTERS = {
     landingPage: "https://creator.xiaohongshu.com/new/home",
     settleMs: 7000, // 等签名 SDK（window._webmsxyw）加载
     loginUrlPattern: /login|passport/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false, recent = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
@@ -501,23 +549,28 @@ const ADAPTERS = {
     const res = await fetch(url, { headers, credentials: "include" });
     return { status: res.status, json: JSON.parse(await res.text()) };
   };
-  // 1) 个人信息（粉丝 / 获赞与收藏）
-  const info = await __signed("/api/galaxy/creator/home/personal_info");
-  const d = (info.json && info.json.data) || {};
-  if (info.json.code !== 0) throw new Error("personal_info: code=" + info.json.code);
-  out.overview.fans = __num(d.fans_count);
+  if (!${Boolean(worksOnly)}) {
+    // 1) 个人信息（粉丝 / 获赞与收藏）
+    const info = await __signed("/api/galaxy/creator/home/personal_info");
+    const d = (info.json && info.json.data) || {};
+    if (info.json.code !== 0) throw new Error("personal_info: code=" + info.json.code);
+    out.overview.fans = __num(d.fans_count);
+  }
   // 2) 笔记列表（page 递增，响应 page=-1 终止）
   let page = 0, guard = 0;
   let plays = 0, likes = 0, comments = 0, shares = 0, favorites = 0;
-  while (guard++ < 50) {
+  while (guard++ < ${recent ? 2 : 50}) {
     const r = await __signed("/api/galaxy/v2/creator/note/user/posted?tab=0&page=" + page);
     const j = r.json;
     if (j.code !== 0) throw new Error("notes: code=" + j.code);
-    const notes = (j.data && j.data.notes) || [];
+    const notes = j.data && j.data.notes;
+    if (!Array.isArray(notes)) throw new Error("小红书笔记列表不可用");
     for (const n of notes) {
+      if (${Boolean(worksOnly)} && n.type === "normal") continue;
       const w = {
         workId: String(n.id || ""),
         url: n.id ? "https://www.xiaohongshu.com/explore/" + n.id : "",
+        ...__workState(n.status_desc || n.status_text || ""),
         title: n.display_title || "(无标题)",
         publishTime: n.time ? new Date(String(n.time).replace(/-/g, "/")).getTime() : 0,
         play: __num(n.view_count),
@@ -532,7 +585,10 @@ const ADAPTERS = {
       out.works.push(w);
     }
     const next = j.data && j.data.page;
-    if (next === -1 || next == null || notes.length === 0) break;
+    if (next === -1 || next == null || notes.length === 0) {
+      out.complete = next === -1 || notes.length === 0;
+      break;
+    }
     page = Number(next);
     await __sleep(800);
   }

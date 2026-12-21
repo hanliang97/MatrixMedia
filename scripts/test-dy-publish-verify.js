@@ -47,9 +47,9 @@ function createPage({ rounds }) {
     const payload = rounds[Math.min(call, rounds.length - 1)];
     call += 1;
     if (payload.error) {
-      return { json: async () => ({ status_code: 500, status_msg: "boom" }) };
+      return { text: async () => JSON.stringify({ status_code: 500, status_msg: "boom" }) };
     }
-    return { json: async () => ({ status_code: 0, items: payload.items || [] }) };
+    return { text: async () => payload.raw || JSON.stringify({ status_code: 0, items: payload.items || [] }) };
   };
   return {
     fetches,
@@ -59,7 +59,19 @@ function createPage({ rounds }) {
 }
 
 (async () => {
+  for (const fields of ['"id":7612345678901234018', '"id":7612345678901234000,"aweme_id":"7612345678901234018"']) {
+    const raw = `{"status_code":0,"items":[{${fields},"description":"精度测试","create_time":${Math.floor(NOW / 1000)}}]}`;
+    const page = createPage({ rounds: [{ raw }] });
+    const r = await verifyDyPublishLanded(page, "精度测试", { sinceMs: NOW, timeoutMs: 0 });
+    assert.strictEqual(r.workUrl, "https://www.douyin.com/video/7612345678901234018");
+  }
   // 1. 新作品命中 → 通过
+  for (const items of [[work("31", "同名测试", NOW), work("32", "同名测试", NOW)],
+    [work("31", "简介中包含同名测试", NOW)], [{ ...work("31", "同名测试", NOW), status: { is_reviewing: true } }]]) {
+    const r = await verifyDyPublishLanded(createPage({ rounds: [{ items }] }), "同名测试",
+      { sinceMs: NOW, timeoutMs: 0 });
+    assert.equal(r.workUrl, undefined, "重名、简介误命中或审核中的作品不能直接提供地址");
+  }
   {
     const page = createPage({
       rounds: [{ items: [work("1", "10月5日记录 随手记录", NOW)] }],

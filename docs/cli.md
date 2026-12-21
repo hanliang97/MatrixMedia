@@ -291,6 +291,45 @@ matrixmedia cli publish-article -p bjh --phone 账号名 -f ./文章.docx -t "�
 - `yarn build:linux`：Linux AppImage
 - `yarn build:all`：Windows + Linux + macOS
 
+## 作品链接与 CSV 导出
+
+视频支持抖音、快手、哔哩哔哩、头条、百家号、小红书。文章支持知乎、头条、百家号、掘金。视频号、番茄视频仍提供作品管理入口。按平台、账号分区和内容类型分别匹配，优先采用可信回执，再按作品 ID 或标题和时间唯一定位。草稿、发布失败、未公开的排期以及后台管理地址均不作为公开链接返回。
+
+`cli publish`、`cli publish-article` 成功回执有可用链接时返回 `publishWorkUrl` 和字符串 `publishWorkId`。发布后桌面端会在约 30 秒、2 分钟、5 分钟、15 分钟后自动补查，文章还会在 30 分钟、1 小时、2 小时、6 小时和 24 小时后补查。找到链接、明确审核未通过或要求重新登录后停止。桌面端关闭期间保留待查任务，重启后合并错过的轮次。CLI 命令执行完成即退出。
+
+```bash
+# 查看文章历史和审核状态
+matrixmedia cli history --kind article -p juejin --all --json
+# 补查一条历史记录
+matrixmedia cli history --id 123456789 --all --refresh-links --json
+# 核对平台上是否仍能找到该作品，包括已有链接的记录
+matrixmedia cli history --id 123456789 --all --recheck-links --json
+# 补查并导出最近 100 条成功文章
+matrixmedia cli history --kind article --all --status success --limit 100 --refresh-links --export-csv auto --json
+# 只导出视频，不发起平台查询
+matrixmedia cli history --kind video --days 30 --export-csv videos.csv
+```
+
+`--kind` 可选 `article` 或 `video`，省略时同时查询两类。默认读取最近 7 个日期文件，最多 50 条，`--all` 仅解除日期限制。补查与导出使用相同的筛选和条数限制。`--refresh-links` 使用账号已有登录态，只回填缺失的作品链接及审核结果，不重发、不增加成功次数、不改变发布时间。平台只显示部分历史、标题不符或时间证据不足都会影响匹配。
+
+`--export-csv` 接受新文件路径或 `auto`（保存到文档目录的 `MatrixMedia/exports`）。不会覆盖同名文件。与 `--json` 同用时返回 `{filePath, recordCount}`，普通历史查询仍返回数组。CSV 每个平台账号一行，末两列为作品链接和审核状态，UTF-8 带 BOM。未审核通过的作品链接留空。
+
+历史 JSON 的 `kind` 区分视频和文章，`status` 保留发布结果，`reviewStatus` 可为 `pending`、`approved`、`rejected`。单条链接结果见 `workLinkStatus`，视频仍保留兼容字段 `videoLinkStatus`。
+
+| workLinkStatus | 含义 |
+|---|---|
+| `ready` | 已取得作品页地址，访问权限和可见性仍由平台决定 |
+| `pending` / `reviewing` | 等待查询 / 平台审核中 |
+| `rejected` | 审核未通过 |
+| `not_found` | 作品列表查询完成但未找到对应作品，可能已删除。改名、平台可见范围变化也可能导致未找到 |
+| `deleted` | 匹配到的作品明确标记为已删除 |
+| `no_url` | 找到作品，暂无可用公开链接 |
+| `missing` / `ambiguous` | 暂未找到（仍在等待入库或列表未读完） / 无法唯一匹配，需核对 |
+| `login` / `error` | 需重新登录 / 查询失败 |
+| `unsupported` | 暂不支持公开链接 |
+
+`--recheck-links` 与桌面端「获取状态」一样，会重新检查已有链接。只有本次匹配到审核中的作品或新发布回执明确提示审核时才显示审核中。平台确认删除或完整查询未找到时，历史记录保留原发布结果和计数，界面、JSON、CSV 不再提供原链接。再次核对匹配成功后可恢复链接。登录失效、查询失败或列表未读完时保留原有有效链接。
+
 ## 数据统计命令（stats / stats-sync / stats-work）
 
 基于平台页面登录态采集账号数据（粉丝/播放/点赞/评论/收藏 + 单作品明细），支持平台：抖音、视频号、哔哩哔哩、百家号、头条、快手、小红书（番茄视频、掘金无数据接口）。

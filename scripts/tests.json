@@ -2,6 +2,16 @@
   "说明": "本文件是全部测试脚本的唯一声明处。package.json 不再逐条登记 test:*；运行方式：node scripts/run-tests.js [名称...]（不传名称跑全部，--list 列出全部）",
   "tests": [
     {
+      "name": "article-work-links",
+      "file": "scripts/test-article-work-links.js",
+      "description": "四平台文章链接、审核重查、视频隔离、CLI 和 CSV 导出"
+    },
+    {
+      "name": "published-video-links",
+      "file": "scripts/test-published-video-links.js",
+      "description": "六平台作品链接提取、历史补齐、自动重查与账号隔离"
+    },
+    {
       "name": "route-module-key",
       "file": "scripts/test-route-module-key.js",
       "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"
