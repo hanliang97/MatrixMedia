@@ -107,6 +107,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 将 `kind` 改为 `video` 即可导出视频。CSV 包含作品链接、审核状态。用 `{"id":"123456789","all":true,"recheckLinks":true}` 核对单条记录。`workLinkStatus` 为 `not_found` 表示未找到、可能已删除，`deleted` 表示平台明确标记删除，`reviewing` 表示审核中。原发布结果和计数不受影响。详见 [CLI 作品链接与 CSV 导出](./cli.md#作品链接与-csv-导出)。
 
+知乎文章记录中的 `zhihuStatement` 表示任务选择的创作声明。旧记录可能没有该字段。
+
 ### publish_video
 
 视频元数据与 CLI / HTTP 一致：`title` 为标题，`description` 为简介，`shortTitle` 仅视频号短标题，`tags` 为标签。抖音 / 快手 / 视频号会把简介与标签拼进正文；哔哩哔哩简介和标签各自独立填写。旧字段 `bt2` 仍兼容：视频号当短标题，其他平台当简介。
@@ -195,6 +197,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `cover` / `covers` | 百家号必填其一；知乎可选 `cover` 单图 | 单图路径或三张图片路径的有序数组 |
 | `noCover` | 否 | 仅头条无封面，与图片路径互斥 |
 | `ttStatements` | 否 | 头条作品声明原文数组，最多一项，如 `["引用AI"]`。省略或传 `[]` 表示不声明。 |
+| `zhihuStatement` | 否 | 仅知乎，单个字符串。可选 `包含剧透`、`包含医疗建议`、`虚构创作`、`包含理财内容`、`包含 AI 辅助创作 作者对内容负责`、`无声明`（默认）。 |
 | `ttFirst` / `ttSyncMicro` | 否 | 头条首发和同步微头条。首发要求原创并在 72 小时内仅在头条发布 |
 | `bjhAi` / `bjhPodcast` | 否 | 百家号 AI 声明和自动生成播客开关 |
 | `category`  | 否     | 分类（仅掘金）                                                       |
@@ -204,7 +207,13 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `draft`     | 否     | 是否仅保存为草稿（`tt` 和 `bjh` 支持，不能同时传 `publishAt`；知乎不支持草稿）                                    |
 | `show`      | 否     | 是否显示底层浏览器窗口                                               |
 
-知乎立即公开发布示例：`{"platform":"zhihu","phone":"账号名","file":"C:/articles/post.docx","cover":"C:/articles/cover.png"}`。知乎不接受 `content`、`category`、`tags`、`summary`、`publishAt` 或 `draft`。识别到的文首标题只从上传副本移除；结果为 `publish_abnormal` 时先核对知乎后台，避免重复发布。
+知乎立即公开发布示例
+
+```json
+{"platform":"zhihu","phone":"账号名","file":"C:/articles/post.docx","cover":"C:/articles/cover.png","zhihuStatement":"包含 AI 辅助创作 作者对内容负责"}
+```
+
+知乎不接受 `content`、`category`、`tags`、`summary`、`publishAt` 或 `draft`。识别到的文首标题只从上传副本移除。创作声明无法确认时会停止提交。结果为 `publish_abnormal` 时先核对知乎后台，避免重复发布。
 
 头条存草稿示例 `{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx","title":"最终标题","noCover":true,"draft":true}`。每次调用指定一个账号，默认公开发布。`publishAt` 使用本地定时任务。草稿未核验时先到平台核对，避免重复提交。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
 

@@ -266,6 +266,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   accountDisplayLabel,
@@ -988,6 +989,7 @@ export default {
         this.getArticleField(row, "content"),
         this.getArticleField(row, "articleFilePath"),
         this.getArticleField(row, "coverPath"),
+        recordZhihuStatement(row),
         this.getArticleField(row, "category"),
         this.getArticleTags(row),
         this.getArticleField(row, "summary"),

@@ -138,6 +138,21 @@ function readList() {
   assert.strictEqual(onDisk[0].id, id);
   assert.strictEqual(onDisk[0].videoLink, "https://www.douyin.com/video/123");
 
+  // 同文档不同声明不能共用回执。老记录未写声明，与明确选「无声明」等价。
+  const registerArticle = fields => changeData({
+    fileName: "pushData", type: "add",
+    item: baseRecord({ textType: "article", pt: "知乎", articleFilePath: "文档.docx", ...fields }),
+  }).data;
+  const old = registerArticle({})[1];
+  const same = registerArticle({ zhihuStatement: "无声明" });
+  assert.equal(same.length, 2);
+  assert.equal(same[1].id, old.id);
+  assert.equal(registerArticle({ zhihuStatement: "虚构创作" }).length, 3);
+  const repeated = registerArticle({ zhihuStatement: "虚构创作" });
+  assert.equal(repeated.length, 3);
+  assert.equal(repeated[2].publishAttemptCount, 2);
+  assert.equal(readList()[1].zhihuStatement, "无声明");
+
   console.log("pushdata-dedupe: 全部断言通过");
 })()
   .catch((e) => {

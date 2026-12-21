@@ -1,6 +1,12 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
+// MCP 独立发包，测试中与桌面端的声明列表核对。
+const ZHIHU_STATEMENTS = [
+  '包含剧透', '包含医疗建议', '虚构创作', '包含理财内容',
+  '包含 AI 辅助创作 作者对内容负责', '无声明',
+];
+
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
     return null;
@@ -35,7 +41,7 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金、百家号、头条或知乎文章。知乎支持 DOCX 标题识别与可选封面，并立即公开发布；头条和百家号 Word 参数及草稿能力按平台规则生效。',
+  description: '发布掘金、百家号、头条或知乎文章。知乎支持 DOCX 标题识别、可选封面和创作声明，立即公开发布。头条和百家号 Word 参数及草稿能力按平台规则生效。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -66,6 +72,7 @@ export const publishArticleTool: Tool = {
       },
       covers: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3, description: '按顺序指定三张封面，和 cover 互斥。' },
       noCover: { type: 'boolean', description: '仅头条无封面。' },
+      zhihuStatement: { type: 'string', enum: ZHIHU_STATEMENTS, description: '仅知乎，创作声明单选，省略时为「无声明」。' },
       ttStatements: { type: 'array', maxItems: 1, items: { type: 'string' }, description: '头条作品声明最多选择一项，例如 ["引用AI"]，空数组表示不声明。' },
       ttFirst: { type: 'boolean', description: '声明头条首发，须符合 72 小时独家要求。' },
       ttSyncMicro: { type: 'boolean', description: '同步发布微头条。' },
@@ -128,6 +135,12 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     throw new Error('covers 必须是三张图片，不能与 cover 一起使用');
   }
   if (args.noCover && (covers || cover)) throw new Error('noCover 与封面图片冲突');
+  if (args.zhihuStatement !== undefined) {
+    if (platform !== 'zhihu') throw new Error('仅知乎支持 zhihuStatement');
+    if (typeof args.zhihuStatement !== 'string' || !ZHIHU_STATEMENTS.includes(args.zhihuStatement)) {
+      throw new Error('知乎创作声明 zhihuStatement 请选择以下一项：' + ZHIHU_STATEMENTS.join('、'));
+    }
+  }
   if (platform !== 'tt' && ['noCover', 'ttFirst', 'ttStatements', 'ttSyncMicro'].some(key => args[key] !== undefined)) throw new Error('仅头条支持头条专属参数');
   if (platform !== 'bjh' && (args.bjhAi !== undefined || args.bjhPodcast !== undefined)) throw new Error('仅百家号支持百家号专属参数');
   if (args.ttStatements !== undefined && (!Array.isArray(args.ttStatements) || args.ttStatements.some(item => !getNonEmptyString(item)))) throw new Error('ttStatements 必须是声明数组');
@@ -184,6 +197,7 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     ...(cover !== null ? ['--cover', cover] : []),
     ...(Array.isArray(covers) ? covers.flatMap(image => ['--cover', image]) : []),
     ...(args.noCover ? ['--no-cover'] : []),
+    ...(args.zhihuStatement !== undefined ? ['--zhihu-statement', args.zhihuStatement] : []),
     ...(Array.isArray(args.ttStatements) ? args.ttStatements.flatMap(item => ['--tt-statement', item]) : []),
     ...(args.ttFirst ? ['--tt-first'] : []),
     ...(args.ttSyncMicro ? ['--tt-sync-micro'] : []),

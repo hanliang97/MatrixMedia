@@ -1,8 +1,9 @@
 import { withZhihuDocument } from "../zhihuArticleFile.js";
+import { ZHIHU_DEFAULT_STATEMENT } from "../../../shared/zhihuStatement.js";
 import maybeClosePublishWindow from "./closeWindow.js";
 
 // 整个函数在页面内执行。控件按所在区域定位，避免点到正文、创作助手、工具栏图片或附件。
-function editorState(step, title, originalCovers) {
+function editorState(step, title, originalCovers, statement) {
   const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
   const all = (root, css) => Array.from(root.querySelectorAll(css));
   const outside = el => visible(el) && !el.closest('[contenteditable="true"], aside');
@@ -137,6 +138,47 @@ function editorState(step, title, originalCovers) {
     if (!Array.from(sources).some(src => !originalCovers.includes(src))) return false;
     if (step === "preview") return true;
   }
+  if (step === "statement" || step === "statementOption" || step === "statementApplied" || step === "publish") {
+    // 「投稿至问题」也是下拉框。只查找声明标签所在行，不按顺序或动态样式类定位。
+    let row = label(document, /^创作声明$/) || all(document, '[aria-label="创作声明"]').find(outside);
+    let combo;
+    for (let i = 0; row && i < 5 && !row.contains(body); i++, row = row.parentElement) {
+      if (/投稿至问题|文章话题|添加文章封面|定时发布/.test(text(row))) break;
+      const controls = all(row, '[role="combobox"]').filter(outside);
+      if (controls.length > 1) return { error: "知乎创作声明控件不唯一，未提交" };
+      if (controls.length === 1) {
+        combo = controls[0];
+        break;
+      }
+    }
+    if (!combo || busy) return false;
+    const expanded = combo.getAttribute("aria-expanded") === "true";
+    const expected = statement.replace(/\s+/g, "");
+    const matches = text(combo) === expected;
+    if (step === "statement") {
+      if (matches && !expanded) return true;
+      if (!enabled(combo)) return { error: "知乎创作声明不可修改，未提交" };
+      return expanded ? { expanded: true } : combo;
+    }
+    if (step === "statementOption") {
+      if (!expanded) return false;
+      // 弹层挂在表单外，aria-labelledby 指向本次打开的按钮，编号随页面变化。
+      const lists = all(document, '[role="listbox"]').filter(list => {
+        if (!visible(list)) return false;
+        const popover = list.closest("[aria-labelledby]");
+        return (combo.id && popover && popover.getAttribute("aria-labelledby") === combo.id) ||
+          (list.id && combo.getAttribute("aria-controls") === list.id);
+      });
+      if (lists.length !== 1) return false;
+      const options = all(lists[0], '[role="option"]').filter(visible);
+      if (!options.length) return false;
+      const targets = options.filter(el => text(el) === expected);
+      if (targets.length !== 1 || !enabled(targets[0])) return { error: `无法选择知乎创作声明「${statement}」，未提交` };
+      return targets[0];
+    }
+    if (step === "statementApplied") return matches && !expanded;
+    if (!matches || expanded) return { error: `知乎创作声明与「${statement}」不符，未提交` };
+  }
   if (step === "publish") {
     if (field.value.trim() !== title || !hasBody || busy || dialogs.some(el => el.matches('[role="dialog"],.Modal,.Modal-inner'))) return false;
     if (reviewing || submitted) return { error: "知乎编辑器存在旧的发布提示，未提交" };
@@ -163,9 +205,9 @@ async function withTimeout(operation, timeout, message) {
   }
 }
 
-async function waitStep(page, step, title, timeout = 15000, originalCovers) {
+async function waitStep(page, step, title, timeout = 15000, originalCovers, statement) {
   const handle = await withTimeout(
-    () => page.waitForFunction(editorState, { polling: 180, timeout }, step, title, originalCovers),
+    () => page.waitForFunction(editorState, { polling: 180, timeout }, step, title, originalCovers, statement),
     timeout + 3000,
     `等待知乎页面步骤「${step}」超时`
   );
@@ -271,8 +313,18 @@ export async function prepareZhihuArticle(page, data) {
           if (await waitStep(page, "preview", title, 60000, originalCovers) !== true) throw new Error("封面尚未确认");
         }
       }
-      stage = "核对标题、正文和发布按钮";
-      const waitForPublishButton = () => waitStep(page, "publish", title, 30000, originalCovers);
+      const { zhihuStatement: statement = ZHIHU_DEFAULT_STATEMENT } = data.data;
+      stage = `设置知乎创作声明「${statement}」`;
+      const waitForStatement = step => waitStep(page, step, title, 10000, undefined, statement);
+      const control = await waitForStatement("statement");
+      if (control !== true) {
+        if (!control.expanded) await withTimeout(() => control.click(), 10000, "展开创作声明超时");
+        const option = await waitForStatement("statementOption");
+        await withTimeout(() => option.click(), 10000, "选择创作声明超时");
+        await waitForStatement("statementApplied");
+      }
+      stage = "核对标题、正文、创作声明和发布按钮";
+      const waitForPublishButton = () => waitStep(page, "publish", title, 30000, originalCovers, statement);
       const readyButton = await waitForPublishButton();
       await readyButton.dispose();
       // 就绪后再等 1 秒，重新核对编辑器并获取按钮，避免点击已被页面替换的旧按钮。
