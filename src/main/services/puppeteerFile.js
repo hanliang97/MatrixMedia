@@ -884,8 +884,12 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         );
       }
 
-      browser = await connectDevTools(app, puppeteer);
-      activeBrowser = browser;
+      // 头条文章按账号登录窗口的方式先加载原生编辑器。预先接入通用插件、
+      // 注入页面脚本时，开启云端草稿的账号可能收到 7050「保存失败」。
+      if (!isToutiaoArticle) {
+        browser = await connectDevTools(app, puppeteer);
+        activeBrowser = browser;
+      }
       const initialShow = isXhsTask
         ? true
         : data.mmCliSuppressWindow
@@ -1100,12 +1104,14 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         // choice === 1：用户明确选择中止发布，跳过页面 beforeunload 二次弹窗直接走关窗跳过链路
         skipCloseConfirmation(win);
       });
-      page = await pie.getPage(browser, win);
-      activePage = page;
+      if (!isToutiaoArticle) {
+        page = await pie.getPage(browser, win);
+        activePage = page;
+      }
 
       // 注入反自动化检测脚本（在页面 JS 执行前生效）
       // 解决小红书等平台判定 Electron 为 "AI 自动化" 的问题
-      await page.evaluateOnNewDocument(() => {
+      if (page) await page.evaluateOnNewDocument(() => {
         // 1. 补全 window.chrome 对象（Electron 中缺失，正常 Chrome 有）
         if (!window.chrome) {
           window.chrome = {};
@@ -1322,7 +1328,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
           }
         }
         try {
-          await page.setUserAgent(data.useragent);
+          if (page) await page.setUserAgent(data.useragent);
         } catch (e) {
           console.warn("page.setUserAgent 失败:", e?.message || e);
         }
@@ -1336,6 +1342,19 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         });
       } else {
         await win.loadURL(data.url);
+      }
+
+      if (isToutiaoArticle) {
+        if (finished || win.isDestroyed()) return;
+        browser = await connectDevTools(app, puppeteerCore);
+        if (finished || win.isDestroyed()) {
+          browser.disconnect();
+          return;
+        }
+        activeBrowser = browser;
+        page = await pie.getPage(browser, win, false);
+        if (finished || win.isDestroyed()) return;
+        activePage = page;
       }
 
       actionCheckTimer = setTimeout(async () => {

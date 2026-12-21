@@ -15,6 +15,8 @@ async function main() {
   let disconnects = 0;
   let windowsCreated = 0;
   let noRetryAttempts = 0;
+  const ttSteps = [];
+  const ttUrl = "https://mp.toutiao.com/profile_v4/graphic/publish";
   const timers = [];
   const originalSetTimeout = global.setTimeout;
   const originalClearTimeout = global.clearTimeout;
@@ -29,11 +31,16 @@ async function main() {
         this.destroyed = false;
         this.webContents = {
           on() {},
+          isDestroyed: () => this.destroyed,
+          setUserAgent(ua) { if (ua === "tt-test") ttSteps.push("ua"); },
           setWindowOpenHandler() {},
           capturePage: async () => ({ isEmpty: () => true }),
         };
       }
-      async loadURL(url) { harness.currentUrl = url; }
+      async loadURL(url) {
+        if (url === ttUrl) ttSteps.push("load");
+        harness.currentUrl = url;
+      }
       on(name, handler) { this.handlers.set(name, handler); }
       isDestroyed() { return this.destroyed; }
       close() {
@@ -43,12 +50,22 @@ async function main() {
       }
     },
     pie: {
-      connect: async () => ({ disconnect() { disconnects++; } }),
-      getPage: async () => ({
-        evaluateOnNewDocument: async () => {},
+      connect: async (_, client) => {
+        if (client.core) ttSteps.push("connect-core");
+        return { disconnect() { disconnects++; } };
+      },
+      getPage: async (_, win, allowBlank) => ({
+        evaluateOnNewDocument: async () => { if (allowBlank === false) ttSteps.push("inject"); },
+        setUserAgent: async () => ttSteps.push("override-ua"),
+        allowBlank,
         url: () => harness.currentUrl || "https://member.bilibili.com/platform/upload/video/frame/",
         screenshot: async () => { screenshots++; return Buffer.alloc(0); },
       }),
+    },
+    async tt(page, data, win, event) {
+      ttSteps.push(page.allowBlank === false ? "loaded-editor" : "blank-page");
+      event.reply("puppeteerFile-done", { ...data, status: true, draftVerified: true });
+      win.close();
     },
     async fail(page, data, window, event) {
       attempts.push(data.taskId);
@@ -72,7 +89,8 @@ async function main() {
   global.__mmFailureQueueHarness = harness;
   const stubs = new Map([
     ["electron", "module.exports = global.__mmFailureQueueHarness;"],
-    ["puppeteer-core", "module.exports = {};"],
+    ["puppeteer-core", "module.exports = { core: true };"],
+    ["./upLoad/ttArticle.js", "module.exports = global.__mmFailureQueueHarness.tt;"],
     ["puppeteer-extra", "exports.addExtra = () => ({ use() {} });"],
     ["puppeteer-extra-plugin-stealth", "module.exports = () => ({});"],
     ["puppeteer-in-electron", "module.exports = global.__mmFailureQueueHarness.pie;"],
@@ -153,6 +171,21 @@ async function main() {
     assert.strictEqual(noRetryFailure.payload.noRetry, undefined, "内部重试标记不得进入发布回执");
     assert.strictEqual(screenshots, 14, "失败截图应覆盖普通重试与不可重试失败");
     assert.ok(disconnects >= 11, "失败重试应释放浏览器连接");
+    runPuppeteerTask({
+      taskId: "tt-cloud-draft", pt: "头条", textType: "article", publishMode: "draft",
+      partition: "persist:test头条", url: ttUrl, useragent: "tt-test", data: {},
+    }, { reply: (channel, payload) => replies.push({ channel, payload }) },
+    () => { finished++; });
+    for (let i = 0; i < 5 && finished < 6; i++) {
+      const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
+      if (index < 0) break;
+      await timers.splice(index, 1)[0].fn();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepStrictEqual(ttSteps, ["ua", "load", "connect-core", "loaded-editor"],
+      "头条文章应先按登录窗口加载编辑器，再连接原生 Puppeteer，不注入通用脚本");
+    assert.strictEqual(finished, 6);
+    assert.strictEqual(replies.at(-1).payload.draftVerified, true);
     console.log("test-publish-failure-queue: 全部断言通过");
   } finally {
     global.setTimeout = originalSetTimeout;
