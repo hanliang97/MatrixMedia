@@ -108,7 +108,14 @@ export function runHistoryCli(options) {
     // --all：不限天数，把所有日期文件都读进来
     targetFiles = allFiles;
   } else {
-    targetFiles = allFiles.slice(0, options.days);
+    // --days N：以「今天」为终点往前推 N 个自然日，只保留窗口内的日期文件。
+    // 用 setDate 做日历运算而非 Date.now()-N*86400000，避免夏令时/跨月边界偏移。
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const startDay = new Date(today);
+    startDay.setDate(startDay.getDate() - (options.days - 1));
+    const startTs = startDay.getTime();
+    targetFiles = allFiles.filter(f => f.ts >= startTs);
   }
 
   const rows = [];

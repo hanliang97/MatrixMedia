@@ -155,7 +155,9 @@ function pickStats(w) {
 /**
  * 合并作品列表，实现「发布增长」口径：
  * - 新出现的作品：登记基线（首次见到时的值），并封闭「比它早且尚未封闭」的最近一条
- * - 已有作品：更新当前累计值
+ *   （时间未知的作品不参与「上一条」候选，#122：不能把未知时间当最早发布、封错作品）
+ * - 已有作品：更新当前累计值；首次同步缺 publishTime（记 0）时，若后续采集拿到
+ *   有效值（> 0）就补回去；已有有效值不覆盖（保留首次基线，#122）
  * - 展示时优先用封闭值（closedStats），未封闭用当前值
  */
 function mergeWorks(group, platform, newWorks, now = Date.now()) {
@@ -172,18 +174,30 @@ function mergeWorks(group, platform, newWorks, now = Date.now()) {
 
   for (const w of sorted) {
     const existing = byId.get(w.workId);
+    // 已有作品：更新累计值；若此前没有有效 publishTime（0/缺失，#122），补当下有效值
     if (existing) {
       Object.assign(existing, pickStats(w), { updatedAt: now });
+      const pt = Number(w.publishTime);
+      if (!(Number(existing.publishTime) > 0) && Number.isFinite(pt) && pt > 0) {
+        existing.publishTime = pt;
+      }
       if (w.title) existing.title = w.title;
       if (w.url) existing.url = w.url;
       // itemTitle 是干净的短标题（抖音 title 是「标题 简介 #话题」拼接串，#114）
       if (w.itemTitle) existing.itemTitle = w.itemTitle;
       continue;
     }
-    // 新作品：封闭比它早的最近一条未封闭作品（仅非首次导入时）
-    if (!isFirstImport) {
+    // 新作品：封闭比它早的最近一条未封闭作品（仅非首次导入时）。
+    // #122：publishTime 未知（0）的作品不作为候选、未知时间的新作品也不触发封闭，
+    // 避免把未知时间当最早发布、把「上一条」固定到错误作品上。
+    if (!isFirstImport && Number(w.publishTime) > 0) {
       const earlier = data.works
-        .filter((x) => !x.closedStats && (x.publishTime || 0) < (w.publishTime || 0))
+        .filter(
+          (x) =>
+            !x.closedStats &&
+            Number(x.publishTime) > 0 &&
+            (x.publishTime || 0) < (w.publishTime || 0)
+        )
         .sort((a, b) => (b.publishTime || 0) - (a.publishTime || 0))[0];
       if (earlier) {
         earlier.closedStats = pickStats(earlier);
@@ -276,22 +290,46 @@ function listAccounts() {
 
 /** 全账号按日聚合（所有账号总览页用）；accounts 附最新快照供平台分布/分组表使用 */
 function readOverview() {
-  const merged = {};
+  const allDates = new Set();
   const accounts = listAccounts().map((acc) => {
     const daily = readDaily(acc.group, acc.platform);
     const dates = Object.keys(daily).sort();
     const latest = dates.length ? daily[dates[dates.length - 1]] : null;
-    for (const [date, snap] of Object.entries(daily)) {
-      if (!merged[date]) {
-        merged[date] = { fans: 0, plays: 0, likes: 0, comments: 0, favorites: 0, shares: 0 };
+    for (const d of dates) allDates.add(d);
+    return { ...acc, daily, dates, latest };
+  });
+  const sortedDates = Array.from(allDates).sort();
+  // #111：某账号某天同步失败没有记录时，总览当天用它「当天或之前最近一次快照」补位，
+  // 口径与平台分布（各账号 latest 求和）一致，不再看起来掉粉。
+  // 做法：先取全部账号的日期并集；再对每个账号按日期升序推进 carried（最近快照），
+  // 并集里的每一天都累加该账号当时最近一次快照；无任何快照的账号不凭空造数据。
+  const merged = {};
+  for (const date of sortedDates) {
+    merged[date] = { fans: 0, plays: 0, likes: 0, comments: 0, favorites: 0, shares: 0 };
+  }
+  for (const acc of accounts) {
+    // 按指标分别携带「最近已知值」：fansHistory 回填会产生只有 fans 的残缺快照，
+    // 不能让它把 plays 等其余指标清零（整对象携带会丢上一条完整快照的其余指标）。
+    const carried = {};
+    let i = 0;
+    for (const date of sortedDates) {
+      while (i < acc.dates.length && acc.dates[i] <= date) {
+        const snap = acc.daily[acc.dates[i]];
+        for (const k of METRIC_KEYS) {
+          const v = Number(snap[k]);
+          if (Number.isFinite(v)) carried[k] = v;
+        }
+        i += 1;
       }
       for (const k of METRIC_KEYS) {
-        merged[date][k] += Number(snap[k]) || 0;
+        if (carried[k] != null) merged[date][k] += carried[k];
       }
     }
-    return { ...acc, latest };
-  });
-  return { daily: merged, accounts };
+  }
+  return {
+    daily: merged,
+    accounts: accounts.map(({ daily, dates, ...rest }) => rest),
+  };
 }
 
 module.exports = {

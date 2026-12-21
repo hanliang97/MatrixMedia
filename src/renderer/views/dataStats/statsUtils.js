@@ -99,6 +99,8 @@ export function pickWeekly(rows, weeks = 13) {
   const list = rows || [];
   if (!list.length) return [];
   const byWeek = new Map();
+  // 只有 fans 的残缺行单独记一份：整周都没有采集时才兜底用它（#124）
+  const fansOnlyByWeek = new Map();
   list.forEach((r) => {
     const d = new Date(r.date + "T00:00:00");
     const offset = (d.getDay() + 6) % 7; // 周一=0
@@ -106,27 +108,44 @@ export function pickWeekly(rows, weeks = 13) {
     const y = monday.getFullYear();
     const m = String(monday.getMonth() + 1).padStart(2, "0");
     const day = String(monday.getDate()).padStart(2, "0");
-    // 周期取值优先真实采集日：缺日/残缺日只在整周都没有采集时兜底
     const wk = `${y}-${m}-${day}`;
+    // 只有 fans 的行（fansHistory 回填）不能代表整周的互动指标，
+    // 否则图表会把点赞/评论/收藏画成 0，形成假跌幅（#124）
+    if (!isCollected(r)) {
+      if (!fansOnlyByWeek.has(wk)) fansOnlyByWeek.set(wk, r);
+      return;
+    }
     const cur = byWeek.get(wk);
     if (!cur || isCollected(r) || !isCollected(cur)) byWeek.set(wk, r);
   });
   let lastKey = "";
   for (const k of byWeek.keys()) if (k > lastKey) lastKey = k;
+  for (const k of fansOnlyByWeek.keys()) if (k > lastKey) lastKey = k;
+  if (!lastKey) return [];
   const endKey = enumerateWeekKeys(lastKey, 1)[0];
   const keys = enumerateWeekKeys(endKey, weeks);
   let carry = null;
   for (const r of list) if (r.date < keys[0] && isCollected(r)) carry = r; // 窗口起点前的最近已采集行
+  // 兜底只在「整段数据完全没有采集行」时启用：此时保留 fans 原始行，
+// 否则每一条 fans 回填的周都会被兜底成 likes=0 的假值（#124）
+  const noCollectedAtAll = byWeek.size === 0;
   return keys.map((key) => {
     const row = byWeek.get(key);
     if (row) {
       carry = row;
       return { ...row, label: key.slice(5) + " 周" };
     }
+    // 整段只剩粉丝回填、且没有可补齐的前值时，用原始行兜底（与 stats-trend 历史行为一致）
+    if (noCollectedAtAll) {
+      const fansOnly = fansOnlyByWeek.get(key);
+      if (fansOnly) return { ...fansOnly, label: key.slice(5) + " 周" };
+    }
+    // 缺口周用前一个已采集周补齐（__filled，空心点 + ≈）：
+    // 包含「只有 fans 回填的周」——它不能画 0，也不能留空消失（#124 方案 A）
     if (carry) {
       return { ...carry, date: rowDateOfWeeklyKey(key), label: key.slice(5) + " 周", __filled: true };
     }
-    // __missing 不给数值，仅给骨架供图表识别周期
+    // 窗口起点之前没有任何采集数据 → __missing（图上留空）
     return { date: rowDateOfWeeklyKey(key), label: key.slice(5) + " 周", __missing: true };
   });
 }
@@ -137,17 +156,59 @@ export function pickMonthly(rows, months = 12) {
   const list = rows || [];
   if (!list.length) return [];
   const byMonth = new Map();
+  // 只有 fans 的残缺行单独记一份：整个月都没有采集时才兜底用它（#124）
+  const fansOnlyByMonth = new Map();
   list.forEach((r) => {
     const mo = r.date.slice(0, 7);
+    // 只有 fans 的行不能代表整月的互动指标，否则图表把点赞/评论/收藏画成 0（#124）
+    if (!isCollected(r)) {
+      if (!fansOnlyByMonth.has(mo)) fansOnlyByMonth.set(mo, r);
+      return;
+    }
     const cur = byMonth.get(mo);
     if (!cur || isCollected(r) || !isCollected(cur)) byMonth.set(mo, r);
   });
   let lastKey = "";
   for (const k of byMonth.keys()) if (k > lastKey) lastKey = k;
+  for (const k of fansOnlyByMonth.keys()) if (k > lastKey) lastKey = k;
+  if (!lastKey) return [];
   const keys = enumerateMonthKeys(lastKey, months);
+  // 兜底只在「整段数据完全没有采集行」时启用，否则 fans 回填的月会被兜底成 likes=0（#124）
+  const noCollectedAtAll = byMonth.size === 0;
+  // 月视图**不做前值补齐**：月份粒度跨度大，用几个月前的数据把空白月画平比留空更误导（#142）。
+  // 有数据的月给真实值；只有 fans 回填的月用前值补齐（#124 方案 A）；
+  // 其余完全没数据的月 → __missing（图上断开）。
+  let carry = null;
+  let carryMonth = null;
+  for (const r of list) {
+    const mo = r.date.slice(0, 7);
+    if (mo < keys[0] && isCollected(r)) {
+      carry = r;
+      carryMonth = mo;
+    }
+  }
+  const monthDiff = (a, b) => {
+    const [ay, am] = a.split("-").map(Number);
+    const [by, bm] = b.split("-").map(Number);
+    return (by - ay) * 12 + (bm - am);
+  };
   return keys.map((key) => {
     const row = byMonth.get(key);
-    if (row) return { ...row, label: key };
+    if (row) {
+      carry = row;
+      carryMonth = key;
+      return { ...row, label: key };
+    }
+    // 整段只剩粉丝回填、没有可补齐的前值时，用原始行兜底
+    if (noCollectedAtAll) {
+      const fansOnly = fansOnlyByMonth.get(key);
+      if (fansOnly) return { ...fansOnly, label: key };
+    }
+    // 只有 fans 回填的月：借用最近已采集月补齐互动指标（不画 0），但跨度不能太大
+    if (fansOnlyByMonth.has(key) && carry && carryMonth && monthDiff(carryMonth, key) <= 2) {
+      return { ...carry, date: key, label: key, __filled: true };
+    }
+    // 完全没数据的月 → __missing
     return { date: key.slice(0, 7), label: key, __missing: true };
   });
 }

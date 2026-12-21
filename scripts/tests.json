@@ -104,6 +104,11 @@
       "description": "数据采集层单元测试（不依赖 Electron 运行环境）："
     },
     {
+      "name": "data-stats-overview",
+      "file": "scripts/test-data-stats-overview.js",
+      "description": "总览聚合：#111 同步失败账号按最近快照补位不掉粉、口径与平台分布一致、空账号兜底"
+    },
+    {
       "name": "dev-download-server",
       "file": "scripts/test-dev-download-server.js"
     },
@@ -198,6 +203,11 @@
       "name": "history-login-summary",
       "file": "scripts/test-history-login-summary.js",
       "description": "cli history 汇总行漏算「需重新登录」回归（#157）：login_required 必须计入 extra 汇总"
+    },
+    {
+      "name": "history-days-window",
+      "file": "scripts/test-history-days-window.js",
+      "description": "--days N 按自然日窗口截断（#123）："
     },
     {
       "name": "ks-description",
@@ -458,6 +468,11 @@
       "name": "work-item-title",
       "file": "scripts/test-work-item-title.js",
       "description": "抖音作品入库保留短标题回归（#114）：mergeWorks 新入库/更新同步 itemTitle，按短标题查询精确命中不拿「第二集」数据"
+    },
+    {
+      "name": "work-publish-time",
+      "file": "scripts/test-work-publish-time.js",
+      "description": "作品 publishTime 修补回归（#122）：缺失补回、有效不覆盖、时间未知不参与上一条候选"
     }
   ]
 }
