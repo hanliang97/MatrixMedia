@@ -7,6 +7,42 @@ const COMMENTS_CANONICAL = ["抖音", "快手", "视频号"];
 
 const ACTIONS = new Set(["probe", "list", "reply"]);
 
+
+/** 已知选项集合：用于判断带值参数的下一个 token 是否其实是另一个选项（而不是本参数的值） */
+const KNOWN_FLAGS = new Set([
+  "--platform", "-p",
+  "--phone",
+  "--url",
+  "--click",
+  "--wait",
+  "--deep",
+  "--eval",
+  "--file",
+  "--execute",
+  "--max",
+  "--fetch",
+  "--work",
+  "--limit",
+  "--json",
+  "--help", "-h",
+]);
+
+/**
+ * 读取带值参数的值：
+ * - 缺失（位于参数末尾）→ 报错
+ * - 值为空或仅空白 → 报错
+ * - 下一个 token 是已知选项（--xxx / -x）→ 报错，避免把 --json 当成 --phone 的值
+ * - 注意：合法的、以 - 开头的标题/文件（如 `--work -测试`）不作为选项处理，
+ *   只有精确命中 KNOWN_FLAGS 的才视为选项；这与 `--` 结尾的标题无关。
+ */
+function readValue(args, i, flag) {
+  const v = args[i + 1];
+  if (v === undefined || String(v).trim() === "" || KNOWN_FLAGS.has(v)) {
+    return { ok: false, error: `${flag} 需要一个值，例如 ${flag} <值>` };
+  }
+  return { ok: true, value: v, next: i + 1 };
+}
+
 export function parseCommentsArgs(subArgv, action) {
   const args = Array.isArray(subArgv) ? subArgv : [];
   if (args.includes("--help") || args.includes("-h")) {
@@ -35,47 +71,78 @@ export function parseCommentsArgs(subArgv, action) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--platform" || a === "-p") {
-      out.platform = args[++i];
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.platform = String(v.value);
+      i = v.next;
     } else if (a === "--phone") {
-      out.phone = args[++i];
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.phone = String(v.value);
+      i = v.next;
     } else if (a === "--url") {
-      out.url = String(args[++i] || "");
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.url = String(v.value);
+      i = v.next;
     } else if (a === "--click") {
-      out.clicks = String(args[++i] || "")
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.clicks = String(v.value)
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      i = v.next;
     } else if (a === "--wait") {
-      out.wait = Math.max(0, Number(args[++i]) || 0);
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.wait = Math.max(0, Number(v.value) || 0);
+      i = v.next;
     } else if (a === "--deep") {
       out.deep = true;
     } else if (a === "--eval") {
-      out.evalFile = String(args[++i] || "");
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.evalFile = String(v.value);
+      i = v.next;
     } else if (a === "--file") {
-      out.file = String(args[++i] || "");
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.file = String(v.value);
+      i = v.next;
     } else if (a === "--execute") {
       out.execute = true;
     } else if (a === "--max") {
-      const raw = args[++i];
-      const n = Number(raw);
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      const n = Number(v.value);
       if (!Number.isInteger(n) || n < 1) {
-        return { ok: false, error: `--max 需正整数，收到: ${raw}` };
+        return { ok: false, error: `--max 需正整数，收到: ${v.value}` };
       }
       out.max = Math.min(20, n);
+      i = v.next;
     } else if (a === "--fetch") {
-      out.fetches = String(args[++i] || "")
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.fetches = String(v.value)
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      i = v.next;
     } else if (a === "--work") {
-      out.work = String(args[++i] || "");
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.work = String(v.value);
+      i = v.next;
     } else if (a === "--limit") {
-      const raw = args[++i];
-      const n = Number(raw);
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      const n = Number(v.value);
       if (!Number.isInteger(n) || n < 1) {
-        return { ok: false, error: `--limit 需正整数，收到: ${raw}` };
+        return { ok: false, error: `--limit 需正整数，收到: ${v.value}` };
       }
       out.limit = n;
+      i = v.next;
     } else if (a === "--json") {
       out.json = true;
     } else {

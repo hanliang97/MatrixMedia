@@ -201,6 +201,11 @@
       "description": "验证 `cli history` 参数解析的输入契约（#41）："
     },
     {
+      "name": "comments-args",
+      "file": "scripts/test-comments-args.js",
+      "description": "验证 comments CLI 带值参数缺值/空值/后接已知选项时报错（#163），合法参数与 dry-run 默认不变"
+    },
+    {
       "name": "history-screenshot-click",
       "file": "scripts/test-history-screenshot-click.js"
     },
