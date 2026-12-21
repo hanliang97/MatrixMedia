@@ -243,6 +243,7 @@ import {
   matchPublishWindowEntry,
 } from "../../../shared/publishWindowMatch.js";
 import { resolvePublishCompletion } from "../../../shared/publishResult.js";
+import { resolvePublishStatus } from "../../../shared/publishStatusResolve.js";
 
 export default {
   name: "VideoManager",
@@ -857,14 +858,12 @@ export default {
       copyRow.publishAbnormalCount = this.normalizeCount(
         copyRow.publishAbnormalCount
       );
-      copyRow.publishStatus = copyRow.publishStatus || "publishing";
+      // 状态推断统一走共享模块，避免与 CLI 判断不一致（#154）
+      const resolved = resolvePublishStatus(copyRow);
+      copyRow.publishStatus = resolved.status;
       // 「发布中」超过 10 分钟未收敛的记录标记为待核对，不能无限挂着（#71）；
       // 只改展示层数据，底层记录仍可被「获取状态」重新确认
-      if (
-        copyRow.publishStatus === "publishing" &&
-        copyRow.lastPublishAt &&
-        Date.now() - Number(copyRow.lastPublishAt) > 10 * 60 * 1000
-      ) {
+      if (resolved.stalePublishing) {
         copyRow.publishStatus = "abnormal";
         copyRow.lastPublishMessage =
           copyRow.lastPublishMessage ||

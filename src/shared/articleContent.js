@@ -115,8 +115,16 @@ export function stripLeadingMarkdownH1(rawText) {
 export function parseArticleBlocks(rawText, resolvePathFn) {
   const text = String(rawText || "").replace(/\r\n/g, "\n");
   const blocks = [];
-  const imgRe =
-    /!\[([^\]\r\n]*)\]\(\s*(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\)/g;
+  // 路径分支：允许一层配对的圆括号，避免 `![示例](./图(1).png)` 被截成 `./图(1`
+  // 结构保持原样（alt / <...> 路径 / 裸路径 / 可选 title），捕获组索引不变。
+  // 收尾的 `)` 仍由外层 `\)` 匹配，title 语法不受影响。
+  const ATOM = "[^\\s()\\r\\n]|\\([^\\s()\\r\\n]*\\)";
+  const ATOM_IN_BRACKETS = "[^()\\r\\n]|\\([^()\\r\\n]*\\)";
+  const imgRe = new RegExp(
+    "!\\[([^\\]\\r\\n]*)\\]\\(\\s*(?:<((?:" + ATOM_IN_BRACKETS + ")+)>|((?:" + ATOM + ")+))" +
+    "(?:\\s+(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'))?\\s*\\)",
+    "g"
+  );
   let lastIndex = 0;
   let match;
 

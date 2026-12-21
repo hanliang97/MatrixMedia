@@ -75,7 +75,23 @@ function readJson(file, fallback) {
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  // 原子写：先写同目录独立临时文件，再 rename 替换原文件（#156）。
+  // 直接截断原文件写入时，若中途失败（ENOSPC / 被杀 / 断电）会留下半截 JSON，
+  // 下次 readJson 解析失败走 fallback，历史数据全丢。
+  const tmpFile = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
+    fs.renameSync(tmpFile, file);
+  } catch (err) {
+    // 失败时清掉临时文件、保留原文件，并把错误向上抛：
+    // 吞掉的话调用方会以为写入成功，继续跑下去只会把脏数据当事实。
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch (_) {
+      /* 临时文件可能还没创建出来，忽略 */
+    }
+    throw err;
+  }
 }
 
 function todayStr(now = Date.now()) {

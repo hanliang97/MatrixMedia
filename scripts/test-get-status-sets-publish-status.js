@@ -7,6 +7,24 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { buildSync } = require("esbuild");
+
+// #154：fillPublishStats 的状态推断已收敛到共享模块，vm 沙箱里要给它真实实现，
+// 场景 4（超时收敛为待核对）依赖其 stalePublishing 语义，不能扔 stub。
+const statusBundle = path.join(
+  path.join(__dirname, ".."),
+  "test/.cache/publish-status-resolve-getstatus.cjs"
+);
+buildSync({
+  entryPoints: [
+    path.join(path.join(__dirname, ".."), "src/shared/publishStatusResolve.js"),
+  ],
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  outfile: statusBundle,
+});
+const { resolvePublishStatus } = require(statusBundle);
 
 async function main() {
   const root = path.join(__dirname, "..");
@@ -39,6 +57,7 @@ async function main() {
   stubs.recordAccountKeyOf = (row) => String((row && row.accountKey) || (row && row.phone) || "");
   stubs.buildAccountPartitionOf = () => "test-partition";
   stubs.recordGroupOf = () => "test-group";
+  stubs.resolvePublishStatus = resolvePublishStatus;
 
   const context = vm.createContext({ ...stubs });
   vm.runInContext(script, context);

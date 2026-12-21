@@ -4,6 +4,8 @@ import path from "path";
 import fs from "fs";
 import { app } from "electron";
 import { reconcileStalePushData } from "../services/publishReconcile.js";
+// 状态推断统一走共享模块，与 GUI「视频管理」唯一真源一致（#154）
+import { resolvePublishStatus } from "../../shared/publishStatusResolve.js";
 
 function getPushDataDir() {
   const documents = app.getPath("documents");
@@ -35,29 +37,12 @@ function listDateFiles(dir) {
 }
 
 // 与 GUI「视频管理」publishStatusText 认识的状态保持一致（#47）：
-// 草稿/异常/跳过必须原样保留，不能被成功计数兜底成 success
-const KNOWN_STATUSES = new Set([
-  "success",
-  "failed",
-  "publishing",
-  "scheduled",
-  "native_scheduled",
-  "expired",
-  "draft",
-  "draft_unverified",
-  "drafting",
-  "abnormal",
-  "skipped",
-  "login_required",
-]);
-
+// 草稿/异常/跳过必须原样保留，不能被成功计数兜底成 success；
+// #154 起唯一真源为 src/shared/publishStatusResolve.js，CLI 与 GUI 共用。
 export function normalizeStatus(item) {
-  const raw = String(item.publishStatus || "").toLowerCase();
-  if (KNOWN_STATUSES.has(raw)) return raw;
-  if (raw === "fail") return "failed";
-  if (Number(item.publishSuccessCount) > 0) return "success";
-  if (Number(item.publishFailCount) > 0) return "failed";
-  return "publishing";
+  // 不会让 stale publishing 转 abnormal：cli history 只做列表统计，
+  // 「10 分钟未收敛」的展示层兜底由 GUI 视频管理负责（#71）。
+  return resolvePublishStatus(item).status;
 }
 
 function statusLabel(s) {
@@ -210,6 +195,7 @@ export function runHistoryCli(options) {
     ["drafting", "保存草稿中"],
     ["abnormal", "发布异常"],
     ["skipped", "已跳过"],
+    ["login_required", "需重新登录"],
   ]
     .map(([s, label]) => [label, rows.filter(r => r.status === s).length])
     .filter(([, n]) => n > 0)

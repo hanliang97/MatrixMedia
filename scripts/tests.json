@@ -195,6 +195,11 @@
       "description": "cli history 运行层回归（#47 / #49）："
     },
     {
+      "name": "history-login-summary",
+      "file": "scripts/test-history-login-summary.js",
+      "description": "cli history 汇总行漏算「需重新登录」回归（#157）：login_required 必须计入 extra 汇总"
+    },
+    {
       "name": "ks-description",
       "file": "scripts/test-ks-description.js",
       "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："
@@ -281,6 +286,11 @@
     {
       "name": "publish-skipped-exit",
       "file": "scripts/test-publish-skipped-exit.js"
+    },
+    {
+      "name": "publish-status-resolve",
+      "file": "scripts/test-publish-status-resolve.js",
+      "description": "发布状态推断唯一真源回归（#154）：GUI/CLI 共用 resolvePublishStatus，旧记录按计数兜底、已知状态原样保留、超时发布中标记待核对"
     },
     {
       "name": "publish-window-reveal",
@@ -381,6 +391,11 @@
       "name": "stats-trend",
       "file": "scripts/test-stats-trend.js",
       "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
+    },
+    {
+      "name": "store-atomic-write",
+      "file": "scripts/test-store-atomic-write.js",
+      "description": "统计文件原子写回归（#156）：临时文件 + rename 替换；中途失败保留原文件、清理残留、错误向上抛"
     },
     {
       "name": "telemetry-preference",
