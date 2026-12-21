@@ -19,7 +19,7 @@
    免 electron-builder 打包。源码有更新或产物缺失时 e2e 会自动跑 `yarn build:dir`
    （`--skip-build` 跳过，`--rebuild` 强制）。若 `yarn dev` 正在运行会自动跳过构建
    并复用当前 dist（两者会争用 dist 与 5858 调试端口，跑 e2e 前建议先停掉 dev）；
-2. 目标平台账号已登录（`cli accounts` 可查），账号分组用 `--phone` 透传；
+2. 目标平台账号已登录（`cli accounts` 可查），指定账号时用 `--phone` 传入 `cli accounts` 返回的完整 phone，同平台其他账号已登录不算通过；
 3. 生成测试视频需要 ffmpeg（或用 `--video` 指定已有 mp4，建议 <10MB 竖屏）；
 4. **运行产物必须包含 #42 修复**（回执带 `draftVerified` 字段）。旧产物仍可跑，
    但结果会标记为 `LEGACY_SUCCESS`（回报成功但无法自动确认）；
@@ -116,10 +116,12 @@ node scripts/test-zhihu-article.js
 node e2e/run.js -p zhihu --yes
 ```
 
+设置环境变量 `ZHIHU_TEST_CHROME` 为 Chrome 或 Edge 可执行文件路径后，运行 `node scripts/test-zhihu-article-browser.js`，在本地模拟编辑器验证六项创作声明、选项缺失和提交前重置等场景。真实平台的 `--yes` 只检查登录态。
+
 真实发布会公开提交文章。结果报告保存在 `e2e/artifacts/zhihu-*/report.md`，结果不明时先核对知乎后台。
 
 ```sh
-node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --confirm-public
+node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --zhihu-statement "虚构创作" --confirm-public
 ```
 
 ## 头条与知乎 Word 的 CLI 和 MCP 集成冒烟（不会公开发布）

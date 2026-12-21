@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { handlePublishArticle } from '../dist/tools/publishArticle.js';
+import { handlePublishArticle, publishArticleTool } from '../dist/tools/publishArticle.js';
+import zhihu from '../../src/shared/zhihuStatement.js';
 
 async function withFakeMatrixmedia(script, fn) {
   const dir = await mkdtemp(path.join(tmpdir(), 'matrixmedia-mcp-test-'));
@@ -69,6 +70,12 @@ process.exit(0);
 });
 
 const toutiao = { platform: 'tt', phone: 'test-group', file: '测试 文件.docx' };
+
+test('头条拒绝多个作品声明，不创建发布任务', async () => {
+  await assert.rejects(handlePublishArticle({
+    ...toutiao, ttStatements: ['取材网络', '虚构演绎，故事经历'],
+  }), /头条作品声明最多选择一项/);
+});
 
 // 走真实 stdio tools/call → 发布任务 → CLI 子进程，只替代最后的发布程序。
 test('头条 Word 文档通过 MCP 原样传参，并返回核验结果', async () => {
@@ -192,6 +199,27 @@ test('头条和百家号透传三图和独立声明并验证草稿', async () =>
   }
 });
 
+
+test('知乎创作声明仅支持单选，GUI、CLI、MCP 的六项文案一致', async () => {
+  const args = { platform: 'zhihu', phone: '示例账号', file: '投稿示例.docx' };
+  const values = publishArticleTool.inputSchema.properties.zhihuStatement.enum;
+  assert.deepEqual(values, zhihu.ZHIHU_STATEMENTS);
+  assert.equal(values.length, 6);
+  for (const value of values) {
+    const expected = ['publish-article', '-p', 'zhihu', '--phone', args.phone, '--file', args.file, '--zhihu-statement', value];
+    await withFakeMatrixmedia(`require('node:assert/strict').deepEqual(process.argv.slice(2), ${JSON.stringify(expected)});
+      console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,reviewStatus:'pending'}));`, async () => {
+      const result = JSON.parse(await handlePublishArticle({ ...args, zhihuStatement: value }));
+      assert.equal(result.reviewStatus, 'pending');
+    });
+  }
+  for (const value of ['', '未知', ['包含剧透'], null, true]) {
+    await assert.rejects(handlePublishArticle({ ...args, zhihuStatement: value }), /zhihuStatement/);
+  }
+  for (const platform of ['tt', 'bjh', 'juejin']) {
+    await assert.rejects(handlePublishArticle({ ...args, platform, zhihuStatement: '包含剧透' }), /仅知乎/);
+  }
+});
 
 test('知乎默认使用 DOCX 标题识别，可选覆盖标题和封面并保留发布异常回执', async () => {
   const args = { platform: 'zhihu', phone: '示例账号', file: '投稿示例.docx' };

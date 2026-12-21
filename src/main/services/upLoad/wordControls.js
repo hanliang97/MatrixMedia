@@ -1,17 +1,21 @@
 // 控件按文案匹配，忽略正文、预览等区域。只在状态不符时点击，最后整体回读，防止平台互斥选项被静默取消。
-async function updateChecks(page, selector, fields, { waitForChange = false } = {}) {
+async function updateChecks(page, selector, fields, optionalFields = []) {
   const entries = Object.entries(fields).filter(([, value]) => typeof value === "boolean");
   if (!entries.length) return;
-  const apply = (root, items, change, required) => {
+  const apply = (root, items, change, changedFields, optional) => {
     const labels = Array.from(document.querySelectorAll(root)).filter(el =>
       el.getClientRects().length && !el.closest("article,[contenteditable]"));
     for (const [text, wanted] of items) {
       const label = labels.find(el => el.textContent.replace(/\s/g, "") === text.replace(/\s/g, ""));
       const input = label && label.querySelector('input[type="checkbox"]');
-      if (!input && !wanted && !required.includes(text)) continue;
+      if (!input && optional.includes(text) && !changedFields.includes(text)) continue;
+      if (!input && !wanted && !changedFields.includes(text)) continue;
       if (!input) return { error: `找不到「${text}」` };
       if (input.checked === wanted) continue;
-      if (!change || input.disabled) return { error: `「${text}」状态与设置不符` };
+      if (!change) return { error: `「${text}」状态与设置不符` };
+      if (input.matches(':disabled') || input.closest('[aria-disabled="true"]')) {
+        return { error: `「${text}」在当前页面不可操作，无法${wanted ? '勾选' : '取消勾选'}` };
+      }
       input.click();
       return { clicked: true };
     }
@@ -19,40 +23,43 @@ async function updateChecks(page, selector, fields, { waitForChange = false } = 
   };
   const changed = [];
   for (const entry of entries) {
-    const { error, clicked } = await page.evaluate(apply, selector, [entry], true, changed);
+    const { error, clicked } = await page.evaluate(apply, selector, [entry], true, changed, optionalFields);
     if (error) throw new Error(error);
-    if (!clicked || !waitForChange) continue;
+    if (!clicked) continue;
 
-    // 百家号会异步回写勾选状态，期间可能替换节点。只回读，不重复点击，节点消失也不能算取消成功。
+    // 平台会异步回写勾选状态，期间可能替换节点。只回读，不重复点击，节点消失也不能算取消成功。
     const [text, wanted] = entry;
     changed.push(text);
     const deadline = Date.now() + 4000;
     let matched = 0;
     while (matched < 2) {
       await page.waitForTimeout(100);
-      const result = await page.evaluate(apply, selector, [entry], false, changed);
+      const result = await page.evaluate(apply, selector, [entry], false, changed, optionalFields);
       matched = result.error ? 0 : matched + 1;
       if (matched < 2 && Date.now() >= deadline) {
         throw new Error(`等待「${text}」${wanted ? "勾选" : "取消勾选"}超时，未确认设置生效`);
       }
     }
   }
-  const { error } = await page.evaluate(apply, selector, entries, false, changed);
+  const { error } = await page.evaluate(apply, selector, entries, false, changed, optionalFields);
   if (error) throw new Error(error);
 }
 
 export function configureBjh(page, options) {
   return updateChecks(page, '#bjhEditWrapSet label, label.cheetah-checkbox-wrapper', {
     "自动生成播客": options.podcast, "采用AI生成内容": options.bjhAi,
-  }, { waitForChange: true });
+  });
 }
 
 export function configureToutiao(page, options, labels) {
   const fields = { "头条首发": options.first, "发布得更多收益": options.syncMicro };
   if (options.statements) {
-    for (const label of labels) fields[label] = options.statements.includes(label);
+    // 先清除未选择的声明，再勾选目标声明，避免旧选项占用互斥位置。
+    const selected = new Set(options.statements);
+    for (const label of labels) if (!selected.has(label)) fields[label] = false;
+    for (const label of labels) if (selected.has(label)) fields[label] = true;
   }
-  return updateChecks(page, '.pgc-edit-cell label.byte-checkbox, .source-info-wrap label', fields);
+  return updateChecks(page, '.pgc-edit-cell label.byte-checkbox, .source-info-wrap label', fields, ["发布得更多收益"]);
 }
 
 // 同一页的多个原生 radio 可以同时 checked。以组件的可见选中态和实际格数为准。
@@ -236,7 +243,7 @@ async function waitToutiaoCoverPreview(page, mode, count, index, original) {
   error.name = 'TimeoutError';
   throw error;
 }
-async function uploadToutiaoCover(page, filePath) {
+async function uploadToutiaoCover(page, filePath, saveWatcher) {
   const drawer = '.mp-ic-img-drawer';
   const clickVisibleText = async (texts, timeout = 15000) => {
     const target = await page.waitForFunction((selector, labels) => {
@@ -315,10 +322,7 @@ async function uploadToutiaoCover(page, filePath) {
     return button || false;
   }, { timeout: 5000, polling: 200 }, drawer);
   // 标题可能已经先存过一次，不能拿它的回执证明新封面已保存。
-  await page.evaluate(() => {
-    const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
-    if (footer) delete footer.dataset.mmSave;
-  });
+  if (saveWatcher) await saveWatcher.evaluate(watcher => watcher.reset());
   const confirmButton = confirm.asElement();
   if (!confirmButton) throw new Error('未找到可点击的封面上传「确定」按钮');
   // 通过 Puppeteer 对页面中已确认可见、可用的按钮执行实际点击，确保触发平台组件的确认事件。
@@ -326,7 +330,7 @@ async function uploadToutiaoCover(page, filePath) {
   await page.waitForSelector(drawer, { hidden: true, timeout: 15000 });
 }
 
-export async function setToutiaoCover(page, options) {
+export async function setToutiaoCover(page, options, saveWatcher) {
   if (options.coverMode === 'auto') return [];
   const mode = { single: '单图', triple: '三图', none: '无封面' }[options.coverMode];
   const count = options.covers.length;
@@ -352,7 +356,7 @@ export async function setToutiaoCover(page, options) {
             return src;
           });
           step = `${label}本地上传与确认`;
-          await uploadToutiaoCover(page, options.covers[i]);
+          await uploadToutiaoCover(page, options.covers[i], saveWatcher);
           step = `${label}等待新预览`;
           // 文档导入会按内嵌图片数量自动设置单图或三图；模式回退时恢复用户选择后继续核验。
           previews[i] = await waitToutiaoCoverPreview(page, mode, count, i, before);

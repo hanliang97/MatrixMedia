@@ -4,6 +4,10 @@ const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
 const { buildAccountPartitionOf } = require("../../shared/accountIdentity.js");
+const { canonicalAccountPartition } = require("../../shared/accountPartition.js");
+const { initialWorkLink, linkNextAt } = require("../../shared/publishedWorkLink.js");
+const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
+const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
   reconcileStalePushData,
@@ -105,7 +109,7 @@ function articleTagsValue(item) {
 // 同账号跨分组共享登录态。旧记录缺分区时用 accountKey 或历史 phone 前缀还原。
 function pushDataPartition(item) {
   const partition = recordValue(item.partition).trim();
-  if (partition) return partition;
+  if (partition) return canonicalAccountPartition(partition, item.pt);
   return item.accountKey || item.phone ? buildAccountPartitionOf(item, item.pt) : "";
 }
 
@@ -124,6 +128,7 @@ function isSamePushDataRecord(existingItem, newItem) {
       recordValue(existingItem.articleFilePath) === recordValue(newItem.articleFilePath) &&
       recordValue(existingItem.content) === recordValue(newItem.content) &&
       recordValue(existingItem.coverPath) === recordValue(newItem.coverPath) &&
+      recordZhihuStatement(existingItem) === recordZhihuStatement(newItem) &&
       recordValue(existingItem.category) === recordValue(newItem.category) &&
       articleTagsValue(existingItem) === articleTagsValue(newItem) &&
       recordValue(existingItem.summary) === recordValue(newItem.summary)
@@ -355,8 +360,16 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       if (index === -1) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
-      list[index] = { ...list[index], ...item };
+      const previous = list[index];
+      list[index] = { ...previous, ...item };
+      if (folder.name === "pushData" && item.publishStatus === "success" &&
+          previous.publishStatus !== "success") {
+        Object.assign(list[index], initialWorkLink(list[index], item, previous));
+      }
       writeDayData(filePath, list);
+      if (folder.name === "pushData" && linkNextAt(list[index])) {
+        workLinkEvents.emit("pending", linkNextAt(list[index]));
+      }
       return { success: true, data: list };
     }
 
@@ -368,6 +381,13 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       const newList = list.filter(obj => obj.id != item.id);
       if (newList.length === list.length) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
+      }
+      // 记录被删掉后，内存里的定时器还在跑，到点会对已删除的任务发起发布（#146）
+      try {
+        const { cancelScheduledRecord } = require("../services/scheduledPublish.js");
+        cancelScheduledRecord(item.date, item.id);
+      } catch (e) {
+        // 定时模块不可用时不影响删除本身
       }
       writeDayData(filePath, newList);
       return { success: true, data: newList };
@@ -453,6 +473,27 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
 }
 
 
+// 只读作品链接任务。无需触发「获取历史」附带的失联发布任务清理。
+function readWorkRecords(dates) {
+  const { folderPath } = resolveDataFolder("pushData");
+  if (!isInsideDir(getDataDir(), folderPath)) return [];
+  const files = dates ? Array.from(dates, date => date + ".json") : fs.readdirSync(folderPath);
+  const records = [];
+  for (const file of files) {
+    if (!DATA_DAY_FILE_RE.test(file)) continue;
+    const filePath = path.join(folderPath, file);
+    if (!isInsideDir(folderPath, filePath)) continue;
+    const list = readJsonFile(filePath);
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (row && row.id && ["local", "article"].includes(row.textType)) records.push({ ...row, date: file.slice(0, 10) });
+    }
+  }
+  return records;
+}
+
 module.exports = {
   changeData,
+  readWorkRecords,
+  workLinkEvents,
 };

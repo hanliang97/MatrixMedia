@@ -23,6 +23,7 @@ import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { emitActivityEvent } from "./activityEvents.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
+import { resolvedLink } from "../../shared/publishedVideoLink.js";
 
 /** 读取全部 pushData 记录（跨日期平铺），用于定时任务查重 */
 function listPushDataRecords() {
@@ -329,6 +330,13 @@ async function runSingleFilePublishInner(
       // 否则重跑 --publish-at 会造出两条到期记录 → 触发时双发。
       const existing = findExistingScheduled(listPushDataRecords(), scheduledRecord);
       if (existing) {
+        if (String(existing.address || "").trim() !== scheduledRecord.address) {
+          return {
+            exitCode: 2,
+            status: "failed",
+            message: "同一视频在该时间点已有不同位置的定时任务，请先取消原任务再重新创建",
+          };
+        }
         console.log(
           `[publish] 定时任务已存在（id=${existing.id}），跳过重复创建: ${scheduledRecord.scheduledPublishAtText}`
         );
@@ -403,6 +411,7 @@ async function runSingleFilePublishInner(
         .reverse()
         .find(
           (it) =>
+            !it.scheduledTask &&
             it.textOtherName === recordItem.textOtherName &&
             it.pt === recordItem.pt &&
             it.partition === recordItem.partition &&
@@ -446,7 +455,7 @@ async function runSingleFilePublishInner(
     });
     if (!recordId) return;
     try {
-      changeData({
+      const saved = changeData({
         fileName: "pushData",
         type: "update",
         item: {
@@ -466,6 +475,7 @@ async function runSingleFilePublishInner(
           ...extra,
         },
       });
+      return saved?.data?.find(item => item.id === recordId);
     } catch (e) {
       console.error("MatrixMedia: 更新 pushData 记录失败:", e && e.message);
     }
@@ -530,7 +540,13 @@ async function runSingleFilePublishInner(
             failScreenshot: payload && payload.failScreenshot,
             ...(schedule.mode === "native" ? { nativeScheduleAt: schedule.fields.nativeScheduleAt } : {}),
           });
-          updateRecord(completion.recordStatus, completion.message, {
+          const link = completion.recordStatus === "success" && payload?.publishVerified &&
+            payload.publishWorkUrl && resolvedLink(v.platform, payload.publishWorkUrl, "receipt");
+          const work = link ? { publishVerified: true, publishWorkUrl: link.publishWorkUrl,
+            publishWorkId: link.publishWorkId } : {};
+          const saved = updateRecord(completion.recordStatus, completion.message, {
+            ...work,
+            effectiveTitle: payload?.effectiveTitle || "",
             failScreenshot: payload && payload.failScreenshot,
             ...(schedule.mode === "native" ? {
               nativeScheduleVerified: completion.nativeScheduled === true,
@@ -538,6 +554,7 @@ async function runSingleFilePublishInner(
             } : {}),
           });
           finish({
+            ...(saved && saved.publishWorkUrl !== work.publishWorkUrl ? {} : work),
             exitCode: completion.exitCode,
             status: completion.status,
             message: completion.message,

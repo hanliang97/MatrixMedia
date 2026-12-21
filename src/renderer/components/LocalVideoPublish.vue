@@ -817,6 +817,7 @@ import {
   recordAccountNameOf,
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
+import { canonicalAccountPartition } from "../../shared/accountPartition.js";
 import {
   buildVideoLinkOption,
   getDisplayableVideoLinkTypes,
@@ -1300,7 +1301,7 @@ export default {
     republishTargetKey(target) {
       const pt = String((target && target.pt) || "").trim();
       if (target && target.partition) {
-        return `p__${String(target.partition)}`;
+        return `p__${canonicalAccountPartition(target.partition, pt)}`;
       }
       return `p__${buildAccountPartitionOf(target, pt)}`;
     },
@@ -1317,13 +1318,14 @@ export default {
       )
         return null;
       const records = this.republishContext.records;
-      const nodePartition = (node && node.partition) || buildAccountPartitionOf(node, pt);
+      const nodePartition = canonicalAccountPartition(node && node.partition, pt) ||
+        buildAccountPartitionOf(node, pt);
       const nodeKey = recordAccountKeyOf(node || {});
       if (nodePartition) {
         const byPartition = records.find(
           (item) =>
             String(item.pt || "") === String(pt || "") &&
-            String(item.partition || "") === nodePartition
+            canonicalAccountPartition(item.partition, pt) === nodePartition
         );
         if (byPartition) return byPartition;
       }

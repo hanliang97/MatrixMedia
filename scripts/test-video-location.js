@@ -240,7 +240,10 @@ assert.equal(
 // 同组的旧记录可能只有 phone 与分区，不能把另一个账号的地点带进重发。
 {
   const identity = buildSync({
-    entryPoints: [path.join(root, "src/shared/accountIdentity.js")],
+    stdin: {
+      contents: 'export * from "./accountIdentity.js"; export { canonicalAccountPartition } from "./accountPartition.js";',
+      resolveDir: path.join(root, "src/shared"),
+    },
     bundle: true, platform: "node", format: "cjs", write: false,
   });
   const mod = { exports: {} };
@@ -277,6 +280,14 @@ assert.equal(
   assert.equal(receipt([recordB]), null);
   assert.strictEqual(receipt([legacy, recordA]).row, recordA);
   assert.strictEqual(receipt([legacy]).row, legacy);
+  const annotated = { ...recordA, partition: "persist:分组-旧备注抖音" };
+  assert.strictEqual(receipt([legacy, annotated]).row, annotated);
+  assert.equal(receipt([{ ...recordA, scheduledTask: true }]), null);
+  form.republishContext.records = [legacy, annotated];
+  assert.strictEqual(form.findRepublishRecord(a.pt, a), annotated);
+  const key = method(local, "republishTargetKey");
+  assert.equal(key(annotated), key(a));
+  assert.notEqual(key(annotated), key(b));
   form.republishContext.records = [recordB, legacy];
   assert.strictEqual(form.findRepublishRecord(a.pt, a), legacy);
 }

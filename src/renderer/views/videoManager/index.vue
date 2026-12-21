@@ -27,9 +27,13 @@
           <el-button v-if="managementKind === 'article'" type="success" @click="openArticlePublish"
             >发布文章</el-button
           >
+          <el-button plain icon="el-icon-link"
+            :loading="linkBusy === 'all'" :disabled="!!linkBusy"
+            :title="managementKind === 'article' ? '补查全部日期中缺少链接的已提交文章' : '补查全部日期中缺少链接的成功视频'"
+            @click="fetchWorkLinks()">批量获取链接</el-button>
         </div>
         <div class="toolbar-right">
-          <el-button plain :loading="exportingHistory" @click="exportHistory"
+          <el-button plain :loading="exportingHistory" title="导出当前列表，包含作品链接和审核状态" @click="exportHistory"
             >导出当前记录</el-button
           >
           <span class="toolbar-label">帮助</span>
@@ -64,16 +68,48 @@
           <el-table :data="item" border style="width: 100%">
             <el-table-column prop="bt" label="标题" min-width="180" />
             <el-table-column prop="phone" label="发布分组" min-width="120" />
-            <el-table-column label="发布进度" min-width="360">
+            <el-table-column label="发布进度" min-width="508">
+              <template slot="header">
+                <div class="work-columns">
+                  <span>平台账号</span><span>作品链接</span><span>发布进度</span>
+                </div>
+              </template>
               <template slot-scope="scope">
                 <div
                   v-for="(sub, si) in scope.row.showAlltype"
                   :key="si"
-                  class="progress-row"
+                  class="progress-row work-columns"
                 >
                   <span class="pt-name" :title="accountDisplayLabel(sub)">{{
                     accountDisplayLabel(sub)
                   }}</span>
+                  <div class="work-link">
+                    <template v-if="workUrlOf(sub)">
+                      <el-button type="primary" plain size="mini" icon="el-icon-document-copy"
+                        :title="workUrlOf(sub)" @click="copy(workUrlOf(sub))">复制链接</el-button>
+                      <el-button type="text" size="mini" :title="workUrlOf(sub)"
+                        @click="openWork(sub, index)">打开 <i class="el-icon-top-right" /></el-button>
+                    </template>
+                    <template v-else-if="!isPublishedWork(sub)">—</template>
+                    <template v-else-if="!supportsWorkLink(sub)">
+                      <span>暂无直链</span>
+                      <el-button v-if="ptConfig[sub.pt] && ptConfig[sub.pt].listIndex"
+                        type="text" size="mini" @click="openWorks(sub)">作品管理 <i class="el-icon-top-right" /></el-button>
+                    </template>
+                    <span v-else-if="linkQueries.includes(index + '/' + sub.id)">
+                      <i class="el-icon-loading" /> 获取中
+                    </span>
+                    <template v-else>
+                      <el-button v-if="['ambiguous', 'rejected', 'not_found', 'deleted'].includes(workLinkStatus(sub))"
+                        type="text" size="mini" title="前往作品管理核对" @click="openWorks(sub)">
+                        {{ linkLabel(sub) }} <i class="el-icon-top-right" />
+                      </el-button>
+                      <span v-else :title="linkHint(sub)">{{ linkLabel(sub) }}</span>
+                      <el-button type="text" size="mini" :disabled="!!linkBusy"
+                        :loading="linkBusy === index + '/' + sub.id"
+                        @click="fetchWorkLinks(sub, index)">{{ !['pending', 'missing'].includes(workLinkStatus(sub)) ? '重新获取' : '获取链接' }}</el-button>
+                    </template>
+                  </div>
                   <div class="progress-detail">
                     <span class="progress-count"
                       >重发 {{ normalizeCount(sub.republishCount) }} 次</span
@@ -107,8 +143,8 @@
                     >
                     <el-tag
                       size="mini"
-                      :type="publishStatusType(sub.publishStatus)"
-                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus, sub.pt) }}</el-tag
+                      :type="publishStatusType(sub.publishStatus, sub.reviewStatus, workLinkStatus(sub))"
+                      >{{ publishStatusText(sub.publishStatus, sub.reviewStatus, sub.pt, workLinkStatus(sub)) }}</el-tag
                     >
                     <el-button
                       v-if="canInspectPublishWindow(scope.row, sub)"
@@ -230,6 +266,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   accountDisplayLabel,
@@ -243,6 +280,12 @@ import {
   matchPublishWindowEntry,
 } from "../../../shared/publishWindowMatch.js";
 import { resolvePublishCompletion } from "../../../shared/publishResult.js";
+import { resolvePublishStatus } from "../../../shared/publishStatusResolve.js";
+import { publishStatusText } from "../../../shared/publishStatusText.js";
+import {
+  workUrlOf, isPublishedWork, supportsWorkLink, publicWorkUrl, workLinkStatus, linkNextAt,
+} from "../../../shared/publishedWorkLink.js";
+import { canonicalAccountPartition } from "../../../shared/accountPartition.js";
 
 export default {
   name: "VideoManager",
@@ -258,6 +301,8 @@ export default {
       managementKind: "local",
       dataList: {},
       exportingHistory: false,
+      linkBusy: "",
+      linkQueries: [],
       taskHandlers: new Map(),
       statusLoadingMap: {},
       loginData: {},
@@ -293,10 +338,15 @@ export default {
       this.refreshActivePublishWindows();
     };
     ipcRenderer.on("puppeteerFile-done", this._onPuppeteerDone);
+    ipcRenderer.on("work-links:changed", this.loadRecords);
+    this._onLinkProgress = (_event, keys) => { this.linkQueries = keys; };
+    ipcRenderer.on("work-links:progress", this._onLinkProgress);
     this.startActiveWindowPolling();
   },
   beforeDestroy() {
     ipcRenderer.removeListener("puppeteerFile-done", this._onPuppeteerDone);
+    ipcRenderer.removeListener("work-links:changed", this.loadRecords);
+    ipcRenderer.removeListener("work-links:progress", this._onLinkProgress);
     this.stopActiveWindowPolling();
   },
   activated() {
@@ -413,6 +463,58 @@ export default {
       }
     },
     copy: copyToClipboard,
+    workUrlOf,
+    isPublishedWork,
+    supportsWorkLink,
+    workLinkStatus,
+    linkLabel(row) {
+      return ({
+        pending: "待获取", reviewing: "审核中", ambiguous: "待核对",
+        not_found: "未找到", deleted: "已删除", no_url: "暂无链接",
+        login: "需登录", error: "查询失败", missing: "暂未找到", rejected: "未通过",
+      })[workLinkStatus(row)] || "未获取";
+    },
+    linkHint(row) {
+      if (workLinkStatus(row) === "login") return "请先在媒体平台管理中重新登录";
+      return linkNextAt(row) ? "下次自动查询 " + new Date(linkNextAt(row)).toLocaleTimeString() : "可手动查询作品链接";
+    },
+    openWorks(row) {
+      const partition = row.partition ? canonicalAccountPartition(row.partition, row.pt) : buildAccountPartitionOf(row, row.pt);
+      return this.opPt({ ...row, partition, url: this.ptConfig[row.pt].listIndex });
+    },
+    async openWork(row, date) {
+      try {
+        await ipcRenderer.invoke("work-links:open", { date, id: row.id });
+      } catch (_) {
+        this.$message.error("打开作品失败，请刷新记录后重试");
+      }
+    },
+    async fetchWorkLinks(row, date) {
+      if (this.linkBusy) return;
+      this.linkBusy = Array.isArray(row) ? "group" : row ? date + "/" + row.id : "all";
+      try {
+        const request = Array.isArray(row)
+          ? { records: row.map(item => ({ date: item.date, id: item.id })) }
+          : row ? { date, id: row.id } : { all: true, textType: this.managementKind };
+        const r = await ipcRenderer.invoke("work-links:refresh", request);
+        if (!r.total) this.$message.info("没有需要补查的作品记录");
+        else if (r.ready === r.total) this.$message.success(`已获取 ${r.ready} 条作品链接`);
+        else if (r.total === 1 && r.not_found) this.$message.warning("平台作品列表中未找到这条作品，可能已删除。");
+        else if (r.total === 1 && r.deleted) this.$message.warning("平台已标记这条作品为已删除。");
+        else {
+          const details = [["not_found", "未找到（可能已删除）"], ["deleted", "已删除"], ["no_url", "暂无公开链接"],
+            ["missing", "暂未找到"], ["reviewing", "审核中"], ["ambiguous", "待核对"],
+            ["rejected", "未通过"], ["login", "需登录"], ["error", "查询失败"]]
+            .filter(([key]) => r[key]).map(([key, label]) => label + " " + r[key]).join("，");
+          this.$message.warning(`已获取 ${r.ready}/${r.total} 条链接，${details}`);
+        }
+        this.loadRecords();
+      } catch (err) {
+        this.$message.error("查询作品链接失败，请稍后重试");
+      } finally {
+        this.linkBusy = "";
+      }
+    },
     getStatusRowKey(row) {
       if (!row) return "";
       // 账号身份按登录主键 accountKey（回退历史 phone "-" 前缀）
@@ -428,22 +530,22 @@ export default {
     },
     async handleGetStatus(row) {
       if (!this.canGetStatus(row) || this.isStatusLoading(row)) return;
-      const isJuejinArticle = (item) =>
-        item && item.textType === "article" && item.pt === "掘金";
       const isNativeSchedule = (item) =>
         item && (item.scheduleMode === "native" || item.nativeScheduleAt);
-      // 只处理「还没拿到作品链接」或「状态仍是发布中」的记录：
-      // 拉取该平台作品列表，按标题匹配命中即发布成功（#71：已有链接但状态
-      // 卡在「发布中」的记录允许再次核对，否则手动补救路径不存在）
+      // 已成功的记录只走独立补链入口，避免重复确认和累计成功次数。
       const targets = (row.showAlltype || []).filter(
         (item) =>
           item &&
           // 普通标题匹配不含 timer / 公开状态证据，不能把平台排期升级成已发布。
           !isNativeSchedule(item) &&
+          !["success", "scheduled", "draft", "drafting", "draft_unverified"].includes(item.publishStatus) &&
           (!item.videoLink || item.publishStatus === "publishing") &&
-          (item.textType !== "article" || isJuejinArticle(item))
+          item.textType !== "article"
       );
-      if (!targets.length) {
+      // 用户明确点击「获取状态」时重新核对已有地址。批量获取仍只补缺失链接。
+      const published = (row.showAlltype || [row]).filter(item =>
+        item.id && item.date && isPublishedWork(item) && supportsWorkLink(item));
+      if (!targets.length && !published.length) {
         this.$message.info((row.showAlltype || []).some(isNativeSchedule)
           ? "原生排期请到平台核对排期及公开状态"
           : "没有需要获取状态的记录");
@@ -452,12 +554,16 @@ export default {
       const key = this.getStatusRowKey(row);
       this.$set(this.statusLoadingMap, key, true);
       try {
+        if (published.length) await this.fetchWorkLinks(published);
+        if (!targets.length) return;
         const tasks = targets.map((item, idx) => ({
           key: String(idx),
           group: recordGroupOf(item),
           platform: item.pt,
-          partition: buildAccountPartitionOf(item, item.pt),
+          partition: item.partition ? canonicalAccountPartition(item.partition, item.pt) : buildAccountPartitionOf(item, item.pt),
           title: item.title || item.bt || item.textOtherName || "",
+          article: item.textType === "article",
+          lastPublishAt: item.lastPublishAt || item.createTime,
         }));
         const res = await ipcRenderer.invoke("stats:match-works", { tasks });
         const matches = (res && res.matches) || {};
@@ -466,20 +572,15 @@ export default {
           if (!m || !m.found) continue;
           const item = targets[Number(idx)];
           if (!item) continue;
-          const payload = JSON.parse(JSON.stringify(item));
-          delete payload.showAlltype;
-          // 视频号等平台无法构造作品直链时，用作品管理页兜底（与掘金逻辑一致）
-          const fallbackUrl =
-            this.ptConfig[item.pt] && this.ptConfig[item.pt].listIndex
-              ? this.ptConfig[item.pt].listIndex
-              : "";
+          const link = publicWorkUrl(item, m.url);
           await dataRequest({
             type: "update",
             fileName: "pushData",
             item: {
-              ...payload,
+              id: item.id,
+              date: item.date,
               status: true,
-              videoLink: m.url || fallbackUrl,
+              ...(link && item.publishMode !== "draft" ? { videoLink: link } : {}),
               // 命中即发布成功：与 syncPublishProgress 成功分支对齐，
               // 否则标签渲染取 publishStatus 永远停在「发布中」（#71）
               publishStatus:
@@ -487,7 +588,7 @@ export default {
               publishSuccessCount:
                 this.normalizeCount(item.publishSuccessCount) + 1,
               lastPublishMessage: "已通过作品列表确认发布",
-              lastPublishAt: Date.now(),
+              lastPublishAt: item.lastPublishAt || item.createTime || Date.now(),
             },
           });
           okCount++;
@@ -525,7 +626,7 @@ export default {
       if (!row) return false;
       if (row.textType !== "article") return true;
       return (row.showAlltype || [row]).some(
-        (item) => item && item.textType === "article" && item.pt === "掘金"
+        (item) => isPublishedWork(item) && supportsWorkLink(item)
       );
     },
     normalizeCount(v) {
@@ -593,7 +694,11 @@ export default {
         this.$message.error("打开截图失败：" + ((e && e.message) || e));
       }
     },
-    publishStatusType(status) {
+    publishStatusType(status, reviewStatus, linkStatus) {
+      if (linkStatus === "not_found") return "warning";
+      if (linkStatus === "deleted") return "info";
+      if (status === "success" && (linkStatus === "rejected" || reviewStatus === "rejected")) return "danger";
+      if (status === "success" && (linkStatus === "reviewing" || reviewStatus === "pending")) return "warning";
       if (status === "success") return "success";
       if (
         status === "fail" ||
@@ -610,22 +715,7 @@ export default {
       if (status === "login_required") return "danger";
       return "warning";
     },
-    publishStatusText(status, reviewStatus, pt) {
-      if (pt === "知乎" && status === "success" && reviewStatus === "pending") return "审核中";
-      if (status === 'success' && reviewStatus === 'pending') return '已发布';
-      if (status === "success") return "成功";
-      if (status === "fail" || status === "failed") return "失败";
-      if (status === "abnormal") return "发布异常";
-      if (status === "scheduled") return "等待定时发布";
-      if (status === "native_scheduled") return "平台已排期";
-      if (status === "skipped") return "已跳过";
-      if (status === "expired") return "任务过期";
-      if (status === "draft") return "已保存草稿";
-      if (status === "draft_unverified") return "草稿未核验";
-      if (status === "drafting") return "保存草稿中";
-      if (status === "login_required") return "需重新登录";
-      return "发布中";
-    },
+    publishStatusText,
     isPublishFailed(row) {
       if (!row) return false;
       // 知乎提交结果不明时禁止自动勾选重发，需先人工核对作品。
@@ -859,14 +949,12 @@ export default {
       copyRow.publishAbnormalCount = this.normalizeCount(
         copyRow.publishAbnormalCount
       );
-      copyRow.publishStatus = copyRow.publishStatus || "publishing";
+      // 状态推断统一走共享模块，避免与 CLI 判断不一致（#154）
+      const resolved = resolvePublishStatus(copyRow);
+      copyRow.publishStatus = resolved.status;
       // 「发布中」超过 10 分钟未收敛的记录标记为待核对，不能无限挂着（#71）；
       // 只改展示层数据，底层记录仍可被「获取状态」重新确认
-      if (
-        copyRow.publishStatus === "publishing" &&
-        copyRow.lastPublishAt &&
-        Date.now() - Number(copyRow.lastPublishAt) > 10 * 60 * 1000
-      ) {
+      if (resolved.stalePublishing) {
         copyRow.publishStatus = "abnormal";
         copyRow.lastPublishMessage =
           copyRow.lastPublishMessage ||
@@ -903,6 +991,7 @@ export default {
         this.getArticleField(row, "content"),
         this.getArticleField(row, "articleFilePath"),
         this.getArticleField(row, "coverPath"),
+        recordZhihuStatement(row),
         this.getArticleField(row, "category"),
         this.getArticleTags(row),
         this.getArticleField(row, "summary"),
@@ -923,7 +1012,7 @@ export default {
         donePayload.selectedFile || this.getFileName(donePayload.filePath);
       const pt = donePayload.pt;
       // 账号身份：partition 优先，回退 accountKey（再回退历史 phone 前缀）
-      const payloadPartition = String(donePayload.partition || "");
+      const payloadPartition = canonicalAccountPartition(donePayload.partition, pt);
       const payloadKey = recordAccountKeyOf(donePayload);
       // 同一素材可能同时有新旧记录，先找精确分区，遍历完再回退旧账号键。
       let fallback = null;
@@ -944,13 +1033,14 @@ export default {
               continue;
             }
             if (
+              !sub.scheduledTask &&
               sub.textType === textType &&
               sub.pt === pt &&
               sub.textOtherName === textOtherName &&
               sub.selectedFile === selectedFile
             ) {
               if (payloadPartition && sub.partition) {
-                if (String(sub.partition) === payloadPartition) {
+                if (canonicalAccountPartition(sub.partition, pt) === payloadPartition) {
                   return { date: dateKey, row: sub };
                 }
               } else if (!fallback && payloadKey && recordAccountKeyOf(sub) === payloadKey) {
@@ -1106,11 +1196,12 @@ export default {
             : "failed",
           // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
           failScreenshot: success ? "" : failScreenshot,
-          ...(donePayload.textType === 'article' && ['头条', '知乎'].includes(donePayload.pt)
+          ...(donePayload.textType === 'article'
             ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
           ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
             ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
-          ...(donePayload.textType === "article" && ["头条", "知乎"].includes(donePayload.pt) && donePayload.title
+          ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
+          ...(donePayload.textType === "article" && donePayload.title
             ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
             : {}),
           lastPublishMessage:
@@ -1200,7 +1291,8 @@ export default {
       for (const key in data) {
         const tempData = {};
         const list = data[key] || [];
-        list.forEach((row) => {
+        list.forEach((record) => {
+          const row = { ...record, date: key };
           if (!["local", "article"].includes(row.textType)) return;
           const mergeKey =
             row.textType === "article"
@@ -1346,6 +1438,30 @@ export default {
   max-width: 390px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+.work-columns {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) 156px minmax(210px, 1.15fr);
+  align-items: center;
+  column-gap: 8px;
+
+  .pt-name { min-width: 0; max-width: 100%; }
+  .progress-detail { justify-content: flex-start; }
+}
+
+.work-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  color: var(--text-2, #737d8b);
+  font-size: 13px;
+  white-space: nowrap;
+
+  .el-button { margin: 0; }
+  .el-button--primary { padding: 7px 8px; }
+  .el-button--text { font-size: 13px; }
 }
 
 .inspect-window-btn {

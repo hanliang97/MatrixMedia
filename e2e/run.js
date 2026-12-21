@@ -35,7 +35,7 @@ const {
   DEFAULT_PLATFORMS,
   CASES,
   resolvePlatformCodes,
-  shouldSkipForLogin,
+  findLoggedInAccount,
   buildDraftPublishArgs,
 } = require("./lib/platforms");
 const {
@@ -71,9 +71,22 @@ function parseFlags(argv) {
     if (a === "--platforms" || a === "-p") out.platforms = argv[++i];
     else if (a === "--article") out.article = argv[++i];
     else if (a === "--cover") out.cover = argv[++i];
+    else if (a === "--zhihu-statement") {
+      if (out.zhihuStatement !== undefined) throw new Error("知乎创作声明最多指定一次");
+      const { zhihuStatementError } = require("../src/shared/zhihuStatement.js");
+      out.zhihuStatement = argv[++i];
+      const error = zhihuStatementError(out.zhihuStatement);
+      if (error) throw new Error(error);
+    }
     else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--video") out.video = argv[++i];
-    else if (a === "--phone") out.phone = argv[++i];
+    else if (a === "--phone") {
+      const value = argv[++i];
+      if (!value || !value.trim() || value.trim().startsWith("-")) {
+        throw new Error("--phone 必须提供完整账号标识");
+      }
+      out.phone = value.trim();
+    }
     else if (a === "--address" || a.startsWith("--address=")) {
       const value = a === "--address" ? argv[++i] : a.slice("--address=".length);
       if (!value || !value.trim() || value.trim().startsWith("-")) {
@@ -105,6 +118,7 @@ function usage() {
 选项:
   -p zhihu                单独验证知乎登录，--yes 不会公开发文
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
+  --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
   --platforms, -p <列表>   平台别名，逗号分隔（默认 dy,blbl,sph,xhs；可用 dy/blbl/sph/xhs/ks/bjh/tt）
   --app-mode <dev|installed> 运行模式：dev=本地构建产物（默认，免打包），installed=已安装的 App
   --app <路径>             指定应用可执行文件（等价于 --app-mode installed）
@@ -112,7 +126,7 @@ function usage() {
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
   --address <POI>          抖音 / 快手 / 视频号的位置关键词；抖音与商品挂车冲突，快手支持 地区路径|POI
-  --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
+  --phone <分组>           按 cli accounts 的完整 phone 匹配（省略则取该平台首个已登录账号）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
   --timeout <秒>           单平台超时，默认 300
   --yes, -y                非交互：跳过「后台草稿人工核对」
@@ -212,7 +226,7 @@ async function main() {
   }
 
   const zhihu = ["zhihu", "知乎"].includes(flags.platforms);
-  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover)) throw new Error("文章参数仅限 -p zhihu");
+  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover || flags.zhihuStatement)) throw new Error("文章参数仅限 -p zhihu");
   const codes = zhihu ? [] : resolvePlatformCodes(flags.platforms);
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
   const ffmpegPath = zhihu ? "" : detectFfmpeg();
@@ -275,7 +289,6 @@ async function main() {
 
   // 预检：App 版本 + 各平台登录态（accounts --json 只读）
   let appVersion = "";
-  const loginByName = {};
   const preflightAccounts = [];
   if (!flags.dryRun) {
     console.log("预检：cli accounts --json 查询登录态…");
@@ -285,11 +298,6 @@ async function main() {
     });
     appVersion = version;
     preflightAccounts.push(...accounts);
-    for (const acc of accounts) {
-      if (!loginByName[acc.pt] || acc.loggedIn) {
-        loginByName[acc.pt] = Boolean(acc.loggedIn);
-      }
-    }
     console.log(`App 版本: ${appVersion || "未知"}`);
   }
 
@@ -335,7 +343,8 @@ async function main() {
     results.push(result);
 
     // 登录预检
-    if (!flags.dryRun && shouldSkipForLogin(loginByName, spec.name, flags.force)) {
+    const account = findLoggedInAccount(preflightAccounts, spec.name, flags.phone);
+    if (!flags.dryRun && !flags.force && !account) {
       result.result = "SKIPPED_NO_LOGIN";
       result.message = `cli accounts 未找到 ${spec.name} 的已登录账号（--force 可强行执行）`;
       console.log(`[${code}] ${result.message}`);
@@ -343,12 +352,7 @@ async function main() {
     }
 
     const marker = `MM-E2E-${runId}-${code}`;
-    // --phone 未指定时从预检账号里自动取该平台首个已登录分组（CLI 必填账号选择器）
-    let phoneForRun = flags.phone;
-    if (!phoneForRun) {
-      const acc = preflightAccounts.find((a) => a.pt === spec.name && a.loggedIn);
-      if (acc) phoneForRun = acc.phone;
-    }
+    const phoneForRun = flags.phone || (account && account.phone);
     const cliArgs = buildDraftPublishArgs({
       code,
       video,

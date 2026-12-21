@@ -19,12 +19,50 @@ function baseDir() {
   return path.join(app.getPath("userData"), "data-stats");
 }
 
+/**
+ * 把分组名/平台名转成安全的目录分段。
+ *
+ * 不能只做「非法字符 → 下划线」的替换：那样「华东/一店」和「华东_一店」两个**不同**分组
+ * 会映射到同一个目录，读写互相覆盖（#155：分组表少一行、两个组的作品混在一起）。
+ * 做法：保留可读前缀，再追加原名的短哈希，保证不同原名一定落到不同目录。
+ */
 function safeSeg(name) {
+  const raw = String(name || "未命名");
+  // 可读部分：非法字符换成下划线，并限制长度避免路径过长
+  let readable = raw.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+$/, "_").slice(0, 60);
+  if (!readable) readable = "_";
+  // 只有原名本身就是「安全字符」时才不加后缀，保持已有目录兼容
+  if (readable === raw) return readable;
+  // 原名含非法字符：追加哈希后缀，区分「华东/一店」与「华东_一店」
+  let h = 0;
+  for (let i = 0; i < raw.length; i++) {
+    h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+  }
+  return `${readable}__${h.toString(36)}`;
+}
+
+/** 旧规则（非法字符统一替换成下划线）的目录名，仅用于读取老数据时兼容 */
+function legacySeg(name) {
   return String(name || "未命名").replace(/[\\/:*?"<>|]/g, "_");
 }
 
+/**
+ * 解析某分组/平台的数据目录。
+ * 新规则优先；若该目录还不存在但旧规则目录存在，则沿用旧目录，
+ * 避免升级后读不到历史数据（用户会以为统计被清空了）。
+ */
+function resolveSegDir(parent, name) {
+  const next = path.join(parent, safeSeg(name));
+  if (fs.existsSync(next)) return next;
+  const legacy = path.join(parent, legacySeg(name));
+  if (legacy !== next && fs.existsSync(legacy)) return legacy;
+  return next;
+}
+
 function accountDir(group, platform) {
-  return path.join(baseDir(), safeSeg(group), safeSeg(platform));
+  const root = baseDir();
+  const groupDir = resolveSegDir(root, group);
+  return resolveSegDir(groupDir, platform);
 }
 
 function readJson(file, fallback) {
@@ -37,7 +75,23 @@ function readJson(file, fallback) {
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  // 原子写：先写同目录独立临时文件，再 rename 替换原文件（#156）。
+  // 直接截断原文件写入时，若中途失败（ENOSPC / 被杀 / 断电）会留下半截 JSON，
+  // 下次 readJson 解析失败走 fallback，历史数据全丢。
+  const tmpFile = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
+    fs.renameSync(tmpFile, file);
+  } catch (err) {
+    // 失败时清掉临时文件、保留原文件，并把错误向上抛：
+    // 吞掉的话调用方会以为写入成功，继续跑下去只会把脏数据当事实。
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch (_) {
+      /* 临时文件可能还没创建出来，忽略 */
+    }
+    throw err;
+  }
 }
 
 function todayStr(now = Date.now()) {
@@ -101,7 +155,9 @@ function pickStats(w) {
 /**
  * 合并作品列表，实现「发布增长」口径：
  * - 新出现的作品：登记基线（首次见到时的值），并封闭「比它早且尚未封闭」的最近一条
- * - 已有作品：更新当前累计值
+ *   （时间未知的作品不参与「上一条」候选，#122：不能把未知时间当最早发布、封错作品）
+ * - 已有作品：更新当前累计值；首次同步缺 publishTime（记 0）时，若后续采集拿到
+ *   有效值（> 0）就补回去；已有有效值不覆盖（保留首次基线，#122）
  * - 展示时优先用封闭值（closedStats），未封闭用当前值
  */
 function mergeWorks(group, platform, newWorks, now = Date.now()) {
@@ -118,16 +174,30 @@ function mergeWorks(group, platform, newWorks, now = Date.now()) {
 
   for (const w of sorted) {
     const existing = byId.get(w.workId);
+    // 已有作品：更新累计值；若此前没有有效 publishTime（0/缺失，#122），补当下有效值
     if (existing) {
       Object.assign(existing, pickStats(w), { updatedAt: now });
+      const pt = Number(w.publishTime);
+      if (!(Number(existing.publishTime) > 0) && Number.isFinite(pt) && pt > 0) {
+        existing.publishTime = pt;
+      }
       if (w.title) existing.title = w.title;
       if (w.url) existing.url = w.url;
+      // itemTitle 是干净的短标题（抖音 title 是「标题 简介 #话题」拼接串，#114）
+      if (w.itemTitle) existing.itemTitle = w.itemTitle;
       continue;
     }
-    // 新作品：封闭比它早的最近一条未封闭作品（仅非首次导入时）
-    if (!isFirstImport) {
+    // 新作品：封闭比它早的最近一条未封闭作品（仅非首次导入时）。
+    // #122：publishTime 未知（0）的作品不作为候选、未知时间的新作品也不触发封闭，
+    // 避免把未知时间当最早发布、把「上一条」固定到错误作品上。
+    if (!isFirstImport && Number(w.publishTime) > 0) {
       const earlier = data.works
-        .filter((x) => !x.closedStats && (x.publishTime || 0) < (w.publishTime || 0))
+        .filter(
+          (x) =>
+            !x.closedStats &&
+            Number(x.publishTime) > 0 &&
+            (x.publishTime || 0) < (w.publishTime || 0)
+        )
         .sort((a, b) => (b.publishTime || 0) - (a.publishTime || 0))[0];
       if (earlier) {
         earlier.closedStats = pickStats(earlier);
@@ -137,6 +207,7 @@ function mergeWorks(group, platform, newWorks, now = Date.now()) {
     const row = {
       workId: w.workId,
       title: w.title || "(无标题)",
+      itemTitle: w.itemTitle || "",
       url: w.url || "",
       publishTime: w.publishTime || 0,
       ...pickStats(w),
@@ -219,22 +290,46 @@ function listAccounts() {
 
 /** 全账号按日聚合（所有账号总览页用）；accounts 附最新快照供平台分布/分组表使用 */
 function readOverview() {
-  const merged = {};
+  const allDates = new Set();
   const accounts = listAccounts().map((acc) => {
     const daily = readDaily(acc.group, acc.platform);
     const dates = Object.keys(daily).sort();
     const latest = dates.length ? daily[dates[dates.length - 1]] : null;
-    for (const [date, snap] of Object.entries(daily)) {
-      if (!merged[date]) {
-        merged[date] = { fans: 0, plays: 0, likes: 0, comments: 0, favorites: 0, shares: 0 };
+    for (const d of dates) allDates.add(d);
+    return { ...acc, daily, dates, latest };
+  });
+  const sortedDates = Array.from(allDates).sort();
+  // #111：某账号某天同步失败没有记录时，总览当天用它「当天或之前最近一次快照」补位，
+  // 口径与平台分布（各账号 latest 求和）一致，不再看起来掉粉。
+  // 做法：先取全部账号的日期并集；再对每个账号按日期升序推进 carried（最近快照），
+  // 并集里的每一天都累加该账号当时最近一次快照；无任何快照的账号不凭空造数据。
+  const merged = {};
+  for (const date of sortedDates) {
+    merged[date] = { fans: 0, plays: 0, likes: 0, comments: 0, favorites: 0, shares: 0 };
+  }
+  for (const acc of accounts) {
+    // 按指标分别携带「最近已知值」：fansHistory 回填会产生只有 fans 的残缺快照，
+    // 不能让它把 plays 等其余指标清零（整对象携带会丢上一条完整快照的其余指标）。
+    const carried = {};
+    let i = 0;
+    for (const date of sortedDates) {
+      while (i < acc.dates.length && acc.dates[i] <= date) {
+        const snap = acc.daily[acc.dates[i]];
+        for (const k of METRIC_KEYS) {
+          const v = Number(snap[k]);
+          if (Number.isFinite(v)) carried[k] = v;
+        }
+        i += 1;
       }
       for (const k of METRIC_KEYS) {
-        merged[date][k] += Number(snap[k]) || 0;
+        if (carried[k] != null) merged[date][k] += carried[k];
       }
     }
-    return { ...acc, latest };
-  });
-  return { daily: merged, accounts };
+  }
+  return {
+    daily: merged,
+    accounts: accounts.map(({ daily, dates, ...rest }) => rest),
+  };
 }
 
 module.exports = {

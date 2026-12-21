@@ -27,7 +27,12 @@
 
 ## 工具
 
-`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats`
+共 10 个：
+
+`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats` · `list_comments` · `reply_comment`
+
+> 评论相关（`list_comments` / `reply_comment`）需要对应平台的账号已在 GUI 中登录；
+> `reply_comment` 默认 dry-run，传 `confirm=true` 才真正发送。
 
 详见 [docs/mcp.md](https://github.com/hanliang97/MatrixMedia/blob/main/docs/mcp.md)。
 

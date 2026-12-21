@@ -42,4 +42,9 @@ assert.strictEqual(baijiahaoState.form.category, "");
 assert.deepStrictEqual(baijiahaoState.tags, []);
 assert.strictEqual(baijiahaoState.form.summary, "");
 
+assert.equal(buildArticleRepublishState({ pt: "知乎" }).zhihuStatement, "无声明");
+assert.equal(buildArticleRepublishState({ pt: "知乎", zhihuStatement: "包含剧透" }).zhihuStatement, "包含剧透");
+assert.equal(buildArticleRepublishState({ pt: "知乎", data: { zhihuStatement: "虚构创作" } }).zhihuStatement, "虚构创作");
+assert.equal(buildArticleRepublishState({ pt: "头条", zhihuStatement: "包含剧透" }).zhihuStatement, undefined);
+
 console.log("test-article-republish passed");

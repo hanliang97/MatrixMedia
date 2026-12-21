@@ -89,7 +89,25 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `days`     | 否   | 最近 N 天，默认 7                                 |
 | `platform` | 否   | 平台过滤                                          |
 | `status`   | 否   | `success` / `failed` / `publishing` / `scheduled` / `native_scheduled` / `draft_unverified` / `expired` / `draft` / `drafting` / `abnormal` / `skipped` / `login_required` |
-| `all`      | 否   | 为 `true` 时返回全部历史                          |
+| `all`      | 否   | 为 `true` 时解除日期限制，仍受 `limit` 限制 |
+| `id`       | 否   | 本地发布记录 ID，可配合 `all: true` 查单条历史 |
+| `limit`    | 否   | 返回条数上限，默认 50 |
+| `kind` | 否 | `article` 或 `video`，默认两类。文章平台可选 `zhihu`、`tt`、`bjh`、`juejin` |
+| `refreshLinks` | 否 | 为 `true` 时使用已登录账号补查符合条件的成功作品，不重发 |
+| `recheckLinks` | 否 | 为 `true` 时核对筛选范围内已发布的作品，包括已取得链接的记录。优先于 `refreshLinks` |
+| `exportCsv` | 否 | 为 `true` 时保存 CSV 到本机文档目录的 `MatrixMedia/exports`，返回 `filePath`、`recordCount` |
+
+`publish_article` 和 `publish_video` 有作品地址时返回 `publishWorkUrl`、`publishWorkId`。桌面端可在发布后自动补查。使用 `list_history` 查看 `workLinkStatus` 和 `reviewStatus`。未要求导出时仍返回 JSON 数组。默认最多 50 条。
+
+用 `list_history` 补齐并导出最多 100 条成功文章的参数如下。
+
+```json
+{"kind":"article","status":"success","all":true,"limit":100,"refreshLinks":true,"exportCsv":true}
+```
+
+将 `kind` 改为 `video` 即可导出视频。CSV 包含作品链接、审核状态。用 `{"id":"123456789","all":true,"recheckLinks":true}` 核对单条记录。`workLinkStatus` 为 `not_found` 表示未找到、可能已删除，`deleted` 表示平台明确标记删除，`reviewing` 表示审核中。原发布结果和计数不受影响。详见 [CLI 作品链接与 CSV 导出](./cli.md#作品链接与-csv-导出)。
+
+知乎文章记录中的 `zhihuStatement` 表示任务选择的创作声明。旧记录可能没有该字段。
 
 ### publish_video
 
@@ -105,7 +123,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `phone`        | 是   | 账号手机号，CLI 据此推导 session partition                    |
 | `bt2`          | 否   | 旧兼容字段：视频号作为短标题，其他平台作为简介                |
 | `tags`         | 否   | 标签字符串                                                    |
-| `address`      | 否   | 抖音 / 快手 / 视频号的精确 POI 名称；多个同名候选或无精确匹配时停止提交。快手可加 `广东省/广州市/天河区\|天河公园` 地区前缀，抖音和视频号只使用 `\|` 后的 POI 名称。抖音位置与商品挂车互斥；其他平台忽略 |
+| `address`      | 否   | 抖音 / 快手 / 视频号的精确 POI 名称；多个同名候选或无精确匹配时停止提交。快手可加 `广东省/广州市/天河区\|天河公园` 地区前缀，抖音和视频号只使用 `\|` 后的 POI 名称。抖音位置与商品挂车互斥；其他平台忽略。已有同账号同视频同时间的本地定时任务时，更改或清空位置须先取消原任务再重建。 |
 | `publishAt`    | 否   | 定时发布，`YYYY-MM-DD HH:mm:ss`                               |
 | `preferNativeSchedule` | 否 | 配合 `publishAt` 为抖音和视频号启用原生定时；按本机时区输入，秒为 00。抖音支持 2 小时后至 14 天内，视频号以平台可选时间为准，其他平台使用软件定时 |
 | `show`         | 否   | 是否显示底层浏览器窗口                                        |
@@ -178,7 +196,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `file` | 按需 | 头条和百家号共用 `.docx`，旧接口仍可使用原格式。掘金使用 `.md` 或 `.txt`；知乎仅支持 30 MB 以内 `.docx` |
 | `cover` / `covers` | 百家号必填其一；知乎可选 `cover` 单图 | 单图路径或三张图片路径的有序数组 |
 | `noCover` | 否 | 仅头条无封面，与图片路径互斥 |
-| `ttStatements` | 否 | 头条作品声明原文数组，如 `["引用AI"]` |
+| `ttStatements` | 否 | 头条作品声明原文数组，最多一项，如 `["引用AI"]`。省略或传 `[]` 表示不声明。 |
+| `zhihuStatement` | 否 | 仅知乎，单个字符串。可选 `包含剧透`、`包含医疗建议`、`虚构创作`、`包含理财内容`、`包含 AI 辅助创作 作者对内容负责`、`无声明`（默认）。 |
 | `ttFirst` / `ttSyncMicro` | 否 | 头条首发和同步微头条。首发要求原创并在 72 小时内仅在头条发布 |
 | `bjhAi` / `bjhPodcast` | 否 | 百家号 AI 声明和自动生成播客开关 |
 | `category`  | 否     | 分类（仅掘金）                                                       |
@@ -188,7 +207,13 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `draft`     | 否     | 是否仅保存为草稿（`tt` 和 `bjh` 支持，不能同时传 `publishAt`；知乎不支持草稿）                                    |
 | `show`      | 否     | 是否显示底层浏览器窗口                                               |
 
-知乎立即公开发布示例：`{"platform":"zhihu","phone":"账号名","file":"C:/articles/post.docx","cover":"C:/articles/cover.png"}`。知乎不接受 `content`、`category`、`tags`、`summary`、`publishAt` 或 `draft`。识别到的文首标题只从上传副本移除；结果为 `publish_abnormal` 时先核对知乎后台，避免重复发布。
+知乎立即公开发布示例
+
+```json
+{"platform":"zhihu","phone":"账号名","file":"C:/articles/post.docx","cover":"C:/articles/cover.png","zhihuStatement":"包含 AI 辅助创作 作者对内容负责"}
+```
+
+知乎不接受 `content`、`category`、`tags`、`summary`、`publishAt` 或 `draft`。识别到的文首标题只从上传副本移除。创作声明无法确认时会停止提交。结果为 `publish_abnormal` 时先核对知乎后台，避免重复发布。
 
 头条存草稿示例 `{"platform":"tt","phone":"账号名","file":"C:/articles/post.docx","title":"最终标题","noCover":true,"draft":true}`。每次调用指定一个账号，默认公开发布。`publishAt` 使用本地定时任务。草稿未核验时先到平台核对，避免重复提交。作品管理确认新稿审核中时返回 `status: "success"` 和 `reviewStatus: "pending"`。点击预览或确认后结果不明返回 `publish_abnormal`，请先核对后台。
 

@@ -183,6 +183,29 @@ function readList() {
   assert.strictEqual(byKey[2].id, "b");
   assert.strictEqual(byKey[2].publishAttemptCount, 2);
 
+  // 带备注的历史分区仍属于甲，不能新建第三个账号或覆盖乙的地点。
+  const oldPartition = register({ ...a, partition: "persist:甲-旧备注抖音", address: "新地点" });
+  assert.strictEqual(oldPartition.length, 4);
+  assert.strictEqual(oldPartition[1].id, "a");
+  assert.strictEqual(oldPartition[1].address, "新地点");
+  assert.deepStrictEqual(oldPartition[2], byKey[2]);
+
+  // 同文档不同声明不能共用回执。老记录未写声明，与明确选「无声明」等价。
+  const registerArticle = fields => changeData({
+    fileName: "pushData", type: "add",
+    item: baseRecord({ textType: "article", pt: "知乎", articleFilePath: "文档.docx", ...fields }),
+  }).data;
+  const start = readList().length;
+  const old = registerArticle({})[start];
+  const same = registerArticle({ zhihuStatement: "无声明" });
+  assert.equal(same.length, start + 1);
+  assert.equal(same[start].id, old.id);
+  assert.equal(registerArticle({ zhihuStatement: "虚构创作" }).length, start + 2);
+  const repeated = registerArticle({ zhihuStatement: "虚构创作" });
+  assert.equal(repeated.length, start + 2);
+  assert.equal(repeated[start + 1].publishAttemptCount, 2);
+  assert.equal(readList()[start].zhihuStatement, "无声明");
+
   console.log("pushdata-dedupe: 全部断言通过");
 })()
   .catch((e) => {

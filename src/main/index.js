@@ -30,6 +30,7 @@ import path from "path";
 import pie from "puppeteer-in-electron";
 import { isCliMode, runCliMain } from "./cli";
 import { startScheduledPublishScheduler } from "./services/scheduledPublish";
+import { registerWorkLinks } from "./services/publishedWorkLinks";
 import { startLoginHealthCheck } from "./services/loginHealthCheck";
 import {
   installMainProcessLogFile,
@@ -254,6 +255,7 @@ async function startApplication() {
 startApplication();
 
 function onAppReady() {
+  registerWorkLinks({ ipcMain: electron.ipcMain, shell, mainWindow: () => mainWin });
   startScheduledPublishScheduler();
   // 登录态定时巡检（仅 GUI；CLI 模式在 startApplication 提前 return，不会走到这里）
   startLoginHealthCheck({

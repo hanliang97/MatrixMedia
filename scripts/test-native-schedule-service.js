@@ -27,10 +27,11 @@ const request = {
   publishAt: "2090-01-02 13:45:00", preferNativeSchedule: true,
 };
 
-function harness(autoReply) {
+function harness(autoReply, addRecord) {
   const tasks = [], records = [], updates = [], timers = new Map();
   let downloads = 0, cleanups = 0, timerSeq = 0;
   const context = {
+    resolvedLink: require("../src/shared/publishedVideoLink.js").resolvedLink,
     fs, path, resolveVideoSchedule, resolvePublishCompletion, normalizeCreativeStatement,
     normalizeVideoMetadata, findExistingScheduled,
     emitActivityEvent: () => {},
@@ -45,6 +46,7 @@ function harness(autoReply) {
     createScheduledRecord: (item, at) => ({ ...item, scheduledTask: true, publishStatus: "scheduled", scheduledPublishAt: new Date(at).getTime(), scheduledPublishAtText: at }),
     changeData: ({ type, item }) => {
       if (type === "get") return { success: true, data: { today: records } };
+      if (type === "add" && addRecord) return addRecord(records, item);
       if (type === "add") { records.push({ ...item, id: `r${records.length + 1}` }); return { success: true, data: records }; }
       updates.push(item);
       return { success: true };
@@ -64,6 +66,14 @@ function harness(autoReply) {
 }
 
 (async () => {
+  {
+    const publishWorkUrl = "https://www.douyin.com/video/7612345678901234018";
+    const h = harness({ status: true, publishVerified: true, publishWorkUrl });
+    const result = await h.api.runSingleFilePublish({ ...request, publishAt: null, preferNativeSchedule: false });
+    assert.equal(result.publishWorkUrl, publishWorkUrl);
+    assert.equal(result.publishWorkId, "7612345678901234018");
+    assert.equal(h.updates[0].publishWorkUrl, publishWorkUrl);
+  }
   for (const draft of [false, true]) {
     const h = harness({ status: true, publishMode: draft ? "draft" : "publish" });
     const r = await h.api.runSingleFilePublish({
@@ -157,6 +167,37 @@ function harness(autoReply) {
       { ...request, platform: "快手" }, { ...request, platform: "快手" },
     ]);
     assert.deepEqual(h.counts(), { downloads: 0, cleanups: 0 }, "纯软件定时不提前下载");
+  }
+  {
+    const h = harness();
+    const local = { ...request, preferNativeSchedule: false, address: "天河公园" };
+    const first = await h.api.runSingleFilePublish({ ...local });
+    assert.equal(first.status, "scheduled");
+    const same = await h.api.runSingleFilePublish({ ...local });
+    assert.equal(same.duplicate, true);
+    for (const address of ["珠江公园", ""]) {
+      const conflict = await h.api.runSingleFilePublish({ ...local, address });
+      assert.equal(conflict.exitCode, 2);
+      assert.match(conflict.message, /位置/);
+    }
+    assert.equal(h.records.length, 1);
+    assert.equal(h.records[0].address, local.address);
+    assert.equal(h.tasks.length, 0);
+  }
+  {
+    // 立即重发原位合并后，同素材的定时任务可能在列表末尾。
+    const h = harness({ status: true, publishVerified: true }, (records, item) => {
+      records.push({ ...item, id: "now" }, {
+        ...item, id: "later", scheduledTask: true, publishStatus: "scheduled", address: "天河公园",
+      });
+      return { success: true, data: records };
+    });
+    await h.api.runSingleFilePublish({
+      ...request, publishAt: null, preferNativeSchedule: false, address: "珠江公园",
+    });
+    assert.equal(h.tasks[0].data.recordId, "now");
+    assert.equal(h.tasks[0].data.data.address, "珠江公园");
+    assert.equal(h.updates.at(-1).id, "now");
   }
   console.log("test-native-schedule-service: 回执、超时、HTTP透传与混合任务资源释放通过");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -97,10 +97,14 @@
             <p class="form-tip">百家号按这里选择的封面发布；两平台可以使用不同图片。</p>
           </el-form-item>
           <el-form-item label="作品声明">
-            <el-checkbox-group v-model="word.statements" class="statements">
-              <el-checkbox v-for="item in statements" :key="item" :label="item" />
-            </el-checkbox-group>
-            <p class="form-tip">仅头条号生效，引用 AI 和百家号的 AI 声明分别设置。</p>
+            <el-radio-group v-model="ttStatement" class="statements">
+              <el-radio label="">不声明</el-radio>
+              <el-radio v-for="item in statements" :key="item" :label="item">{{ item }}</el-radio>
+            </el-radio-group>
+            <p v-if="word.statements.length > 1" class="statement-warning" role="alert">
+              原记录包含多项声明（{{ word.statements.join("、") }}），请为头条号重新选择一项或选「不声明」。
+            </p>
+            <p class="form-tip">头条号作品声明仅可单选，引用 AI 和百家号的 AI 声明分别设置。</p>
           </el-form-item>
           <el-form-item label="头条号设置">
             <el-checkbox v-model="word.syncMicro">同时发布微头条</el-checkbox>
@@ -128,6 +132,11 @@
             <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
             <el-button v-if="coverPath" type="text" size="mini" @click="coverPath = ''">清除</el-button>
             <p class="form-tip">选填，支持 JPG、JPEG、PNG。</p>
+          </el-form-item>
+          <el-form-item v-if="isZhihu" label="创作声明">
+            <el-select v-model="zhihuStatement" class="zhihu-statement" placeholder="请选择创作声明">
+              <el-option v-for="item in zhihuStatements" :key="item" :label="item" :value="item" />
+            </el-select>
           </el-form-item>
         </template>
         <el-form-item v-if="articlePlatform === '掘金'" label="分类">
@@ -260,6 +269,7 @@
         <el-alert v-if="wordOnly" type="warning" :closable="false"
           :title="articlePlatform + '文章将公开发布，账号的默认发布到草稿设置仅适用于视频。'" />
         <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ isZhihu ? '立即公开发布' : scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
+        <p v-if="isZhihu" class="summary">创作声明：{{ zhihuStatement }}</p>
         <el-button :disabled="submitting" @click="goBack">上一步</el-button>
         <el-button :disabled="submitting" @click="platformVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="handleBatchPublish">{{ isZhihu ? '确认公开发布' : scheduledPublish ? '创建定时任务' : saveAsDraft ? '确认存草稿' : '确认公开发布' }}</el-button>
@@ -302,6 +312,7 @@ import {
   resolveArticleUploadUrl,
   zhihuTitleError,
 } from "../../shared/articleContent.js";
+import { ZHIHU_DEFAULT_STATEMENT, ZHIHU_STATEMENTS, zhihuStatementError } from "../../shared/zhihuStatement.js";
 
 import { TT_STATEMENTS, wordTitle, newWordSettings, platformOptions, validateWordBatch } from "../../shared/wordArticle.js";
 
@@ -335,6 +346,8 @@ export default {
       platformVisible: false,
       articleFilePath: "",
       zhihuSourceTitle: null,
+      zhihuStatement: ZHIHU_DEFAULT_STATEMENT,
+      zhihuStatements: ZHIHU_STATEMENTS,
       articlePlatform: "Word",
       editorPlatform: "Word",
       editorCache: {},
@@ -371,6 +384,16 @@ export default {
     isZhihu() { return this.articlePlatform === "知乎"; },
     wordOnly() { return this.isWord || this.isZhihu; },
     titleLength() { return countArticleTitleLength(this.form.title); },
+    // 历史记录和发布参数继续使用数组。旧版多选记录必须由用户重新确认。
+    ttStatement: {
+      get() {
+        const items = this.word.statements;
+        return items.length > 1 ? null : items[0] || "";
+      },
+      set(value) {
+        this.word.statements = value ? [value] : [];
+      },
+    },
     saveAsDraft() { return this.delivery === "draft"; },
     scheduledPublish() { return this.delivery === "schedule"; },
     articleFileName() {
@@ -485,6 +508,7 @@ export default {
       const ttOptions = optionFor("头条");
       const bjhOptions = optionFor("百家号");
       this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
+        statements: [...(ttOptions?.statements || [])],
         ttCoverMode: ["single", "triple"].includes(ttOptions?.coverMode) ? ttOptions.coverMode : "auto",
         ttCovers: [...(ttOptions?.covers || []), "", "", ""].slice(0, 3),
         coverMode: bjhOptions?.coverMode === "triple" ? "triple" : "single",
@@ -492,6 +516,7 @@ export default {
       });
       this.articleFilePath = state.articleFilePath;
       this.zhihuSourceTitle = this.isZhihu ? sample.sourceTitle || "" : null;
+      if (this.isZhihu) this.zhihuStatement = state.zhihuStatement;
       this.coverPath = state.coverPath;
       this.form = state.form;
       if (this.isWord && !sample.articleOptions && this.form.title === fileBaseName(this.articleFilePath)) {
@@ -508,8 +533,14 @@ export default {
           ? payload.failedTargets
           : [],
       };
-      this.metaVisible = false;
       this.loadAccounts();
+      if ((this.isWord && this.word.statements.length > 1) || (this.isZhihu && zhihuStatementError(this.zhihuStatement))) {
+        this.checkedKeys = this.resolveRepublishCheckedKeys(this.republishContext.failedTargets);
+        this.platformVisible = false;
+        this.metaVisible = true;
+        return true;
+      }
+      this.metaVisible = false;
       this.platformVisible = true;
       this.$nextTick(() => {
         const checkedKeys = this.resolveRepublishCheckedKeys(
@@ -566,6 +597,7 @@ export default {
     clearZhihuFile() {
       this.articleFilePath = "";
       this.zhihuSourceTitle = "";
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
       this.form.title = "";
       this.coverPath = "";
     },
@@ -574,7 +606,7 @@ export default {
         const doc = await ipcRenderer.invoke("dialog:openZhihuFile", "document");
         if (!doc || !this.isZhihu) return;
         if (doc.error) return this.$message.warning(doc.error);
-        if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.coverPath = "";
+        if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.clearZhihuFile();
         const keepTypedTitle = !this.articleFilePath && this.form.title.trim();
         this.articleFilePath = doc.filePath;
         this.zhihuSourceTitle = doc.sourceTitle || "";
@@ -619,6 +651,7 @@ export default {
         data: {
           title,
           ...(this.isZhihu && this.zhihuSourceTitle !== null ? { sourceTitle: this.zhihuSourceTitle } : {}),
+          ...(this.isZhihu ? { zhihuStatement: this.zhihuStatement } : {}),
           content: this.wordOnly ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
           coverPath: articleOptions ? articleOptions.covers[0] || "" : this.coverPath,
@@ -634,9 +667,10 @@ export default {
       if (this.isZhihu) {
         if (!isSupportedArticleFileExt("知乎", this.articleFilePath)) return "请选择知乎 .docx 文档";
         if (this.scheduledPublish || this.saveAsDraft) return "知乎文章仅支持立即公开发布";
-        return zhihuTitleError(this.form.title);
+        return zhihuTitleError(this.form.title) || zhihuStatementError(this.zhihuStatement);
       }
       if (this.isWord && !/\.docx$/i.test(this.articleFilePath)) return "请选择 .docx 文档";
+      if (this.isWord && this.word.statements.length > 1) return "请为头条号重新选择一项作品声明或选「不声明」";
       if (!this.form.title.trim()) return "请填写文章标题";
       if (this.isWord && (this.titleLength < 2 || this.titleLength > 64)) return "文章标题须为 2～64 字";
       if (!this.form.content.trim() && !this.articleFilePath) return "请填写正文或选择文章文件";
@@ -684,6 +718,7 @@ export default {
     resetState() {
       this.articleFilePath = "";
       this.zhihuSourceTitle = null;
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
       this.articlePlatform = "Word";
       this.editorPlatform = "Word";
       this.editorCache = {};
@@ -888,6 +923,7 @@ export default {
         bq: article.data.tags,
         content: article.data.content,
         ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+        ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
         articleFilePath: article.data.articleFilePath,
         coverPath: article.data.coverPath,
         articleOptions: article.data.articleOptions,
@@ -1047,6 +1083,7 @@ export default {
               bq: article.data.tags,
               content: article.data.content,
               ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+              ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
               articleFilePath: article.data.articleFilePath,
               coverPath: article.data.coverPath,
               articleOptions: article.data.articleOptions,
@@ -1105,8 +1142,10 @@ export default {
 .cover-platform-note { color: #606266; font-size: 13px; margin: 6px 0; }
 .cover-required-hint { color: #e6a23c; font-size: 12px; margin-left: 8px; }
 .cover-row { display: flex; align-items: center; gap: 6px; line-height: 30px; margin: 4px 0; }
-.statements { display: flex; flex-wrap: wrap; line-height: 26px; }
+.statements { display: flex; flex-wrap: wrap; row-gap: 12px; padding: 8px 0; }
+.statement-warning { margin: 4px 0; color: #b45309; line-height: 1.5; }
 .summary { color: #52627a; overflow-wrap: anywhere; }
+.zhihu-statement { width: 340px; max-width: 100%; }
 .meta-form .el-form-item { margin-bottom: 14px; }
 .meta-form {
   max-height: calc(92vh - 200px);

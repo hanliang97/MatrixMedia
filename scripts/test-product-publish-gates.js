@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const root = path.resolve(__dirname, "..");
 const stateKey = "__matrixMediaProductPublishGateTest";
@@ -11,6 +12,8 @@ const asModule = (source) => `data:text/javascript;base64,${Buffer.from(source).
 // 原样执行平台 handler、链接解析、回执与结果归类；仅替换浏览器边界依赖。
 // 商品模块自己的 DOM 测试独立执行，这里在模块边界注入失败以验证发布控制流。
 const overrides = new Map([
+  // 保留真实文件 URL，让 Node 按 CommonJS 加载解析器。data: URL 会把它当成 ESM。
+  ["src/shared/douyinWorkList.js", pathToFileURL(require.resolve("../src/shared/douyinWorkList.js")).href],
   ["src/main/services/upLoad/dyProductLink.js", asModule(`
     export async function attachDyProductLink(page, link) {
       return globalThis.${stateKey}.attach("抖音", link);

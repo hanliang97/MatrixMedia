@@ -8,6 +8,8 @@ import fs from "fs";
 import xlsx from "xlsx";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
+import { workLinkFields, initialWorkLink } from "../../shared/publishedWorkLink.js";
+import { recordZhihuStatement } from "../../shared/zhihuStatement.js";
 import { getCliSubArgv, isCliMode } from "./detectArgv";
 import { parsePublishArgs, publishHelpText } from "./parsePublishArgs";
 import {
@@ -214,6 +216,7 @@ function isSameArticleRecord(record, target) {
     articleRecordValue(record.content) === articleRecordValue(target.content) &&
     articleRecordValue(record.coverPath) ===
       articleRecordValue(target.coverPath) &&
+    recordZhihuStatement(record) === recordZhihuStatement(target) &&
     articleRecordValue(record.category) ===
       articleRecordValue(target.category) &&
     articleTagsValue(record) === articleTagsValue(target) &&
@@ -426,6 +429,9 @@ async function runBatchDirPublish(v, cfg) {
       phone: v.phone || "",
       status: taskResult.status,
       exitCode: taskResult.exitCode,
+      publishVerified: taskResult.publishVerified,
+      publishWorkId: taskResult.publishWorkId,
+      publishWorkUrl: taskResult.publishWorkUrl,
       nativeScheduleVerified: taskResult.nativeScheduleVerified,
       publishAt: taskResult.publishAt,
       message: taskResult.message,
@@ -580,6 +586,9 @@ export async function runCliMain(argv = process.argv) {
           status: true,
           resultStatus: result.status,
           publishMode: result.publishMode,
+          publishVerified: result.publishVerified,
+          publishWorkUrl: result.publishWorkUrl,
+          publishWorkId: result.publishWorkId,
           id: result.id ?? null,
           nativeScheduleVerified: result.nativeScheduleVerified,
           nativeScheduled: result.nativeScheduled,
@@ -731,9 +740,11 @@ export async function runCliMain(argv = process.argv) {
     let zhihuFields = {};
     if (v.platform === "知乎") {
       try {
-        const checked = validateZhihuArticle({ articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover });
+        const checked = validateZhihuArticle({
+          articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover, zhihuStatement: v.zhihuStatement,
+        });
         v.title = checked.title;
-        zhihuFields = { sourceTitle: checked.sourceTitle };
+        zhihuFields = { sourceTitle: checked.sourceTitle, zhihuStatement: v.zhihuStatement };
       } catch (error) {
         console.error(error.message);
         return 2;
@@ -891,7 +902,7 @@ export async function runCliMain(argv = process.argv) {
     const updateRecord = (status, message, verified = {}) => {
       if (!recordId) return;
       try {
-        changeData({
+        const saved = changeData({
           fileName: "pushData",
           type: "update",
           item: {
@@ -908,6 +919,7 @@ export async function runCliMain(argv = process.argv) {
             lastPublishAt: Date.now(),
           },
         });
+        return saved?.data?.find(item => item.id === recordId);
       } catch (e) {
         console.error(
           "MatrixMedia: 更新文章 pushData 记录失败:",
@@ -989,12 +1001,24 @@ export async function runCliMain(argv = process.argv) {
                   ? { reviewStatus: 'pending' }
                   : payload && payload.publishVerified && payload.publishWorkUrl
                   ? { publishVerified:true, publishWorkUrl:payload.publishWorkUrl } : {};
+                const defaultMsg = ok
+                  ? needsAttention
+                    ? "请到平台核对草稿/发布状态"
+                    : "文章发布成功"
+                  : "文章发布失败";
+                const recordStatus = wordOnly || v.draft ? completion.recordStatus :
+                  ok ? (needsAttention ? "abnormal" : "success") : "failed";
+                const saved = updateRecord(recordStatus,
+                  (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
+                );
+                const fallback = { ...recordItem, publishStatus: recordStatus };
+                const links = workLinkFields(saved || { ...fallback, ...initialWorkLink(fallback, verified) });
                 console.log(
                   JSON.stringify({
                     channel,
                     status: wordOnly ? completion.exitCode === 0 : ok,
                     resultStatus: wordOnly ? completion.status : resultStatus,
-                    ...verified,
+                    ...links,
                     publishMode,
                     ...(typeof payload?.draftVerified === "boolean"
                       ? { draftVerified: payload.draftVerified }
@@ -1008,15 +1032,6 @@ export async function runCliMain(argv = process.argv) {
                     id: recordId ?? null,
                     message: payload && payload.message,
                   })
-                );
-                const defaultMsg = ok
-                  ? needsAttention
-                    ? "请到平台核对草稿/发布状态"
-                    : "文章发布成功"
-                  : "文章发布失败";
-                updateRecord(
-                  wordOnly || v.draft ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
-                  (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
                 );
                 finish(wordOnly ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {
@@ -1082,7 +1097,7 @@ export async function runCliMain(argv = process.argv) {
       return 0;
     }
     try {
-      return runHistoryCli(parsed.value);
+      return await runHistoryCli(parsed.value);
     } catch (e) {
       console.error(e);
       return 1;
@@ -1098,7 +1113,9 @@ export async function runCliMain(argv = process.argv) {
       return 2;
     }
     if (parsed.value.help) {
-      console.log(statsHelpText(cmd));
+      // 帮助文案表按动作名（get/sync/work）索引，而这里拿到的是命令名（stats/stats-sync/stats-work），
+      // 传命令名会让 usage 查不到、正文显示 undefined（#133）。统一传动作名。
+      console.log(statsHelpText(STATS_CMDS[cmd]));
       return 0;
     }
     try {

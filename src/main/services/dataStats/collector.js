@@ -36,8 +36,10 @@ function ensureSnifferPreloadPath() {
  * @param {number} [opts.timeoutMs] 单账号总超时
  * @returns {Promise<{overview, fansHistory, works, collectedAt}>}
  */
-async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
-  const adapter = ADAPTERS[platform];
+async function collectAccount({ partition, platform, timeoutMs = 120000, worksOnly = false, recent = false, article = false }) {
+  const adapter = article
+    ? require("./articleAdapters").articleAdapter(platform, require("../../config/ptConfig").default[platform])
+    : ADAPTERS[platform];
   if (!adapter) throw new Error(`暂不支持的平台：${platform}`);
 
   // backgroundThrottling:false 关键：隐藏窗口默认会被节流（定时器/网络挂起），
@@ -58,6 +60,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
   });
 
   try {
+    if (article) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     if (adapter.userAgent) win.webContents.setUserAgent(adapter.userAgent);
     win.webContents.on("render-process-gone", () => {
       /* 窗口崩溃由超时兜底 */
@@ -108,19 +111,20 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
     }
 
     const result = await Promise.race([
-      win.webContents.executeJavaScript(adapter.collectScript(), true),
+      win.webContents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true),
       sleep(timeoutMs).then(() => {
         throw new Error("采集执行超时");
       }),
     ]);
 
-    if (!result || typeof result !== "object") {
+    if (!result || typeof result !== "object" || (worksOnly && !Array.isArray(result.works))) {
       throw new Error("采集脚本未返回有效数据");
     }
     return {
       overview: result.overview || {},
       fansHistory: Array.isArray(result.fansHistory) ? result.fansHistory : [],
       works: Array.isArray(result.works) ? result.works : [],
+      complete: result.complete === true,
       collectedAt: Date.now(),
     };
   } finally {

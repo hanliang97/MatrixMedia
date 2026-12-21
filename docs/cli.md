@@ -152,6 +152,8 @@ matrixmedia.exe cli publish -p dy --phone 13800138000 -f C:\video.mp4 -t "标题
 | 5   | 登录态失效，需重新扫码登录后再重跑             |
 | 6   | 用户手动关闭发布窗口，本次发布已跳过（`cli history` 状态为 `skipped`，GUI 显示「已跳过」） |
 
+同账号、同一视频、同一时间的本地定时任务已存在时，改动或清空位置会返回退出码 `2`。原任务保持不变，请先取消再重建。
+
 快手 `--draft --address`：选中地点后，核对网页自动保存和重新读取的草稿。视频编号、文案和非空地点编号一致才返回 `draftVerified=true`（退出码 `0`）；仅页面跳转不算成功。保存后未核实位置时返回 `needs_attention`（退出码 `4`），记录为 `draft_unverified`，请人工核对，不要自动重传。快手网页「继续编辑」可能重置位置，即使草稿已核验，发布前也要重新确认。
 
 抖音和未指定位置的快手 `--draft`：网页端没有独立草稿箱可回查。即使退出码为 `0`，若 `cli history` / GUI「视频管理」记录为 `draft_unverified`（草稿未核验），请手动确认。
@@ -243,6 +245,7 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 | `--content`               | 文章正文（百家号仅按段落与本地插图 `![alt](本地路径)` 解析，不渲染 Markdown 语法），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
 | `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`，其中百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法），至少与 `--content` 提供一个 |
 | `--cover`                 | 封面图片路径，百家号文章必填，掘金文章可选                                                        |
+| `--zhihu-statement`       | 仅知乎文章可用，创作声明单选，省略时为「无声明」 |
 | `--category`              | 分类，默认“前端”（仅掘金）                                                                        |
 | `--tags`                  | 空格分隔标签，默认“前端 electron”（仅掘金）                                                       |
 | `--summary`               | 可选摘要，不传则由掘金自动生成（仅掘金）                                                          |
@@ -255,11 +258,14 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 
 ```bash
 matrixmedia cli accounts -p zhihu --json
-matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png
+matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png --zhihu-statement "包含 AI 辅助创作 作者对内容负责"
 matrixmedia cli history -p zhihu --json
 ```
 
 - 自动识别 Word 文首标题，可用 `--title` 覆盖，标题最多 100 字。识别到的标题只从临时上传副本移除，原始文档不变；未识别时使用文件名作为建议标题，用户可修改。
+- `--zhihu-statement` 最多指定一次，可选 `包含剧透`、`包含医疗建议`、`虚构创作`、`包含理财内容`、`包含 AI 辅助创作 作者对内容负责`、`无声明`。请按实际内容选择，含空格的文案需加引号。重复、空值、非法文案或用于其他平台会返回退出码 `2`。
+- GUI 在「知乎 Word 导入」的封面下方选择「创作声明」，同次发布的多个账号共用这项设置，历史重发时可修改。提交前会核对知乎页面的选中值，无法确认时停止发布。
+- `history --json` 的 `zhihuStatement` 表示任务选择的声明，发布结果以 `status` 为准。旧记录可能没有该字段。
 - 知乎不接受 `--content`、`--category`、`--tags`、`--summary`、`--draft` 和 `--publish-at`。发布结果不明时返回退出码 `4` 并记为 `abnormal`，请先核对知乎，避免重复发布。
 
 ## 头条号和百家号 Word 文章
@@ -277,7 +283,7 @@ matrixmedia cli publish-article -p bjh --phone 账号名 -f ./文章.docx -t "�
 | --- | --- |
 | `--cover` | 单图传一次，三图按顺序传三次。百家号必填，头条不传时保留自动封面 |
 | `--no-cover` | 仅头条无封面，与 `--cover` 互斥 |
-| `--tt-statement` | 按头条作品声明原文传值，可重复。支持取材网络、引用站内、个人观点，仅供参考、引用AI、虚构演绎，故事经历、投资观点，仅供参考、健康医疗分享，仅供参考 |
+| `--tt-statement` | 头条作品声明，最多指定一次，省略表示不声明。可选值为「取材网络」「引用站内」「个人观点，仅供参考」「引用AI」「虚构演绎，故事经历」「投资观点，仅供参考」「健康医疗分享，仅供参考」。重复传入会在导入前返回退出码 2。 |
 | `--tt-sync-micro` / `--tt-first` | 分别控制同步微头条和声明首发。首发要求原创并在 72 小时内仅在头条发布，GUI 双平台同发会拦截首发 |
 | `--bjh-ai` | 百家号声明采用 AI 生成内容 |
 | `--bjh-podcast` / `--no-bjh-podcast` | 开启或关闭百家号自动生成播客 |
@@ -292,6 +298,45 @@ matrixmedia cli publish-article -p bjh --phone 账号名 -f ./文章.docx -t "�
 - `yarn build:mac`：macOS dmg（x64 + arm64）
 - `yarn build:linux`：Linux AppImage
 - `yarn build:all`：Windows + Linux + macOS
+
+## 作品链接与 CSV 导出
+
+视频支持抖音、快手、哔哩哔哩、头条、百家号、小红书。文章支持知乎、头条、百家号、掘金。视频号、番茄视频仍提供作品管理入口。按平台、账号分区和内容类型分别匹配，优先采用可信回执，再按作品 ID 或标题和时间唯一定位。草稿、发布失败、未公开的排期以及后台管理地址均不作为公开链接返回。
+
+`cli publish`、`cli publish-article` 成功回执有可用链接时返回 `publishWorkUrl` 和字符串 `publishWorkId`。发布后桌面端会在约 30 秒、2 分钟、5 分钟、15 分钟后自动补查，文章还会在 30 分钟、1 小时、2 小时、6 小时和 24 小时后补查。找到链接、明确审核未通过或要求重新登录后停止。桌面端关闭期间保留待查任务，重启后合并错过的轮次。CLI 命令执行完成即退出。
+
+```bash
+# 查看文章历史和审核状态
+matrixmedia cli history --kind article -p juejin --all --json
+# 补查一条历史记录
+matrixmedia cli history --id 123456789 --all --refresh-links --json
+# 核对平台上是否仍能找到该作品，包括已有链接的记录
+matrixmedia cli history --id 123456789 --all --recheck-links --json
+# 补查并导出最近 100 条成功文章
+matrixmedia cli history --kind article --all --status success --limit 100 --refresh-links --export-csv auto --json
+# 只导出视频，不发起平台查询
+matrixmedia cli history --kind video --days 30 --export-csv videos.csv
+```
+
+`--kind` 可选 `article` 或 `video`，省略时同时查询两类。默认读取最近 7 个日期文件，最多 50 条，`--all` 仅解除日期限制。补查与导出使用相同的筛选和条数限制。`--refresh-links` 使用账号已有登录态，只回填缺失的作品链接及审核结果，不重发、不增加成功次数、不改变发布时间。平台只显示部分历史、标题不符或时间证据不足都会影响匹配。
+
+`--export-csv` 接受新文件路径或 `auto`（保存到文档目录的 `MatrixMedia/exports`）。不会覆盖同名文件。与 `--json` 同用时返回 `{filePath, recordCount}`，普通历史查询仍返回数组。CSV 每个平台账号一行，末两列为作品链接和审核状态，UTF-8 带 BOM。未审核通过的作品链接留空。
+
+历史 JSON 的 `kind` 区分视频和文章，`status` 保留发布结果，`reviewStatus` 可为 `pending`、`approved`、`rejected`。单条链接结果见 `workLinkStatus`，视频仍保留兼容字段 `videoLinkStatus`。
+
+| workLinkStatus | 含义 |
+|---|---|
+| `ready` | 已取得作品页地址，访问权限和可见性仍由平台决定 |
+| `pending` / `reviewing` | 等待查询 / 平台审核中 |
+| `rejected` | 审核未通过 |
+| `not_found` | 作品列表查询完成但未找到对应作品，可能已删除。改名、平台可见范围变化也可能导致未找到 |
+| `deleted` | 匹配到的作品明确标记为已删除 |
+| `no_url` | 找到作品，暂无可用公开链接 |
+| `missing` / `ambiguous` | 暂未找到（仍在等待入库或列表未读完） / 无法唯一匹配，需核对 |
+| `login` / `error` | 需重新登录 / 查询失败 |
+| `unsupported` | 暂不支持公开链接 |
+
+`--recheck-links` 与桌面端「获取状态」一样，会重新检查已有链接。只有本次匹配到审核中的作品或新发布回执明确提示审核时才显示审核中。平台确认删除或完整查询未找到时，历史记录保留原发布结果和计数，界面、JSON、CSV 不再提供原链接。再次核对匹配成功后可恢复链接。登录失效、查询失败或列表未读完时保留原有有效链接。
 
 ## 数据统计命令（stats / stats-sync / stats-work）
 
@@ -308,12 +353,12 @@ matrixmedia cli publish-article -p bjh --phone 账号名 -f ./文章.docx -t "�
 - 输出 JSON（含 `success` 字段）；`stats-sync` 需该分组此平台已在 GUI 登录
 - 数据存于 `<userData>/data-stats/<分组>/<平台>/`，与 GUI「账号数据」页共享
 
-示例：
+示例（三条用同一分组、同一平台，可按顺序执行：先采集，再读快照，最后查单视频）：
 
 ```bash
+matrixmedia cli stats-sync -p sph --phone 123
 matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-sync -p dy --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
+matrixmedia cli stats-work -p sph --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
 ```
 
 ## 评论互动命令（comments / comments-reply / comments-probe）
