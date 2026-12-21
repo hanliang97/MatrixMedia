@@ -154,6 +154,7 @@ export function runHistoryCli(options) {
         successCount: Number(item.publishSuccessCount) || 0,
         ...workLinkFields(item),
         failCount: Number(item.publishFailCount) || 0,
+        ...(item.pt === "知乎" && item.zhihuStatement ? { zhihuStatement: item.zhihuStatement } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",
@@ -214,7 +215,7 @@ export function runHistoryCli(options) {
     statusLabel(r.status),
     `${r.successCount}/${r.attemptCount}`,
     truncate(r.title, MAX_TITLE),
-    truncate(r.lastMessage, MAX_MSG),
+    truncate(r.lastMessage, MAX_MSG) + (r.zhihuStatement ? `  创作声明：${r.zhihuStatement}` : ""),
     r.publishWorkUrl || "-",
     reviewLabel(sourceRows.get(r)) || "-",
   ]);

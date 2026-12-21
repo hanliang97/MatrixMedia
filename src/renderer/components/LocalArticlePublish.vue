@@ -133,6 +133,11 @@
             <el-button v-if="coverPath" type="text" size="mini" @click="coverPath = ''">清除</el-button>
             <p class="form-tip">选填，支持 JPG、JPEG、PNG。</p>
           </el-form-item>
+          <el-form-item v-if="isZhihu" label="创作声明">
+            <el-select v-model="zhihuStatement" class="zhihu-statement" placeholder="请选择创作声明">
+              <el-option v-for="item in zhihuStatements" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
         </template>
         <el-form-item v-if="articlePlatform === '掘金'" label="分类">
           <el-input v-model="form.category" placeholder="默认 前端" />
@@ -264,6 +269,7 @@
         <el-alert v-if="wordOnly" type="warning" :closable="false"
           :title="articlePlatform + '文章将公开发布，账号的默认发布到草稿设置仅适用于视频。'" />
         <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ isZhihu ? '立即公开发布' : scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
+        <p v-if="isZhihu" class="summary">创作声明：{{ zhihuStatement }}</p>
         <el-button :disabled="submitting" @click="goBack">上一步</el-button>
         <el-button :disabled="submitting" @click="platformVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="handleBatchPublish">{{ isZhihu ? '确认公开发布' : scheduledPublish ? '创建定时任务' : saveAsDraft ? '确认存草稿' : '确认公开发布' }}</el-button>
@@ -306,6 +312,7 @@ import {
   resolveArticleUploadUrl,
   zhihuTitleError,
 } from "../../shared/articleContent.js";
+import { ZHIHU_DEFAULT_STATEMENT, ZHIHU_STATEMENTS, zhihuStatementError } from "../../shared/zhihuStatement.js";
 
 import { TT_STATEMENTS, wordTitle, newWordSettings, platformOptions, validateWordBatch } from "../../shared/wordArticle.js";
 
@@ -339,6 +346,8 @@ export default {
       platformVisible: false,
       articleFilePath: "",
       zhihuSourceTitle: null,
+      zhihuStatement: ZHIHU_DEFAULT_STATEMENT,
+      zhihuStatements: ZHIHU_STATEMENTS,
       articlePlatform: "Word",
       editorPlatform: "Word",
       editorCache: {},
@@ -507,6 +516,7 @@ export default {
       });
       this.articleFilePath = state.articleFilePath;
       this.zhihuSourceTitle = this.isZhihu ? sample.sourceTitle || "" : null;
+      if (this.isZhihu) this.zhihuStatement = state.zhihuStatement;
       this.coverPath = state.coverPath;
       this.form = state.form;
       if (this.isWord && !sample.articleOptions && this.form.title === fileBaseName(this.articleFilePath)) {
@@ -524,7 +534,7 @@ export default {
           : [],
       };
       this.loadAccounts();
-      if (this.isWord && this.word.statements.length > 1) {
+      if ((this.isWord && this.word.statements.length > 1) || (this.isZhihu && zhihuStatementError(this.zhihuStatement))) {
         this.checkedKeys = this.resolveRepublishCheckedKeys(this.republishContext.failedTargets);
         this.platformVisible = false;
         this.metaVisible = true;
@@ -587,6 +597,7 @@ export default {
     clearZhihuFile() {
       this.articleFilePath = "";
       this.zhihuSourceTitle = "";
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
       this.form.title = "";
       this.coverPath = "";
     },
@@ -595,7 +606,7 @@ export default {
         const doc = await ipcRenderer.invoke("dialog:openZhihuFile", "document");
         if (!doc || !this.isZhihu) return;
         if (doc.error) return this.$message.warning(doc.error);
-        if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.coverPath = "";
+        if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.clearZhihuFile();
         const keepTypedTitle = !this.articleFilePath && this.form.title.trim();
         this.articleFilePath = doc.filePath;
         this.zhihuSourceTitle = doc.sourceTitle || "";
@@ -640,6 +651,7 @@ export default {
         data: {
           title,
           ...(this.isZhihu && this.zhihuSourceTitle !== null ? { sourceTitle: this.zhihuSourceTitle } : {}),
+          ...(this.isZhihu ? { zhihuStatement: this.zhihuStatement } : {}),
           content: this.wordOnly ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
           coverPath: articleOptions ? articleOptions.covers[0] || "" : this.coverPath,
@@ -655,7 +667,7 @@ export default {
       if (this.isZhihu) {
         if (!isSupportedArticleFileExt("知乎", this.articleFilePath)) return "请选择知乎 .docx 文档";
         if (this.scheduledPublish || this.saveAsDraft) return "知乎文章仅支持立即公开发布";
-        return zhihuTitleError(this.form.title);
+        return zhihuTitleError(this.form.title) || zhihuStatementError(this.zhihuStatement);
       }
       if (this.isWord && !/\.docx$/i.test(this.articleFilePath)) return "请选择 .docx 文档";
       if (this.isWord && this.word.statements.length > 1) return "请为头条号重新选择一项作品声明或选「不声明」";
@@ -706,6 +718,7 @@ export default {
     resetState() {
       this.articleFilePath = "";
       this.zhihuSourceTitle = null;
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
       this.articlePlatform = "Word";
       this.editorPlatform = "Word";
       this.editorCache = {};
@@ -910,6 +923,7 @@ export default {
         bq: article.data.tags,
         content: article.data.content,
         ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+        ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
         articleFilePath: article.data.articleFilePath,
         coverPath: article.data.coverPath,
         articleOptions: article.data.articleOptions,
@@ -1069,6 +1083,7 @@ export default {
               bq: article.data.tags,
               content: article.data.content,
               ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+              ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
               articleFilePath: article.data.articleFilePath,
               coverPath: article.data.coverPath,
               articleOptions: article.data.articleOptions,
@@ -1130,6 +1145,7 @@ export default {
 .statements { display: flex; flex-wrap: wrap; row-gap: 12px; padding: 8px 0; }
 .statement-warning { margin: 4px 0; color: #b45309; line-height: 1.5; }
 .summary { color: #52627a; overflow-wrap: anywhere; }
+.zhihu-statement { width: 340px; max-width: 100%; }
 .meta-form .el-form-item { margin-bottom: 14px; }
 .meta-form {
   max-height: calc(92vh - 200px);

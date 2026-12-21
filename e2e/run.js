@@ -64,6 +64,13 @@ function parseFlags(argv) {
     if (a === "--platforms" || a === "-p") out.platforms = argv[++i];
     else if (a === "--article") out.article = argv[++i];
     else if (a === "--cover") out.cover = argv[++i];
+    else if (a === "--zhihu-statement") {
+      if (out.zhihuStatement !== undefined) throw new Error("知乎创作声明最多指定一次");
+      const { zhihuStatementError } = require("../src/shared/zhihuStatement.js");
+      out.zhihuStatement = argv[++i];
+      const error = zhihuStatementError(out.zhihuStatement);
+      if (error) throw new Error(error);
+    }
     else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--video") out.video = argv[++i];
     else if (a === "--phone") out.phone = argv[++i];
@@ -91,6 +98,7 @@ function usage() {
 选项:
   -p zhihu                单独验证知乎登录，--yes 不会公开发文
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
+  --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
   --platforms, -p <列表>   平台别名，逗号分隔（默认 dy,blbl,sph,xhs；可用 dy/blbl/sph/xhs/ks/bjh/tt）
   --app-mode <dev|installed> 运行模式：dev=本地构建产物（默认，免打包），installed=已安装的 App
   --app <路径>             指定应用可执行文件（等价于 --app-mode installed）
@@ -197,7 +205,7 @@ async function main() {
   }
 
   const zhihu = ["zhihu", "知乎"].includes(flags.platforms);
-  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover)) throw new Error("文章参数仅限 -p zhihu");
+  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover || flags.zhihuStatement)) throw new Error("文章参数仅限 -p zhihu");
   const codes = zhihu ? [] : resolvePlatformCodes(flags.platforms);
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
   const ffmpegPath = zhihu ? "" : detectFfmpeg();

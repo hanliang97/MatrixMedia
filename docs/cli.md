@@ -241,6 +241,7 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 | `--content`               | 文章正文（百家号仅按段落与本地插图 `![alt](本地路径)` 解析，不渲染 Markdown 语法），至少与 `--file` / `-f` 提供一个；同时提供时优先使用 `--content` |
 | `-f` / `--file`           | 正文文件（掘金 `.md` / `.txt`；百家号 `.md` / `.txt` / `.docx` / `.pdf`，其中百家号 `.md` 仅按段落和本地插图解析，不渲染 Markdown 语法），至少与 `--content` 提供一个 |
 | `--cover`                 | 封面图片路径，百家号文章必填，掘金文章可选                                                        |
+| `--zhihu-statement`       | 仅知乎文章可用，创作声明单选，省略时为「无声明」 |
 | `--category`              | 分类，默认“前端”（仅掘金）                                                                        |
 | `--tags`                  | 空格分隔标签，默认“前端 electron”（仅掘金）                                                       |
 | `--summary`               | 可选摘要，不传则由掘金自动生成（仅掘金）                                                          |
@@ -253,11 +254,14 @@ electron . cli publish-article -p bjh --phone 13800138000 -t "百家号Word导�
 
 ```bash
 matrixmedia cli accounts -p zhihu --json
-matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png
+matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png --zhihu-statement "包含 AI 辅助创作 作者对内容负责"
 matrixmedia cli history -p zhihu --json
 ```
 
 - 自动识别 Word 文首标题，可用 `--title` 覆盖，标题最多 100 字。识别到的标题只从临时上传副本移除，原始文档不变；未识别时使用文件名作为建议标题，用户可修改。
+- `--zhihu-statement` 最多指定一次，可选 `包含剧透`、`包含医疗建议`、`虚构创作`、`包含理财内容`、`包含 AI 辅助创作 作者对内容负责`、`无声明`。请按实际内容选择，含空格的文案需加引号。重复、空值、非法文案或用于其他平台会返回退出码 `2`。
+- GUI 在「知乎 Word 导入」的封面下方选择「创作声明」，同次发布的多个账号共用这项设置，历史重发时可修改。提交前会核对知乎页面的选中值，无法确认时停止发布。
+- `history --json` 的 `zhihuStatement` 表示任务选择的声明，发布结果以 `status` 为准。旧记录可能没有该字段。
 - 知乎不接受 `--content`、`--category`、`--tags`、`--summary`、`--draft` 和 `--publish-at`。发布结果不明时返回退出码 `4` 并记为 `abnormal`，请先核对知乎，避免重复发布。
 
 ## 头条号和百家号 Word 文章

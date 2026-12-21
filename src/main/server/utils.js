@@ -4,6 +4,7 @@ const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
 const { initialWorkLink, linkNextAt } = require("../../shared/publishedWorkLink.js");
+const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
 const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
@@ -118,6 +119,7 @@ function isSamePushDataRecord(existingItem, newItem) {
       recordValue(existingItem.articleFilePath) === recordValue(newItem.articleFilePath) &&
       recordValue(existingItem.content) === recordValue(newItem.content) &&
       recordValue(existingItem.coverPath) === recordValue(newItem.coverPath) &&
+      recordZhihuStatement(existingItem) === recordZhihuStatement(newItem) &&
       recordValue(existingItem.category) === recordValue(newItem.category) &&
       articleTagsValue(existingItem) === articleTagsValue(newItem) &&
       recordValue(existingItem.summary) === recordValue(newItem.summary)

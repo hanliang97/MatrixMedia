@@ -231,7 +231,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `cli login`           | **抖音**（`-p dy`）、**视频号**（`-p sph`）                                   | 终端二维码扫码登录                                             |
 | `cli publish`         | **8 个已自动化平台**（`dy \| tt \| ks \| blbl \| bjh \| sph \| xhs \| fqsp`） | 发布视频（本地路径或 http(s) URL，与 GUI「本地视频发布」等价） |
-| `cli publish-article` | **掘金、头条、百家号、知乎**（`juejin` / `tt` / `bjh` / `zhihu`） | 发布掘金文章、头条/百家号 Word 文章或导入知乎 DOCX 并设置可选封面 |
+| `cli publish-article` | **掘金、头条、百家号、知乎**（`juejin` / `tt` / `bjh` / `zhihu`） | 发布掘金文章、头条/百家号 Word 文章或导入知乎 DOCX 并设置封面和创作声明 |
 | `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出所有账号并实时检测 cookie 登录态                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
 | `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
@@ -260,8 +260,8 @@ matrixmedia cli publish-article -p juejin --phone 13800138000 -t "文章标题" 
 # 导入并发布头条文章（Word 标题最多 30 字；中文及中文标点按 1 字、英文和数字按 0.5 字计）
 matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 
-# 导入知乎 DOCX 并立即公开发布（封面可选）
-matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png
+# 导入知乎 DOCX 并立即公开发布（封面可选，创作声明默认「无声明」）
+matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png --zhihu-statement "虚构创作"
 
 # 查看账号 / 历史（JSON）
 matrixmedia cli accounts --json

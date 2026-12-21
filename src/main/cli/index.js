@@ -9,6 +9,7 @@ import xlsx from "xlsx";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
 import { workLinkFields, initialWorkLink } from "../../shared/publishedWorkLink.js";
+import { recordZhihuStatement } from "../../shared/zhihuStatement.js";
 import { getCliSubArgv, isCliMode } from "./detectArgv";
 import { parsePublishArgs, publishHelpText } from "./parsePublishArgs";
 import {
@@ -215,6 +216,7 @@ function isSameArticleRecord(record, target) {
     articleRecordValue(record.content) === articleRecordValue(target.content) &&
     articleRecordValue(record.coverPath) ===
       articleRecordValue(target.coverPath) &&
+    recordZhihuStatement(record) === recordZhihuStatement(target) &&
     articleRecordValue(record.category) ===
       articleRecordValue(target.category) &&
     articleTagsValue(record) === articleTagsValue(target) &&
@@ -738,9 +740,11 @@ export async function runCliMain(argv = process.argv) {
     let zhihuFields = {};
     if (v.platform === "知乎") {
       try {
-        const checked = validateZhihuArticle({ articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover });
+        const checked = validateZhihuArticle({
+          articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover, zhihuStatement: v.zhihuStatement,
+        });
         v.title = checked.title;
-        zhihuFields = { sourceTitle: checked.sourceTitle };
+        zhihuFields = { sourceTitle: checked.sourceTitle, zhihuStatement: v.zhihuStatement };
       } catch (error) {
         console.error(error.message);
         return 2;

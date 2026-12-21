@@ -110,10 +110,12 @@ node scripts/test-zhihu-article.js
 node e2e/run.js -p zhihu --yes
 ```
 
+设置环境变量 `ZHIHU_TEST_CHROME` 为 Chrome 或 Edge 可执行文件路径后，运行 `node scripts/test-zhihu-article-browser.js`，在本地模拟编辑器验证六项创作声明、选项缺失和提交前重置等场景。真实平台的 `--yes` 只检查登录态。
+
 真实发布会公开提交文章。结果报告保存在 `e2e/artifacts/zhihu-*/report.md`，结果不明时先核对知乎后台。
 
 ```sh
-node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --confirm-public
+node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --zhihu-statement "虚构创作" --confirm-public
 ```
 
 ## 头条与知乎 Word 的 CLI 和 MCP 集成冒烟（不会公开发布）

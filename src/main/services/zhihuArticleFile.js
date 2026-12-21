@@ -4,6 +4,7 @@ import path from "path";
 import AdmZip from "adm-zip";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { zhihuTitleError, ZHIHU_TITLE_MAX_LEN } from "../../shared/articleContent.js";
+import { ZHIHU_DEFAULT_STATEMENT, zhihuStatementError } from "../../shared/zhihuStatement.js";
 
 const MAX_BYTES = 30 * 1024 * 1024;
 const DOCUMENT = "word/document.xml";
@@ -125,7 +126,8 @@ function validateFields(data, sourceTitle, fileTitle) {
     throw new Error("所选文档的原始标题已变化，请重新选择文档并确认标题");
   }
   const finalTitle = String(data.title || sourceTitle || fileTitle).trim();
-  const error = zhihuTitleError(finalTitle);
+  const { zhihuStatement = ZHIHU_DEFAULT_STATEMENT } = data;
+  const error = zhihuTitleError(finalTitle) || zhihuStatementError(zhihuStatement);
   if (error) throw new Error(error);
   checkZhihuCover(data.coverPath);
   return finalTitle;

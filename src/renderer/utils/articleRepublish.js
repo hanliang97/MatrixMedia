@@ -1,4 +1,5 @@
 import { normalizeArticleMetadata } from "../../shared/articleContent.js";
+import { recordZhihuStatement } from "../../shared/zhihuStatement.js";
 
 export function parseArticleTags(raw) {
   return String(raw || "")
@@ -17,6 +18,7 @@ export function buildArticleRepublishState(record = {}) {
   return {
     articleFilePath: record.articleFilePath || "",
     coverPath: record.coverPath || "",
+    ...(platform === "知乎" ? { zhihuStatement: recordZhihuStatement(record) } : {}),
     form: {
       title: (record.bt || record.title || record.textOtherName || record.bookName || "").trim(),
       content: record.content || "",
