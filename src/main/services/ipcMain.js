@@ -29,6 +29,7 @@ import { registerTelemetryPreferenceIpc } from "./telemetryPreferenceIpc.js";
 import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
+import { resolveBatchFilesSync } from "./batchFileResolve.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
 import {
@@ -767,56 +768,9 @@ export default {
       try {
         const dirPath = payload && payload.dirPath;
         const fileNames = (payload && payload.fileNames) || [];
-        if (!dirPath) return { error: "缺少目录路径" };
-        if (!fs.existsSync(dirPath)) return { error: "目录不存在: " + dirPath };
-        const dirEntries = fs.readdirSync(dirPath);
-        // 建立 normalize 后的索引：忽略大小写 + 去不可见字符 -> 实际文件名
-        const norm = (s) =>
-          String(s || "")
-            .replace(/[﻿​‌‍ ]/g, "")
-            .replace(/[\r\n\t]/g, "")
-            .trim()
-            .toLowerCase();
-        const indexByName = new Map(); // 全名（含扩展名）
-        const indexByStem = new Map(); // 仅文件名主干（不含扩展名）
-        dirEntries.forEach((entry) => {
-          indexByName.set(norm(entry), entry);
-          const stem = entry.replace(/\.[^/.]+$/, "");
-          if (!indexByStem.has(norm(stem))) {
-            indexByStem.set(norm(stem), entry);
-          }
-        });
-        const results = fileNames.map((rawName) => {
-          const fileName = norm(rawName);
-          let matched = null;
-          if (indexByName.has(fileName)) {
-            matched = indexByName.get(fileName);
-          } else if (indexByStem.has(fileName)) {
-            // 用户在 xlsx 里只写了文件名主干，自动补磁盘上的真实后缀
-            matched = indexByStem.get(fileName);
-          } else {
-            // 退一步：xlsx 里写了 stem.mp4 但磁盘是 stem.MP4 / stem.mov 之类
-            const stem = norm(String(rawName).replace(/\.[^/.]+$/, ""));
-            if (indexByStem.has(stem)) {
-              matched = indexByStem.get(stem);
-            }
-          }
-          if (matched) {
-            return {
-              fileName: rawName,
-              matchedFileName: matched,
-              resolvedPath: path.join(dirPath, matched),
-              exists: true,
-            };
-          }
-          return {
-            fileName: rawName,
-            matchedFileName: "",
-            resolvedPath: path.join(dirPath, rawName),
-            exists: false,
-          };
-        });
-        return { ok: true, results };
+        // 解析逻辑下沉到 batchFileResolve.js（#188）：主干索引只收视频文件、
+        // 跳过子目录与封面图，同名多视频按字典序确定性选取
+        return resolveBatchFilesSync(dirPath, fileNames);
       } catch (e) {
         return { error: e && e.message ? e.message : String(e) };
       }
