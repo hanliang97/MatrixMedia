@@ -1113,7 +1113,9 @@ export async function runCliMain(argv = process.argv) {
       return 2;
     }
     if (parsed.value.help) {
-      console.log(statsHelpText(cmd));
+      // 帮助文案表按动作名（get/sync/work）索引，而这里拿到的是命令名（stats/stats-sync/stats-work），
+      // 传命令名会让 usage 查不到、正文显示 undefined（#133）。统一传动作名。
+      console.log(statsHelpText(STATS_CMDS[cmd]));
       return 0;
     }
     try {

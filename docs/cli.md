@@ -349,12 +349,12 @@ matrixmedia cli history --kind video --days 30 --export-csv videos.csv
 - 输出 JSON（含 `success` 字段）；`stats-sync` 需该分组此平台已在 GUI 登录
 - 数据存于 `<userData>/data-stats/<分组>/<平台>/`，与 GUI「账号数据」页共享
 
-示例：
+示例（三条用同一分组、同一平台，可按顺序执行：先采集，再读快照，最后查单视频）：
 
 ```bash
+matrixmedia cli stats-sync -p sph --phone 123
 matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-sync -p dy --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
+matrixmedia cli stats-work -p sph --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
 ```
 
 ## 评论互动命令（comments / comments-reply / comments-probe）

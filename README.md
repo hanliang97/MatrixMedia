@@ -71,7 +71,7 @@
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | 进入 CLI 模式 | argv 含子串 `cli` 即进入无 GUI 流程（如 `matrixmedia cli publish ...`）                                |
 | 子命令        | `cli login \| publish \| publish-article \| accounts \| history`，每个均支持 `--help`                  |
-| 退出码        | `0` 成功 / `1` 异常 / `2` 参数错误 / `3` 业务失败 / `4` 已转存草稿待检查 / `5` 登录失效 / `6` 用户关窗跳过 |
+| 退出码        | `0` 成功 / `1` 异常 / `2` 参数错误 / `3` 业务失败 / `4` 结果待核对（可能是已转存草稿，也可能是原生排期回执不明或超时，**先到平台核对再决定是否重传**）/ `5` 登录失效 / `6` 用户关窗跳过 |
 | 机器可读输出  | `cli accounts --json` 与 `cli history --json` 产出稳定 JSON，便于上游消费                              |
 | 登录态共享    | CLI 与 GUI 共用 `persist:<phone><平台>` session partition，互不侵扰                                    |
 | HTTP API      | GUI 启动后 `POST http://127.0.0.1:30088/publish` 发布视频（见 [docs/http-api.md](./docs/http-api.md)） |
@@ -129,7 +129,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 }
 ```
 
-重启 AI 工具后，以下 9 个 tool 即可在对话中直接调用（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
+重启 AI 工具后，以下 10 个 tool 即可在对话中直接调用（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
 
 | Tool                 | 说明                                                        |
 | -------------------- | ----------------------------------------------------------- |
@@ -137,11 +137,14 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 | `list_history`       | 查询本机发布记录，支持按平台 / 状态 / 天数过滤              |
 | `publish_video`      | 发布视频到指定平台（最长 35 分钟，支持定时发布）            |
 | `publish_article`    | 发布掘金、头条号、百家号或知乎文章（需已登录对应账号）                            |
+| `get_publish_status` | 发布返回 `running` + `jobId` 后，用本工具查询该任务最终结果  |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
 | `get_work_stats`     | 按完整标题查某个视频的发布数据（含发布时间、互动数据）      |
 | `list_comments`      | 拉取账号已发布作品的评论列表（抖音/快手/视频号，只读）      |
 | `reply_comment`      | 回复评论/发顶层评论（默认 dry-run，`confirm=true` 才真发）  |
+
+> **发布是异步的**：`publish_video` / `publish_article` 返回 `running` 和 `jobId` 时，任务还没结束，需再调 `get_publish_status`（传 `jobId`）拿最终结果，不要直接判定成功。
 
 > **登录说明**：所有平台均需在 GUI 中完成登录后再通过 MCP 发布。MCP 运行在无头 stdio 环境，无法弹出扫码窗口。
 
@@ -268,9 +271,10 @@ matrixmedia cli accounts --json
 matrixmedia cli history --json --days 7
 
 # 数据统计：先采集，再读快照 / 查单个视频
+# 三条示例用同一分组、同一平台，可按顺序直接执行
 matrixmedia cli stats-sync -p sph --phone 123
 matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "视频完整标题"
+matrixmedia cli stats-work -p sph --phone 123 --title "视频完整标题"
 
 # 评论互动：拉评论 → dry-run 校验 → 人工核准后真发
 matrixmedia cli comments -p ks --phone 123
