@@ -1,6 +1,8 @@
 "use strict";
 
-const HEADERS = ["日期", "标题", "平台", "发布分组", "发布状态", "尝试次数",
+import { publishStatusText } from "./publishStatusText.js";
+
+const HEADERS = ["日期", "标题", "平台", "发布分组", "发布状态", "发布状态说明", "尝试次数",
   "重发次数", "成功次数", "失败次数", "异常次数", "最后消息", "最后更新时间"];
 const STATUS_TEXT = {
   success: "成功", failed: "失败", fail: "失败", abnormal: "发布异常",
@@ -37,6 +39,7 @@ export function buildPublishHistoryCsv(dataList = {}) {
       for (const item of row.showAlltype || [row]) {
         const values = [date, item.bt || item.title || item.textOtherName || "",
           item.pt, item.phone, STATUS_TEXT[item.publishStatus] || item.publishStatus || "未知",
+          publishStatusText(item.publishStatus, item.reviewStatus, item.pt),
           count(item.publishAttemptCount), count(item.republishCount),
           count(item.publishSuccessCount), count(item.publishFailCount),
           count(item.publishAbnormalCount), item.lastPublishMessage,

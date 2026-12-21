@@ -176,6 +176,8 @@ function mergeWorks(group, platform, newWorks, now = Date.now()) {
       Object.assign(existing, pickStats(w), { updatedAt: now });
       if (w.title) existing.title = w.title;
       if (w.url) existing.url = w.url;
+      // itemTitle 是干净的短标题（抖音 title 是「标题 简介 #话题」拼接串，#114）
+      if (w.itemTitle) existing.itemTitle = w.itemTitle;
       continue;
     }
     // 新作品：封闭比它早的最近一条未封闭作品（仅非首次导入时）
@@ -191,6 +193,7 @@ function mergeWorks(group, platform, newWorks, now = Date.now()) {
     const row = {
       workId: w.workId,
       title: w.title || "(无标题)",
+      itemTitle: w.itemTitle || "",
       url: w.url || "",
       publishTime: w.publishTime || 0,
       ...pickStats(w),

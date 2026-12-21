@@ -443,6 +443,21 @@
       "name": "xhs-collection",
       "file": "scripts/test-xhs-collection.js",
       "description": "小红书视频合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"
+    },
+    {
+      "name": "csv-review-status",
+      "file": "scripts/test-csv-review-status.js",
+      "description": "CSV 导出补审核状态回归（#128）：新增「发布状态说明」列，复用 shared/publishStatusText.js 与列表文案一致，success+pending 与 success 可区分"
+    },
+    {
+      "name": "stats-dst-daily",
+      "file": "scripts/test-stats-dst-daily.js",
+      "description": "夏令时日视图漏日回归（#126）：pickDaily 改日历运算，TZ=America/New_York 下 3-08 不丢、窗口恰 30 天、Asia/Shanghai 无回归"
+    },
+    {
+      "name": "work-item-title",
+      "file": "scripts/test-work-item-title.js",
+      "description": "抖音作品入库保留短标题回归（#114）：mergeWorks 新入库/更新同步 itemTitle，按短标题查询精确命中不拿「第二集」数据"
     }
   ]
 }

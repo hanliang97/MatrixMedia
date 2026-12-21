@@ -32,7 +32,9 @@ export function pickDaily(rows, count = 30) {
   if (!list.length) return [];
   const byDate = new Map(list.map((r) => [r.date, r]));
   const end = new Date(list[list.length - 1].date + "T00:00:00");
-  const start = new Date(end.getTime() - (count - 1) * DAY_MS);
+  // 日历运算起终点：夏令时切换日可能是 23/25 小时，不能用固定 DAY_MS 毫秒倒推（#126）
+  const start = new Date(end);
+  start.setDate(start.getDate() - (count - 1));
   const startKey = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(
     start.getDate()
   ).padStart(2, "0")}`;
@@ -42,7 +44,9 @@ export function pickDaily(rows, count = 30) {
   });
   const out = [];
   for (let k = count - 1; k >= 0; k--) {
-    const d = new Date(end.getTime() - k * DAY_MS);
+    // 逐日按日历推：每天都是自然日，不因夏令时跳日/重日（#126）
+    const d = new Date(end);
+    d.setDate(d.getDate() - k);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
       d.getDate()
     ).padStart(2, "0")}`;
@@ -59,10 +63,43 @@ export function pickDaily(rows, count = 30) {
   return out;
 }
 
-/** 周视图：按周（周一起）聚合取周末值，最近 weeks 周（约一个季度） */
+/** 枚举以 startKeyWeek(周一) 为终点、向前 count 周的周一键（时间顺序生成，date 单调递增） */
+export function enumerateWeekKeys(endMondayKey, count) {
+  const [y, m, d] = endMondayKey.split("-").map(Number);
+  const end = new Date(y, m - 1, d, 12); // 12 点防夏令时跨天
+  const keys = [];
+  for (let k = count - 1; k >= 0; k--) {
+    const t = new Date(end.getTime() - k * 7 * DAY_MS);
+    keys.push(
+      `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(
+        t.getDate()
+      ).padStart(2, "0")}`
+    );
+  }
+  return keys;
+}
+
+/** 枚举以 endMonthKey(YYYY-MM) 为终点、向前 count 个月的月键（时间顺序生成，date 单调递增） */
+export function enumerateMonthKeys(endMonthKey, count) {
+  const [y, m] = endMonthKey.split("-").map(Number);
+  const keys = [];
+  for (let k = count - 1; k >= 0; k--) {
+    const t = new Date(y, m - 1 - k, 1, 12);
+    keys.push(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return keys;
+}
+
+/**
+ * 周视图：横轴按真实时间连续铺满 weeks 个自然周（以最后一条数据所在周为终点向前倒推）。
+ * 有数据的周取周值；缺数据的中间周占空位（__missing，图上留空不画 0）；
+ * 窗口起点之前存在已采集数据时，缺失周用前一个已采集周的数值补齐（__filled，空心点 + ≈）。
+ */
 export function pickWeekly(rows, weeks = 13) {
+  const list = rows || [];
+  if (!list.length) return [];
   const byWeek = new Map();
-  rows.forEach((r) => {
+  list.forEach((r) => {
     const d = new Date(r.date + "T00:00:00");
     const offset = (d.getDay() + 6) % 7; // 周一=0
     const monday = new Date(d.getTime() - offset * DAY_MS);
@@ -74,24 +111,54 @@ export function pickWeekly(rows, weeks = 13) {
     const cur = byWeek.get(wk);
     if (!cur || isCollected(r) || !isCollected(cur)) byWeek.set(wk, r);
   });
-  return [...byWeek.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .slice(-weeks)
-    .map(([monday, r]) => ({ ...r, label: monday.slice(5) + " 周" }));
+  let lastKey = "";
+  for (const k of byWeek.keys()) if (k > lastKey) lastKey = k;
+  const endKey = enumerateWeekKeys(lastKey, 1)[0];
+  const keys = enumerateWeekKeys(endKey, weeks);
+  let carry = null;
+  for (const r of list) if (r.date < keys[0] && isCollected(r)) carry = r; // 窗口起点前的最近已采集行
+  return keys.map((key) => {
+    const row = byWeek.get(key);
+    if (row) {
+      carry = row;
+      return { ...row, label: key.slice(5) + " 周" };
+    }
+    if (carry) {
+      return { ...carry, date: rowDateOfWeeklyKey(key), label: key.slice(5) + " 周", __filled: true };
+    }
+    // __missing 不给数值，仅给骨架供图表识别周期
+    return { date: rowDateOfWeeklyKey(key), label: key.slice(5) + " 周", __missing: true };
+  });
 }
 
-/** 月视图：按月聚合取月末值，最近 months 个月 */
+/** 月视图：横轴按真实时间连续铺满 months 个自然月（以最后一条数据所在月为终点向前倒推）。
+ *  缺数据的中间月占空位（__missing）。 */
 export function pickMonthly(rows, months = 12) {
+  const list = rows || [];
+  if (!list.length) return [];
   const byMonth = new Map();
-  rows.forEach((r) => {
+  list.forEach((r) => {
     const mo = r.date.slice(0, 7);
     const cur = byMonth.get(mo);
     if (!cur || isCollected(r) || !isCollected(cur)) byMonth.set(mo, r);
   });
-  return [...byMonth.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .slice(-months)
-    .map(([month, r]) => ({ ...r, label: month }));
+  let lastKey = "";
+  for (const k of byMonth.keys()) if (k > lastKey) lastKey = k;
+  const keys = enumerateMonthKeys(lastKey, months);
+  return keys.map((key) => {
+    const row = byMonth.get(key);
+    if (row) return { ...row, label: key };
+    return { date: key.slice(0, 7), label: key, __missing: true };
+  });
+}
+
+/** 周键 → 其周一日期（用于 __filled/__missing 占位行的 date 字段） */
+function rowDateOfWeeklyKey(key) {
+  const d = new Date(key + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return key;
+  return (
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+  );
 }
 
 /** 统计指标定义（卡片、折线图、柱状图共用） */

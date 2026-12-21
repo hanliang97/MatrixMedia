@@ -244,6 +244,7 @@ import {
 } from "../../../shared/publishWindowMatch.js";
 import { resolvePublishCompletion } from "../../../shared/publishResult.js";
 import { resolvePublishStatus } from "../../../shared/publishStatusResolve.js";
+import { publishStatusText as resolveStatusText } from "../../../shared/publishStatusText.js";
 
 export default {
   name: "VideoManager",
@@ -612,20 +613,8 @@ export default {
       return "warning";
     },
     publishStatusText(status, reviewStatus, pt) {
-      if (pt === "知乎" && status === "success" && reviewStatus === "pending") return "审核中";
-      if (status === 'success' && reviewStatus === 'pending') return '已发布';
-      if (status === "success") return "成功";
-      if (status === "fail" || status === "failed") return "失败";
-      if (status === "abnormal") return "发布异常";
-      if (status === "scheduled") return "等待定时发布";
-      if (status === "native_scheduled") return "平台已排期";
-      if (status === "skipped") return "已跳过";
-      if (status === "expired") return "任务过期";
-      if (status === "draft") return "已保存草稿";
-      if (status === "draft_unverified") return "草稿未核验";
-      if (status === "drafting") return "保存草稿中";
-      if (status === "login_required") return "需重新登录";
-      return "发布中";
+      // 状态文案唯一真源在 shared/publishStatusText.js（GUI 与 CSV 导出共用，#128）
+      return resolveStatusText(status, reviewStatus, pt);
     },
     isPublishFailed(row) {
       if (!row) return false;
