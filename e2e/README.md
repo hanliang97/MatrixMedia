@@ -118,6 +118,16 @@ node e2e/run.js -p zhihu --yes
 node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --zhihu-statement "虚构创作" --confirm-public
 ```
 
+## 头条文章草稿验证
+
+用专门的测试文档和已登录的测试账号执行。此命令调用 `publish-article --draft`，保留账号的云端保存设置，不点击预览或发布。省略 `--article` 会走视频测试。
+
+```sh
+node e2e/run.js -p tt --yes --phone 账号名 --article ./test.docx
+```
+
+按报告中的 `MM-E2E-<runId>-tt` 标题核对草稿。开启云端保存的账号还应在重新打开的头条草稿箱中核对该标题。头条明确返回保存失败时，CLI 退出码为 3，未收到保存回执时为 4。
+
 ## 头条与知乎 Word 的 CLI 和 MCP 集成冒烟（不会公开发布）
 
 在仓库根目录执行（Node 20，已安装根目录和 `mcp/` 的依赖）：
