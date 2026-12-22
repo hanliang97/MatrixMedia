@@ -31,6 +31,10 @@ function articleLink(pt, value) {
       typeof value !== "string" || value.length > 2048) return null;
   try {
     const url = new URL(value);
+    // 百家号内容列表返回 HTTP 详情页。仅升级该路由，复制、打开和导出仍统一使用 HTTPS。
+    if (pt === "百家号" && url.origin === "http://baijiahao.baidu.com" && url.pathname === "/s") {
+      url.protocol = "https:";
+    }
     if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
     let clean = url.origin + url.pathname;
     if (pt === "百家号") clean += "?id=" + url.searchParams.get("id");

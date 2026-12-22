@@ -34,6 +34,7 @@ const urls = {
   百家号: "https://baijiahao.baidu.com/s?id=" + id,
   掘金: "https://juejin.cn/post/" + id,
 };
+const bjhListUrl = "http://baijiahao.baidu.com/s?id=" + id;
 const base = { textType: "article", bt: title, textOtherName: title, date, phone: "unit",
   publishStatus: "success", publishSuccessCount: 1, lastPublishAt: start };
 const write = (type, item) => {
@@ -76,8 +77,9 @@ async function checkBrowser() {
         if (req.isNavigationRequest()) return req.respond({ contentType: "text/html; charset=utf-8", body: html });
         if (req.url().includes("/pcui/article/lists")) return req.respond({
           contentType: "application/json", body: JSON.stringify({ list: [
-            { title, url, publish_time: "2026-12-18 13:05:00", type: "news" },
-            { title, url, publish_time: "2026-12-18 13:05:00", type: "video" },
+            { title, url: bjhListUrl, publish_time: "2026-12-18 13:05:00", type: "news", status: "publish" },
+            { title, url: bjhListUrl, publish_time: "2026-12-18 13:05:00", type: "video" },
+            { title: "无类型文章", url: bjhListUrl.replace(id, "123"), publish_time: "2026-12-18 13:05:00" },
           ] }),
         });
         return req.abort();
@@ -86,7 +88,10 @@ async function checkBrowser() {
       const script = adapter.collectScript({ recent: true });
       const { works, complete } = await page.evaluate(script);
       assert.equal(complete, true, pt + " 读到列表末尾");
-      assert.equal(works.length, 1, pt);
+      assert.equal(works.length, pt === "百家号" ? 2 : 1, pt);
+      if (pt === "百家号") {
+        assert.equal(matchArticleWork({ ...base, pt, bt: "无类型文章" }, works, start).publishWorkId, "123");
+      }
       assert.equal(matchArticleWork({ ...base, pt }, works, start).publishWorkUrl, url, pt);
       if (pt === "头条") {
         await page.evaluate(() => { document.querySelector(".byte-tag").innerText = "已删除"; });
@@ -102,6 +107,18 @@ async function checkBrowser() {
 }
 
 async function main() {
+  assert.deepEqual(articleLink("百家号", bjhListUrl + "&from=feed#ref"),
+    { publishWorkUrl: urls.百家号, publishWorkId: id });
+  for (const invalid of [
+    "http://baijiahao.baidu.com.example.org/s?id=123",
+    "http://baijiahao.baidu.com:8080/s?id=123",
+    "http://user@baijiahao.baidu.com/s?id=123",
+    "http://baijiahao.baidu.com/builder/rc/edit?id=123",
+    "http://mbd.baidu.com/newspage/data/landingshare?preview=1&id=123",
+    "http://baijiahao.baidu.com/s?id=0",
+    "http://baijiahao.baidu.com/s?id=123abc",
+  ]) assert.equal(articleLink("百家号", invalid), null);
+  assert.equal(articleLink("头条", urls.头条.replace("https:", "http:")), null);
   assert.equal(articleTime("12-31 23:59", Date.parse("2027-01-01T00:05+08:00")), Date.parse("2026-12-31T23:59+08:00"));
   assert.equal(articleTime("今天 13:05", start), start - 12000);
   assert.equal(retryDelays(base).length, 9);
@@ -135,7 +152,8 @@ async function main() {
   const refresh = createWorkLinkQueue({ now: () => now, pause: async () => {}, collect: async ({ article, platform }) => {
     assert.equal(article, true);
     calls++;
-    return { works: [{ title, url: urls[platform], publishTime: start, reviewing: now < start + 120000 }] };
+    const url = platform === "百家号" ? bjhListUrl : urls[platform];
+    return { works: [{ title, url, publishTime: start, reviewing: now < start + 120000 }] };
   } });
   assert.equal((await refresh({ automatic: true })).reviewing, 4);
   assert.equal(read("头条").workLinkNextAt, start + 120000);
