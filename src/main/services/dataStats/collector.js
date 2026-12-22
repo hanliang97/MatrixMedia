@@ -111,7 +111,10 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
     }
 
     const result = await Promise.race([
-      win.webContents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true),
+      (async () => {
+        if (adapter.openHistory) await adapter.openHistory(win.webContents);
+        return win.webContents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true);
+      })(),
       sleep(timeoutMs).then(() => {
         throw new Error("采集执行超时");
       }),

@@ -13,6 +13,7 @@ const { createGzhFixture } = require("../e2e/lib/gzhFixture");
 const { resolvePublishCompletion } = require("../src/shared/publishResult");
 const { GZH_STATEMENTS, GZH_MEDIA_STATEMENT } = require("../src/shared/gzhStatement");
 const publish = require("../src/main/services/upLoad/gzhArticle").default;
+const collector = require("../src/main/services/dataStats/collector");
 
 function setupEditor(scenario, mass) {
   const get = selector => document.querySelector(selector);
@@ -37,11 +38,10 @@ function setupEditor(scenario, mass) {
       '<div class="weui-desktop-mass__status">已发表<span hidden>未开启群发通知</span></div>' +
       '<a class="weui-desktop-mass-appmsg__title" href="/s/' + id + '?from=home">' + name + '</a></div>');
     if (scenario === "no-scan-stale") {
-      // 微信首屏仍只有被删除的同名旧文，重新读取后才能看到本次新增记录。
+      // 首页一直显示已删除的同名旧文，只有隐藏窗口的发表记录能确认新文章。
       addRecord("OldLinkAbCDeFgHiJkLmNo");
       get(".weui-desktop-mass__status").innerText = "已删除";
       get(".weui-desktop-mass-appmsg__title").href = "#";
-      if (sessionStorage.submit && sessionStorage.returned) addRecord("AbCdEfGhIjKlMnOpQrStUv");
     } else if (scenario === "no-scan-republish") {
       addRecord("OldLinkAbCDeFgHiJkLmNo");
       if (sessionStorage.submit) setTimeout(() => addRecord("AbCdEfGhIjKlMnOpQrStUv"), 500);
@@ -287,7 +287,20 @@ async function check(browser, fixture, scenario, expected, mass = null) {
       title: "指定的公众号标题", articleFilePath: fixture.file, coverPath: fixture.cover, summary,
     } };
     const receipts = [];
-    await publish(page, task, null, { reply: (_, result) => receipts.push(result) });
+    const original = collector.collectAccount;
+    let lookups = 0;
+    if (scenario === "no-scan-stale") task.partition = "persist:测试公众号";
+    collector.collectAccount = async options => {
+      lookups++;
+      assert.equal(options.partition, task.partition);
+      assert.ok(options.worksOnly && options.article);
+      return { works: [{ title: task.data.title, timeText: "刚刚",
+        url: "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv" }] };
+    };
+    try {
+      await publish(page, task, null, { reply: (_, result) => receipts.push(result) });
+    } finally { collector.collectAccount = original; }
+    assert.equal(lookups, scenario === "no-scan-stale" ? 1 : 0);
     assert.equal(receipts.length, 1);
     const result = receipts[0];
     assert.equal(resolvePublishCompletion(result).recordStatus, expected, scenario + " " + result.message);
@@ -306,7 +319,7 @@ async function check(browser, fixture, scenario, expected, mass = null) {
       assert.equal(result.publishVerified, true);
       assert.equal(result.publishWorkUrl, "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv");
       assert.equal(resolvePublishCompletion(result).exitCode, 0);
-      assert.equal(await page.evaluate(() => Number(sessionStorage.returned)), scenario === "no-scan-stale" ? 2 : 1);
+      assert.equal(await page.evaluate(() => Number(sessionStorage.returned)), 1, "不刷新用户窗口");
     }
     if (expected === "abnormal") assert.equal(resolvePublishCompletion(result).exitCode, 4);
     if (scenario === "cover-retry") assert.equal(await page.evaluate(() => sessionStorage.next), "2");

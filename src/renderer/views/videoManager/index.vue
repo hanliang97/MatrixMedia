@@ -90,6 +90,9 @@
                       <el-button type="text" size="mini" :title="workUrlOf(sub)"
                         @click="openWork(sub, index)">打开 <i class="el-icon-top-right" /></el-button>
                     </template>
+                    <el-button v-else-if="canVerifyGzhSubmission(sub)" type="text" size="mini"
+                      :disabled="!!linkBusy" :loading="linkQueries.includes(index + '/' + sub.id)"
+                      @click="fetchWorkLinks(sub, index)">核对发表记录</el-button>
                     <template v-else-if="!isPublishedWork(sub)">—</template>
                     <template v-else-if="!supportsWorkLink(sub)">
                       <span>暂无直链</span>
@@ -284,7 +287,7 @@ import { resolvePublishCompletion } from "../../../shared/publishResult.js";
 import { resolvePublishStatus } from "../../../shared/publishStatusResolve.js";
 import { publishStatusText } from "../../../shared/publishStatusText.js";
 import {
-  workUrlOf, isPublishedWork, supportsWorkLink, publicWorkUrl, workLinkStatus, linkNextAt,
+  workUrlOf, isPublishedWork, supportsWorkLink, publicWorkUrl, workLinkStatus, linkNextAt, canVerifyGzhSubmission,
 } from "../../../shared/publishedWorkLink.js";
 import { canonicalAccountPartition } from "../../../shared/accountPartition.js";
 
@@ -466,6 +469,7 @@ export default {
     copy: copyToClipboard,
     workUrlOf,
     isPublishedWork,
+    canVerifyGzhSubmission,
     supportsWorkLink,
     workLinkStatus,
     linkLabel(row) {
@@ -545,7 +549,7 @@ export default {
       );
       // 用户明确点击「获取状态」时重新核对已有地址。批量获取仍只补缺失链接。
       const published = (row.showAlltype || [row]).filter(item =>
-        item.id && item.date && isPublishedWork(item) && supportsWorkLink(item));
+        item.id && item.date && (isPublishedWork(item) || canVerifyGzhSubmission(item)) && supportsWorkLink(item));
       if (!targets.length && !published.length) {
         this.$message.info((row.showAlltype || []).some(isNativeSchedule)
           ? "原生排期请到平台核对排期及公开状态"
@@ -627,7 +631,7 @@ export default {
       if (!row) return false;
       if (row.textType !== "article") return true;
       return (row.showAlltype || [row]).some(
-        (item) => isPublishedWork(item) && supportsWorkLink(item)
+        (item) => (isPublishedWork(item) || canVerifyGzhSubmission(item)) && supportsWorkLink(item)
       );
     },
     normalizeCount(v) {
@@ -696,6 +700,7 @@ export default {
       }
     },
     publishStatusType(status, reviewStatus, linkStatus) {
+      if (status === "abnormal" && linkStatus === "pending") return "warning";
       if (linkStatus === "not_found") return "warning";
       if (linkStatus === "deleted") return "info";
       if (status === "success" && (linkStatus === "rejected" || reviewStatus === "rejected")) return "danger";
@@ -1152,6 +1157,7 @@ export default {
         return;
       }
       if (abnormal) {
+        const verifyingGzh = donePayload.pt === "公众号" && !!donePayload.gzhReceipt;
         await dataRequest({
           type: "update",
           fileName: "pushData",
@@ -1161,6 +1167,7 @@ export default {
             publishAbnormalCount:
               this.normalizeCount(row.publishAbnormalCount) + 1,
             publishStatus: "abnormal",
+            ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
             ...(failScreenshot ? { failScreenshot } : {}),
             lastPublishMessage:
               donePayload.message ||
@@ -1169,12 +1176,12 @@ export default {
           },
         });
         this.$notify({
-          title: "发布异常",
+          title: verifyingGzh ? "正在核对公众号发表记录" : "发布异常",
           message:
             donePayload.message ||
             `${donePayload.pt || ""} 发布后页面未跳转，请到平台确认是否已发布`,
-          type: "error",
-          duration: 0,
+          type: verifyingGzh ? "warning" : "error",
+          duration: verifyingGzh ? 5000 : 0,
         });
         this.loadRecords();
         return;
@@ -1204,6 +1211,8 @@ export default {
             ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
           ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
             ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
+          ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
+            ? { gzhReceipt: donePayload.gzhReceipt } : {}),
           ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
           ...(donePayload.textType === "article" && donePayload.title
             ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }

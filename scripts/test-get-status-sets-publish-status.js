@@ -223,6 +223,22 @@ async function main() {
     }
   }
 
+  const gzh = { textType: "article", pt: "公众号", date: "2026-12-22", id: "gzh", publishStatus: "abnormal",
+    publishMode: "publish", gzhReceipt: { startedAt: Date.now(), previousUrls: [] } };
+  assert.equal(state.canGetStatus(gzh), true);
+  assert.equal(state.canGetStatus({ ...gzh, gzhReceipt: null }), false);
+  assert.equal(state.publishStatusText("abnormal", null, gzh.pt, state.workLinkStatus(gzh)), "发表待核对");
+  assert.equal(state.publishStatusType("abnormal", null, state.workLinkStatus(gzh)), "warning");
+  invokeCalls.length = 0;
+  context.ipcRenderer.invoke = async (channel, args) => {
+    invokeCalls.push({ channel, args });
+    return { total: 1, ready: 1 };
+  };
+  await state.handleGetStatus({ ...gzh, showAlltype: [gzh] });
+  assert.equal(invokeCalls.length, 1);
+  assert.equal(invokeCalls[0].channel, "work-links:refresh");
+  assert.equal(invokeCalls[0].args.records[0].id, "gzh");
+
   // 场景 4：发布中超 10 分钟 → 展示层收敛为待核对；新鲜记录不受影响
   const stale = state.fillPublishStats({
     publishStatus: "publishing",

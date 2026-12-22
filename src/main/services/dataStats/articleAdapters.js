@@ -135,14 +135,37 @@ const READ_BAIJIAHAO = String.raw`
   }
 `;
 
+// 使用微信首页当前账号提供的「发表记录」入口。只在隐藏的只读窗口内跳转，
+// 不拼接登录参数，不触碰用户的编辑器，也不将管理地址传到渲染进程。
+async function readGzhHistory(contents) {
+  const target = await contents.executeJavaScript(`(() => {
+    if (location.origin !== "https://mp.weixin.qq.com" || location.pathname !== "/cgi-bin/home") return "";
+    return Array.from(document.links).find(a => a.origin === location.origin &&
+      a.pathname === "/cgi-bin/appmsgpublish" && a.textContent.trim() === "发表记录")?.href || "";
+  })()`);
+  if (!target) return;
+  const url = new URL(target);
+  if (url.origin !== "https://mp.weixin.qq.com" || url.pathname !== "/cgi-bin/appmsgpublish") return;
+  await contents.loadURL(target);
+}
+
 function articleAdapter(platform, config) {
   const landingPage = config.listIndex;
   if (platform === "公众号") {
     return {
       landingPage, userAgent: config.useragent, settleMs: 2000,
       loginUrlPattern: /\/cgi-bin\/(?:login|loginpage|bizlogin)(?:[/?#]|$)/,
-      // 首页仅展示近期记录。没有命中不能据此判定历史文章已删除。
-      collectScript: () => '({ works: (' + readGzhArticles.toString() + ')() || [], complete: false })',
+      openHistory: readGzhHistory,
+      // 等首屏作品渲染完再返回。只读取第一页，没命中不能据此判定历史文章已删除。
+      collectScript: () => `(async () => {
+        const read = (${readGzhArticles.toString()});
+        for (let i = 0; i < 24; i++) {
+          const works = read();
+          if (works) return { works, complete: false };
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        return { works: [], complete: false };
+      })()`,
     };
   }
   const { origin, pathname } = new URL(landingPage);

@@ -1036,7 +1036,12 @@ export async function runCliMain(argv = process.argv) {
                 const recordStatus = wordOnly || v.draft ? completion.recordStatus :
                   ok ? (needsAttention ? "abnormal" : "success") : "failed";
                 const saved = updateRecord(recordStatus,
-                  (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
+                  (payload && payload.message) || defaultMsg, {
+                    ...verified,
+                    ...(v.platform === "公众号" && payload?.gzhReceipt && !payload.publishVerified
+                      ? { gzhReceipt: payload.gzhReceipt } : {}),
+                    ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}),
+                  }
                 );
                 const fallback = { ...recordItem, ...verified, publishStatus: recordStatus };
                 const links = workLinkFields(saved || { ...fallback, ...initialWorkLink(fallback, verified) });

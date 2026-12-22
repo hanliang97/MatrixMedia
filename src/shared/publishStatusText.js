@@ -29,7 +29,7 @@ export function publishStatusText(status, reviewStatus, pt, linkStatus) {
     return "成功";
   }
   if (status === "fail" || status === "failed") return "失败";
-  if (status === "abnormal") return "发布异常";
+  if (status === "abnormal") return pt === "公众号" && linkStatus === "pending" ? "发表待核对" : "发布异常";
   if (status === "scheduled") return "等待定时发布";
   if (status === "native_scheduled") return "平台已排期";
   if (status === "skipped") return "已跳过";

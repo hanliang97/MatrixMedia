@@ -221,7 +221,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 公众号存草稿示例 `{"platform":"gzh","phone":"账号名","file":"C:/articles/post.docx","title":"文章标题","cover":"C:/articles/cover.png","summary":"分享卡片上显示的摘要","gzhStatement":"含AI生成内容","draft":true}`。文件支持 `.doc` / `.docx`，最大 15 MB。`cover` 必须是 JPG/PNG 单图。保存后重新打开同一份草稿核对标题、正文、封面、自定义摘要和创作来源，成功时返回 `draftVerified: true`。省略 `draft` 或传 `false` 会尝试公开发表，可能需要人工扫码。收到 `needs_attention` 或 `publish_abnormal` 时请先检查草稿箱或发表记录，避免重复提交。公众号不接受 `content`、`covers`、`publishAt`、`category` 或 `tags`。
 
-公众号公开发表建议传 `show: true`。底层 CLI 在提交前按账号检查成功发表记录，账号首次成功发表后不再输出扫码设置提醒。发表窗口只保留微信自己的验证流程，请按微信要求扫码并在手机上确认。程序不会修改群发消息保护设置。返回首页后在「近期发表」核对到本次新增文章时返回 `publishVerified: true` 和 `publishWorkUrl`。任务运行中请查询原 `jobId`，避免重复发表。
+公众号公开发表建议传 `show: true`。底层 CLI 在提交前按账号检查成功发表记录，账号首次成功发表后不再输出扫码设置提醒。发表窗口只保留微信自己的验证流程，请按微信要求扫码并在手机上确认。程序不会修改群发消息保护设置。程序会核对「近期发表」，必要时在隐藏窗口读取「发表记录」。确认新增文章后返回 `publishVerified: true` 和 `publishWorkUrl`。任务运行中请查询原 `jobId`。任务结束后若提示发表记录尚未同步，可调用 `list_history`，传入原记录的 `id` 和 `recheckLinks: true`，匹配成功会修正历史并补回链接，不会重发。
 
 ## 登录说明
 

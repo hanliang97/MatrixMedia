@@ -3,7 +3,7 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
-const { initialWorkLink, linkNextAt } = require("../../shared/publishedWorkLink.js");
+const { initialWorkLink, linkNextAt, canVerifyGzhSubmission, retryDelays } = require("../../shared/publishedWorkLink.js");
 const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
 const { recordGzhStatement, recordGzhMassNotify } = require("../../shared/gzhStatement.js");
 const { hasPublishedGzhArticle } = require("../../shared/gzhPublishHint.js");
@@ -327,6 +327,7 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
             ...newItem,
             // 重发复用同一行时，保留这次登记前已经成功发表的事实。
             ...(hasPublishedGzhArticle(oldItem) ? { gzhPublishedOnce: true } : {}),
+            ...(oldItem.gzhReceipt ? { gzhReceipt: null, workLinkNextAt: null } : {}),
             id: oldItem.id || newItem.id,
             createTime: oldItem.createTime || newItem.createTime,
             publishAttemptCount: attemptCount,
@@ -363,6 +364,14 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       list[index] = { ...previous, ...item };
       if (folder.name === "pushData" && hasPublishedGzhArticle(previous)) {
         list[index].gzhPublishedOnce = true;
+      }
+      if (folder.name === "pushData" && list[index].pt === "公众号") {
+        if (item.publishStatus === "publishing" && previous.gzhReceipt) {
+          Object.assign(list[index], { gzhReceipt: null, workLinkNextAt: null });
+        } else if (item.publishStatus === "abnormal" && canVerifyGzhSubmission(list[index])) {
+          // 不触发重发。使用和作品链接相同的定时队列，待后台记录出现后只补查回执。
+          list[index].workLinkNextAt = Number(list[index].lastPublishAt) + retryDelays(list[index])[0];
+        }
       }
       if (folder.name === "pushData" && item.publishStatus === "success" &&
           previous.publishStatus !== "success") {

@@ -26,6 +26,17 @@ function isPublishedWork(row) {
     row.publishMode !== "draft" && !row.publishToDraft && !row.draftUnverified;
 }
 
+// 只有已进入「发表记录」核验阶段的异常才能补查。不能通过同名作品把扫码超时、
+// 只保存草稿、用户取消或平台拒绝改成发表成功。兼容早期只有错误文案的单次发表。
+function canVerifyGzhSubmission(row) {
+  if (row?.pt !== "公众号" || row.textType !== "article" || row.publishStatus !== "abnormal" ||
+      row.publishMode !== "publish" || row.publishToDraft || row.draftUnverified) return false;
+  if (row.gzhReceipt?.startedAt > 0 && Array.isArray(row.gzhReceipt.previousUrls)) return true;
+  return Number(row.publishAttemptCount) === 1 && !row.publishWorkId && !row.publishWorkUrl &&
+    row.createTime > 0 && row.lastPublishAt >= row.createTime && row.lastPublishAt - row.createTime <= 10 * 60000 &&
+    String(row.lastPublishMessage || "").includes("未能在微信「近期发表」中唯一核实本次文章");
+}
+
 // 仅接受平台详情页，去除跟踪参数。编辑器、预览、草稿和管理入口不能用于复制或导出。
 function articleLink(pt, value) {
   if (!Object.prototype.hasOwnProperty.call(ARTICLE_ROUTES, pt) ||
@@ -61,6 +72,7 @@ function workUrlOf(row) {
 }
 
 function workLinkStatus(row) {
+  if (canVerifyGzhSubmission(row)) return "pending";
   if (!isPublishedWork(row)) return "";
   if (!supportsWorkLink(row)) return "unsupported";
   const status = row.textType === "article" ? row.workLinkStatus : row.videoLinkStatus;
@@ -131,6 +143,7 @@ function reviewLabel(row) {
 }
 
 module.exports = {
+  canVerifyGzhSubmission,
   articleLink, publicWorkUrl, isPublishedWork, supportsWorkLink, workUrlOf, workLinkStatus,
   workLinkFields, retryDelays, linkNextAt, initialWorkLink, reviewLabel,
 };
