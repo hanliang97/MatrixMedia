@@ -37,11 +37,14 @@ function setupEditor(scenario, mass) {
       '<em class="weui-desktop-mass__time">今天 ' + time + '</em>' +
       '<div class="weui-desktop-mass__status">已发表<span hidden>未开启群发通知</span></div>' +
       '<a class="weui-desktop-mass-appmsg__title" href="/s/' + id + '?from=home">' + name + '</a></div>');
-    if (scenario === "no-scan-stale") {
+    if (["no-scan-stale", "no-scan-timeout", "no-scan-late"].includes(scenario)) {
       // 首页一直显示已删除的同名旧文，只有隐藏窗口的发表记录能确认新文章。
       addRecord("OldLinkAbCDeFgHiJkLmNo");
       get(".weui-desktop-mass__status").innerText = "已删除";
       get(".weui-desktop-mass-appmsg__title").href = "#";
+      if (scenario === "no-scan-late" && sessionStorage.submit) {
+        setTimeout(() => addRecord("AbCdEfGhIjKlMnOpQrStUv"), 1800);
+      }
     } else if (scenario === "no-scan-republish") {
       addRecord("OldLinkAbCDeFgHiJkLmNo");
       if (sessionStorage.submit) setTimeout(() => addRecord("AbCdEfGhIjKlMnOpQrStUv"), 500);
@@ -275,7 +278,14 @@ async function check(browser, fixture, scenario, expected, mass = null) {
     await page.goto("https://mp.weixin.qq.com/cgi-bin/" + (fromHome ? "home" : "appmsg?action=edit"));
     // 本地模拟页面同步更新，缩短负例的超时等待。
     const wait = page.waitForFunction.bind(page);
-    page.waitForFunction = (fn, opts, ...args) => wait(fn, { ...opts, timeout: 1800 }, ...args);
+    let checkingAt;
+    page.waitForFunction = (fn, opts, ...args) => {
+      if (opts.signal) {
+        checkingAt = Date.now();
+        return wait(fn, opts, ...args);
+      }
+      return wait(fn, { ...opts, timeout: 1800 }, ...args);
+    };
     const draft = ["draft", "mismatch", "summary-mismatch", "auto", "cover-retry", "source-mismatch", "media"].includes(scenario);
     const summary = scenario === "auto" ? "   " : "自定义分享摘要 ABC";
     const skip = ["reminder", "after-confirm", "stuck-reminder", "notify-reminder"].includes(scenario);
@@ -288,21 +298,41 @@ async function check(browser, fixture, scenario, expected, mass = null) {
     } };
     const receipts = [];
     const original = collector.collectAccount;
-    let lookups = 0;
-    if (scenario === "no-scan-stale") task.partition = "persist:测试公众号";
+    let lookups = 0, hidden = 0, closed = 0, lookupSignal;
+    const win = { isDestroyed: () => false, hide: () => hidden++, close: () => closed++ };
+    const slow = ["no-scan-stale", "no-scan-timeout", "no-scan-late"].includes(scenario);
+    if (slow || scenario === "publish" || scenario === "no-scan-republish") task.partition = "persist:测试公众号";
+    if (scenario === "no-scan-late") task.closeWindowAfterPublish = false;
     collector.collectAccount = async options => {
       lookups++;
+      lookupSignal = options.signal;
       assert.equal(options.partition, task.partition);
       assert.ok(options.worksOnly && options.article);
+      if (scenario === "no-scan-timeout" || scenario === "no-scan-late") {
+        await new Promise(resolve => options.signal.addEventListener("abort", resolve, { once: true }));
+        throw new Error("停止读取发表记录");
+      }
       return { works: [{ title: task.data.title, timeText: "刚刚",
         url: "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv" }] };
     };
     try {
-      await publish(page, task, null, { reply: (_, result) => receipts.push(result) });
+      await publish(page, task, win, { reply: (_, result) => receipts.push(result) });
     } finally { collector.collectAccount = original; }
-    assert.equal(lookups, scenario === "no-scan-stale" ? 1 : 0);
+    assert.equal(lookups, slow ? 1 : 0, scenario);
+    assert.equal(hidden, Number(slow && task.closeWindowAfterPublish !== false), scenario);
+    assert.equal(closed, Number(task.closeWindowAfterPublish !== false), scenario);
+    if (slow) {
+      const elapsed = Date.now() - checkingAt;
+      assert.ok(lookupSignal.aborted);
+      assert.ok(elapsed < (scenario === "no-scan-timeout" ? 9500 : 4000), scenario + " 耗时 " + elapsed);
+      console.log(scenario, "核验耗时", elapsed, "ms");
+    }
     assert.equal(receipts.length, 1);
     const result = receipts[0];
+    if (scenario === "publish" || scenario === "no-scan-timeout") {
+      assert.ok(result.gzhReceipt.startedAt > 0, "保留补查凭据");
+      assert.ok(!result.publishVerified);
+    }
     assert.equal(resolvePublishCompletion(result).recordStatus, expected, scenario + " " + result.message);
     if (draft) assert.equal(result.draftVerified, expected === "draft");
     if (scenario === "auto") {
@@ -388,7 +418,8 @@ async function run() {
       ["continue-unexpected-notify", "abnormal", { followUp: "已开启群发通知" }],
       ["continue-unrelated", "abnormal", { followUp: "其他风险提示" }],
       ...["scan-return", "scan-fast-return", "scan-quick", "scan-qr", "no-scan-republish",
-        "no-scan-stale"].map(name => [name, "success", { on: true, toggles: 1, followUp: "未开启群发通知", continued: 1 }]),
+        "no-scan-stale", "no-scan-late"].map(name => [name, "success", { on: true, toggles: 1, followUp: "未开启群发通知", continued: 1 }]),
+      ["no-scan-timeout", "abnormal", { on: true, toggles: 1, followUp: "未开启群发通知", continued: 1 }],
       ...["scan-only", "scan-draft-only", "scan-old", "scan-hidden", "scan-timeout"].map(name =>
         [name, "abnormal", { on: true, toggles: 1, followUp: "未开启群发通知", continued: 1 }]),
     ]) await check(browser, fixture, scenario, expected, mass);

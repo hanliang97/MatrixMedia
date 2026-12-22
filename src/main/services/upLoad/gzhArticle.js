@@ -9,6 +9,8 @@ import maybeClosePublishWindow from "./closeWindow.js";
 const DOCUMENT_IMPORT_TIMEOUT = 3 * 60 * 1000;
 const DRAFT_SAVE_TIMEOUT = 60 * 1000;
 const VERIFICATION_TIMEOUT = 5 * 60 * 1000;
+const HOME_CHECK_MS = 1500;
+const RECEIPT_TIMEOUT_MS = 8000;
 
 function editorState(step, title, detail) {
   const visible = element => element && element.getClientRects().length &&
@@ -472,10 +474,10 @@ function submissionWindow(before, title, start) {
   return { startedAt: start, previousUrls };
 }
 
-async function waitForGzhRecords(page, timeout, title, previous) {
+async function waitForGzhRecords(page, timeout, title, previous, signal) {
   let list;
   try {
-    list = await page.waitForFunction(readGzhArticles, { polling: 300, timeout }, title, previous);
+    list = await page.waitForFunction(readGzhArticles, { polling: 300, timeout, signal }, title, previous);
     return await list.jsonValue();
   } catch (error) {
     if (error.name !== "TimeoutError") throw error;
@@ -485,35 +487,48 @@ async function waitForGzhRecords(page, timeout, title, previous) {
   }
 }
 
-// 首页可能一直显示旧列表。使用同一账号的隐藏窗口读取微信「发表记录」，不在原窗口重发或刷新。
-async function verifyGzhPublication(page, title, data, before, start, published) {
+// 首页和隐藏窗口共用一次核验时限，包括隐藏窗口加载和跳转「发表记录」的时间。
+async function verifyGzhPublication(page, title, data, before, start, published, window) {
   const receipt = submissionWindow(before, title, start);
   data.gzhReceipt = receipt;
-  const match = rows => rows && newGzhPublication(before, rows, title, start, Date.now());
-  if (!published) {
-    const rows = await waitForGzhRecords(page, 7000, title, receipt.previousUrls).catch(() => null);
-    const first = match(rows);
-    if (first) return first;
-  }
-  if (data.partition) {
-    try {
+  // 微信已明确提示发表成功时，链接由现有的作品补查队列获取。
+  if (published) return { published: true };
+
+  const controller = new AbortController();
+  const { signal } = controller;
+  let deadline, fallback;
+  const timeout = new Promise(resolve => {
+    deadline = setTimeout(() => resolve(null), RECEIPT_TIMEOUT_MS);
+  });
+  const confirm = rows => {
+    const result = rows && newGzhPublication(before, rows, title, start, Date.now());
+    if (!result) throw new Error("未匹配到本次发表记录");
+    return result;
+  };
+  try {
+    const home = waitForGzhRecords(page, RECEIPT_TIMEOUT_MS, title, receipt.previousUrls, signal).then(confirm);
+    const history = async () => {
+      // 给首页短暂的首屏加载时间。慢路径继续监听首页，任一处核实即可结束。
+      await new Promise(resolve => { fallback = setTimeout(resolve, HOME_CHECK_MS); });
+      if (signal.aborted) return;
+      if (data.closeWindowAfterPublish !== false && window && !window.isDestroyed()) window.hide();
       const { collectAccount } = require("../dataStats/collector.js");
       const snapshot = await collectAccount({ platform: "公众号", partition: data.partition,
-        worksOnly: true, article: true, timeoutMs: 15000 });
-      const confirmed = match(snapshot.works);
-      if (confirmed && (!published || confirmed.published)) return confirmed;
-    } catch (_) {
-      // 暂时无法读取独立列表时，保留微信的明确成功提示或继续等原窗口中的回执。
-    }
+        worksOnly: true, article: true, signal, timeoutMs: RECEIPT_TIMEOUT_MS });
+      return confirm(snapshot.works);
+    };
+    const checks = data.partition ? [home, history()] : [home];
+    const result = await Promise.race([Promise.any(checks).catch(() => null), timeout]);
+    if (result) return result;
+    throw new Error("微信发表记录暂未同步，正在等待核对作品链接，请勿重复发表");
+  } finally {
+    clearTimeout(fallback);
+    clearTimeout(deadline);
+    controller.abort();
   }
-  if (published) return { published: true };
-  const updated = await waitForGzhRecords(page, 15000, title, receipt.previousUrls).catch(() => null);
-  const result = match(updated);
-  if (result) return result;
-  throw new Error("微信发表记录暂未同步，正在等待核对作品链接，请勿重复发表");
 }
 
-async function publishArticle(page, title, data, detail, before) {
+async function publishArticle(page, title, data, detail, before, window) {
   const button = await waitStep(page, "publish-button", title, 30000, detail);
   const start = Date.now();
   data.gzhSubmitAttempted = true;
@@ -535,7 +550,7 @@ async function publishArticle(page, title, data, detail, before) {
     if (next.published || next.accepted || next.returned) {
       // 跳转本身不是回执。提示闪过时，至少要有可比对的发表前记录。
       if (next.returned && !before) throw new Error("已离开编辑器，缺少可核对的本次发表凭据");
-      const result = await verifyGzhPublication(page, title, data, before, start, next.published);
+      const result = await verifyGzhPublication(page, title, data, before, start, next.published, window);
       return { ...result, notifySkipped };
     }
     const label = await next.evaluate(element => element.matches(".weui-desktop-dialog,[role=dialog]")
@@ -612,7 +627,7 @@ export default async function publishGzhArticle(page, data, window, event) {
       });
     } else {
       stage = "发表公众号文章并核对结果";
-      const result = await publishArticle(page, title, data, detail, before);
+      const result = await publishArticle(page, title, data, detail, before, window);
       event.reply("puppeteerFile-done", {
         ...data,
         title,

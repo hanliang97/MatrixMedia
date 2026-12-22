@@ -34,9 +34,11 @@ function ensureSnifferPreloadPath() {
  * @param {string} opts.partition  例如 persist:123抖音
  * @param {string} opts.platform   平台中文名（ADAPTERS 键）
  * @param {number} [opts.timeoutMs] 单账号总超时
+ * @param {AbortSignal} [opts.signal] 调用方已取得回执或到达核验时限时关闭隐藏窗口
  * @returns {Promise<{overview, fansHistory, works, collectedAt}>}
  */
-async function collectAccount({ partition, platform, timeoutMs = 120000, worksOnly = false, recent = false, article = false }) {
+async function collectAccount({ partition, platform, timeoutMs = 120000, worksOnly = false, recent = false, article = false, signal }) {
+  signal?.throwIfAborted();
   const adapter = article
     ? require("./articleAdapters").articleAdapter(platform, require("../../config/ptConfig").default[platform])
     : ADAPTERS[platform];
@@ -59,6 +61,14 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
     webPreferences,
   });
 
+  const closeWindow = () => {
+    try {
+      if (!win.isDestroyed()) win.destroy();
+    } catch (_) {
+      /* ignore */
+    }
+  };
+  signal?.addEventListener("abort", closeWindow, { once: true });
   try {
     if (article) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     if (adapter.userAgent) win.webContents.setUserAgent(adapter.userAgent);
@@ -96,6 +106,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
     }
 
     await sleep(adapter.settleMs || 5000); // 等平台 SDK 初始化
+    signal?.throwIfAborted();
 
     // 注入嗅探到的签名（页面脚本里以 window.__mmSig3 使用）
     if (adapter.capturePattern) {
@@ -131,11 +142,8 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
       collectedAt: Date.now(),
     };
   } finally {
-    try {
-      win.destroy();
-    } catch (_) {
-      /* ignore */
-    }
+    signal?.removeEventListener("abort", closeWindow);
+    closeWindow();
   }
 }
 
