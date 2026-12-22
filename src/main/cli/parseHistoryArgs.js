@@ -6,7 +6,7 @@ import {
 } from "../../shared/publishPlatforms.js";
 
 // 平台别名与可筛选平台列表复用发布侧的单一来源，避免新增平台（如小红书）时这里漏改（#49）
-const ARTICLE_ALIASES = { zhihu: "知乎", juejin: "掘金" };
+const ARTICLE_ALIASES = { zhihu: "知乎", juejin: "掘金", gzh: "公众号", 微信公众号: "公众号" };
 const CANONICAL = [...VIDEO_PUBLISH_CANONICAL, ...Object.values(ARTICLE_ALIASES)];
 const STATUS_ALIASES = {
   success: "success",
@@ -212,7 +212,7 @@ export function historyHelpText() {
 数据来源：<Documents>/MatrixMedia/data/pushData/YYYY-MM-DD.json。
 
 选项:
-  -p, --platform <id>   仅列某个平台：dy|抖音、tt|头条、ks|快手、blbl|哔哩哔哩、bjh|百家号、sph|视频号、xhs|小红书、fqsp|番茄视频、zhihu|知乎、juejin|掘金
+  -p, --platform <id>   仅列某个平台：dy|抖音、tt|头条、ks|快手、blbl|哔哩哔哩、bjh|百家号、sph|视频号、xhs|小红书、fqsp|番茄视频、zhihu|知乎、juejin|掘金、gzh|公众号
       --phone <id>      仅列某个手机号
   -s, --status <s>      仅列某个状态：success|failed|publishing|scheduled|native_scheduled|expired|
                           draft|draft_unverified|drafting|abnormal|skipped|login_required

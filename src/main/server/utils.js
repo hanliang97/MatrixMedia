@@ -5,6 +5,8 @@ const http = require("http");
 const moment = require("moment"); // 引入日期处理库
 const { initialWorkLink, linkNextAt } = require("../../shared/publishedWorkLink.js");
 const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
+const { recordGzhStatement, recordGzhMassNotify } = require("../../shared/gzhStatement.js");
+const { hasPublishedGzhArticle } = require("../../shared/gzhPublishHint.js");
 const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
@@ -120,6 +122,8 @@ function isSamePushDataRecord(existingItem, newItem) {
       recordValue(existingItem.content) === recordValue(newItem.content) &&
       recordValue(existingItem.coverPath) === recordValue(newItem.coverPath) &&
       recordZhihuStatement(existingItem) === recordZhihuStatement(newItem) &&
+      recordGzhStatement(existingItem) === recordGzhStatement(newItem) &&
+      recordGzhMassNotify(existingItem) === recordGzhMassNotify(newItem) &&
       recordValue(existingItem.category) === recordValue(newItem.category) &&
       articleTagsValue(existingItem) === articleTagsValue(newItem) &&
       recordValue(existingItem.summary) === recordValue(newItem.summary)
@@ -321,6 +325,8 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
             // 能覆盖旧值（含显式空值），与文档「重跑干跑即可刷新登记」一致。
             ...oldItem,
             ...newItem,
+            // 重发复用同一行时，保留这次登记前已经成功发表的事实。
+            ...(hasPublishedGzhArticle(oldItem) ? { gzhPublishedOnce: true } : {}),
             id: oldItem.id || newItem.id,
             createTime: oldItem.createTime || newItem.createTime,
             publishAttemptCount: attemptCount,
@@ -355,6 +361,9 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       }
       const previous = list[index];
       list[index] = { ...previous, ...item };
+      if (folder.name === "pushData" && hasPublishedGzhArticle(previous)) {
+        list[index].gzhPublishedOnce = true;
+      }
       if (folder.name === "pushData" && item.publishStatus === "success" &&
           previous.publishStatus !== "success") {
         Object.assign(list[index], initialWorkLink(list[index], item, previous));

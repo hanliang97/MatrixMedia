@@ -7,6 +7,7 @@ const {
 
 const ARTICLE_RETRY_MS = [...RETRY_MS, 1800000, 3600000, 7200000, 21600000, 86400000];
 const ARTICLE_ROUTES = {
+  公众号: /^https:\/\/mp\.weixin\.qq\.com\/s\/([A-Za-z0-9_-]{22})\/?$/,
   知乎: /^https:\/\/zhuanlan\.zhihu\.com\/p\/(\d+)\/?$/,
   掘金: /^https:\/\/juejin\.cn\/post\/(\d+)\/?$/,
   头条: /^https:\/\/www\.toutiao\.com\/(?:item\/|article\/|a)(\d+)\/?$/,

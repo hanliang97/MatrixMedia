@@ -75,6 +75,7 @@ function parseFlags(argv) {
       if (error) throw new Error(error);
     }
     else if (a === "--confirm-public") out.confirmPublic = true;
+    else if (a === "--confirm-draft") out.confirmDraft = true;
     else if (a === "--video") out.video = argv[++i];
     else if (a === "--phone") out.phone = argv[++i];
     else if (a === "--show") out.show = true;
@@ -103,6 +104,8 @@ function usage() {
   -p tt --article <路径>    用测试文档验证头条文章自动保存，仅存草稿
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
   --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
+  -p gzh                  检查公众号登录状态，--yes 不会上传文档
+  --confirm-draft         仅公众号，使用合成 Word 和封面保存并核验一份草稿，需 --phone
   --platforms, -p <列表>   平台别名，逗号分隔（默认 dy,blbl,sph,xhs；可用 dy/blbl/sph/xhs/ks/bjh/tt）
   --app-mode <dev|installed> 运行模式：dev=本地构建产物（默认，免打包），installed=已安装的 App
   --app <路径>             指定应用可执行文件（等价于 --app-mode installed）
@@ -209,7 +212,10 @@ async function main() {
   }
 
   const zhihu = ["zhihu", "知乎"].includes(flags.platforms);
-  const codes = zhihu ? [] : resolvePlatformCodes(flags.platforms);
+  const gzh = ["gzh", "公众号", "微信公众号"].includes(flags.platforms);
+  if (!gzh && flags.confirmDraft) throw new Error("--confirm-draft 仅限 -p gzh");
+  const articleOnly = zhihu || gzh;
+  const codes = articleOnly ? [] : resolvePlatformCodes(flags.platforms);
   const article = flags.article && codes.length === 1 && codes[0] === "tt" ? path.resolve(flags.article) : "";
   if (!zhihu && (flags.confirmPublic || flags.cover || flags.zhihuStatement || (flags.article && !article))) {
     throw new Error("头条仅支持 -p tt --article 测试草稿，其他文章参数仅限 -p zhihu");
@@ -217,8 +223,8 @@ async function main() {
   if (article && flags.video) throw new Error("头条文章测试不能同时传入 --video");
   if (article && !fs.statSync(article).isFile()) throw new Error("--article 需要测试文档路径");
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
-  const ffmpegPath = zhihu || article ? "" : detectFfmpeg();
-  const managePages = zhihu ? {} : await loadPlatformManagePages();
+  const ffmpegPath = articleOnly || article ? "" : detectFfmpeg();
+  const managePages = articleOnly ? {} : await loadPlatformManagePages();
 
   // 命令形态：
   //   dev       → <node_modules>/electron . cli <子命令>（基于 dist 构建产物，免打包）
@@ -274,6 +280,7 @@ async function main() {
   });
 
   if (zhihu) return require("./lib/zhihuArticle")(flags, buildCommand);
+  if (gzh) return require("./lib/gzhArticle")(flags, buildCommand);
 
   // 预检：App 版本 + 各平台登录态（accounts --json 只读）
   let appVersion = "";

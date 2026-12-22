@@ -5,7 +5,7 @@
  *
  * 背景（#128）：CSV 只输出 publishStatus，两条记录都是 success 时
  * 无法区分「已发布（审核中/待平台确认）」与「成功」；列表却会按
- * reviewStatus 区分（知乎「审核中」、其他平台 success+pending →「已发布」）。
+ * reviewStatus 区分（知乎和公众号「审核中」、其他平台 success+pending →「已发布」）。
  * 为避免两边各写一套判断再次跑偏，这里抽出唯一函数，GUI 与 CSV 都调用。
  */
 
@@ -25,7 +25,7 @@ export function publishStatusText(status, reviewStatus, pt, linkStatus) {
     if (linkStatus === "deleted") return "已删除";
     if (linkStatus === "rejected" || reviewStatus === "rejected") return "审核未通过";
     if (linkStatus === "reviewing") return "审核中";
-    if (reviewStatus === "pending") return pt === "知乎" ? "审核中" : "已发布";
+    if (reviewStatus === "pending") return ["知乎", "公众号"].includes(pt) ? "审核中" : "已发布";
     return "成功";
   }
   if (status === "fail" || status === "failed") return "失败";

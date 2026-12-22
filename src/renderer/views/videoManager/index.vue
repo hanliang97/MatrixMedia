@@ -10,7 +10,7 @@
         <el-radio-button label="article">文章管理</el-radio-button>
       </el-radio-group>
       <p class="page-desc">
-        {{ managementKind === "article" ? "发布知乎、头条、百家号或掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
+        {{ managementKind === "article" ? "发布公众号、知乎、头条、百家号或掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
       </p>
     </div>
 
@@ -267,6 +267,7 @@ import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
 import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
+import { recordGzhStatement, recordGzhMassNotify } from "../../../shared/gzhStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   accountDisplayLabel,
@@ -718,8 +719,8 @@ export default {
     publishStatusText,
     isPublishFailed(row) {
       if (!row) return false;
-      // 知乎提交结果不明时禁止自动勾选重发，需先人工核对作品。
-      if (row.pt === "知乎" && row.publishStatus === "abnormal") return false;
+      // 知乎、公众号提交结果不明时禁止自动勾选重发，需先人工核对作品。
+      if (["知乎", "公众号"].includes(row.pt) && ["abnormal", "draft_unverified"].includes(row.publishStatus)) return false;
       if (
         ["fail", "failed", "expired", "abnormal", "login_required"].includes(
           String(row.publishStatus || "")
@@ -990,6 +991,8 @@ export default {
         this.getArticleField(row, "articleFilePath"),
         this.getArticleField(row, "coverPath"),
         recordZhihuStatement(row),
+        recordGzhStatement(row),
+        recordGzhMassNotify(row),
         this.getArticleField(row, "category"),
         this.getArticleTags(row),
         this.getArticleField(row, "summary"),
@@ -1190,7 +1193,7 @@ export default {
             : row.publishFailCount + 1,
           publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
           ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-          publishStatus: donePayload.pt === "知乎" && donePayload.loginRequired ? "login_required" : success
+          publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
             ? isDraftMode
               ? "draft"
               : "success"
@@ -1215,8 +1218,8 @@ export default {
           lastPublishAt: Date.now(),
         },
       });
-      if (!success && donePayload.pt === "知乎" && donePayload.textType === "article") {
-        this.$notify({ title: "知乎文章未发布", message: donePayload.message, type: "warning", duration: 0 });
+      if (!success && ["知乎", "公众号"].includes(donePayload.pt) && donePayload.textType === "article") {
+        this.$notify({ title: donePayload.pt + (isDraftMode ? "草稿未保存" : "文章未发布"), message: donePayload.message, type: "warning", duration: 0 });
       }
       if (!success && donePayload.pt === "头条" && donePayload.textType === "article") {
         this.$notify({
