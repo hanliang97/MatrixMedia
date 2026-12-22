@@ -42,4 +42,19 @@ const plain = buildDraftPublishArgs({
 });
 assert.equal(plain.includes("--address"), false);
 
+// 头条文章仍用指定账号存草稿，不透传视频的位置、标签或窗口选项。
+const article = parseFlags(["-p", "tt", "--article", "./test.docx", "--phone", "同组-乙"]);
+assert.deepStrictEqual(buildDraftPublishArgs({
+  code: article.platforms,
+  article: article.article,
+  marker: "MM-E2E-test-tt",
+  phone: article.phone,
+  spec: CASES.tt,
+  address: flags.address,
+  show: true,
+}), [
+  "publish-article", "-p", "tt", "--file", "./test.docx",
+  "-t", "MM-E2E-test-tt", "--phone", "同组-乙", "--draft",
+]);
+
 console.log("test-e2e-location-args: all assertions passed");

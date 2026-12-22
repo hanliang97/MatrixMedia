@@ -29,6 +29,10 @@ async function run() {
     { title: '改标题后旧回执重绘', save: 'stale', rename: true, timeout: true, ok: false },
     { title: '存草稿未收到新回执', save: 'stale', rename: true, draft: true, timeout: true, ok: true },
     { title: '同标题草稿已保存', save: 'immediate', draft: true, ok: true },
+    { title: '云端保存失败页脚仍在保存中', save: 'cloud', saveFailed: true, draft: true, ok: false },
+    { title: '云端失败不能点击预览', save: 'cloud', saveFailed: true, ok: false },
+    { title: '无关失败不拦截当前草稿', save: 'unrelated', draft: true, ok: true },
+    { title: '保存失败浮层不在页脚', save: 'toast', saveFailed: true, ok: false },
     { title: '保存后正文丢失', save: 'empty', ok: false },
     { title: '作品声明异步勾选', statement: 'check', ok: true },
     { title: '作品声明异步取消', statement: 'uncheck', ok: true },
@@ -89,6 +93,16 @@ async function run() {
             body.innerHTML = '<p>测试正文</p>';
             document.querySelector('#picker').hidden = true;
             footer.textContent = '草稿已保存';
+            if (save === 'cloud' || save === 'unrelated' || save === 'toast') {
+              footer.textContent = '草稿保存中...';
+              if (save === 'toast') {
+                const toast = document.createElement('div');
+                toast.className = 'byte-message-content';
+                toast.innerHTML = '<span>保存失败</span>';
+                document.body.append(toast);
+              }
+              if (save === 'unrelated') setTimeout(() => { footer.textContent = '草稿已保存'; }, 260);
+            }
             if (save === 'empty') {
               footer.textContent = '保存中';
               setTimeout(() => { body.innerHTML = ''; footer.textContent = '草稿已保存'; }, 300);
@@ -97,8 +111,27 @@ async function run() {
         }, { title, save, rename, saveFailed });
         // 缩短夹具的保存等待，避免负例每次耗时一分钟。
         const wait = page.waitForFunction.bind(page);
-        page.waitForFunction = (fn, opts, ...args) =>
-          wait(fn, opts.timeout === 60000 ? { ...opts, timeout: 1500 } : opts, ...args);
+        page.waitForFunction = (fn, opts, ...args) => {
+          if (opts.timeout !== 60000) return wait(fn, opts, ...args);
+          if (save === 'cloud' || save === 'unrelated') {
+            // 模拟头条自动保存的 HTTP 200 业务错误，全程不联网。
+            const reject = (name, stage = '0', domain = 'mp.toutiao.com') => page.emit('response', {
+              url: () => 'https://' + domain + '/mp/agw/article/publish',
+              request: () => ({
+                method: () => 'POST', frame: () => page.mainFrame(),
+                postData: () => new URLSearchParams({ title: name, save: stage }).toString(),
+              }),
+              json: async () => ({ code: 7050, err_no: 7050, message: '保存失败', data: { pgc_id: 0 } }),
+            });
+            setTimeout(() => {
+              if (save === 'cloud') return reject(title);
+              reject('旧标题');
+              reject(title, '1');
+              reject(title, '0', 'example.org');
+            }, 50);
+          }
+          return wait(fn, { ...opts, timeout: 1500 }, ...args);
+        };
       }
       if (statement) {
         await page.evaluate(mode => {
@@ -178,7 +211,9 @@ async function run() {
         data.articleOptions = { coverMode: 'auto', covers: [], statements, syncMicro: Boolean(syncMicro) };
         await page.evaluate(() => { document.querySelector('#saveState').className = 'footer-draft-save'; });
       }
+      const listeners = page.listenerCount('response');
       await publish(page, {data, publishToDraft: !!draft}, null, {reply: (_, value) => { receipt=value; }});
+      assert.equal(page.listenerCount('response'), listeners, '任务结束必须释放云端草稿监听');
       assert.equal(receipt.status, ok, `${title}: ${receipt.message}`);
       if (statement === 'exclusive') {
         assert.match(receipt.message, /头条作品声明最多选择一项/);
@@ -200,13 +235,17 @@ async function run() {
         const clicks = await page.evaluate(() => window.syncMicroClicks);
         assert.deepEqual(clicks, syncMicro === 'available' ? ['发布得更多收益'] : [], title);
       }
-      if (draft) {
+      if (save === 'cloud') {
+        assert.equal(receipt.noRetry, true);
+        assert.equal(resolvePublishCompletion(receipt).exitCode, 3);
+        assert.match(receipt.message, /云端草稿保存失败.*7050.*未提交发布/);
+      } else if (draft) {
         assert.equal(receipt.draftVerified, !timeout);
         assert.equal(receipt.outcome, timeout ? 'draft_unverified' : 'draft_saved');
         assert.equal(resolvePublishCompletion(receipt).exitCode, timeout ? 4 : 0);
       }
       if (!existing) assert.equal(receipt.title, title);
-      if (!ok) assert.match(receipt.message, existing ? /避免覆盖草稿/ : saveFailed ? /Word 已导入.*保存失败/ :
+      if (!ok) assert.match(receipt.message, existing ? /避免覆盖草稿/ : saveFailed ? /保存失败/ :
         timeout ? /未能确认本次草稿已保存/ : save === 'empty' ? /正文为空/ :
         statement === 'disabled' ? /「取材网络」.*不可操作/ :
         statement === 'ignored' ? /等待「取材网络」勾选超时/ : /超过 30 字/);

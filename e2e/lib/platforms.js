@@ -73,14 +73,21 @@ function resolvePlatformCodes(input) {
   return list.map((c) => ALIASES[c]);
 }
 
-function buildDraftPublishArgs({ code, video, marker, phone, spec, address = "", show = false }) {
+function buildDraftPublishArgs({ code, video, article, marker, phone, spec, address = "", show = false }) {
+  const phoneArgs = phone ? ["--phone", String(phone)] : [];
+  if (article) {
+    return [
+      "publish-article", "-p", code, "--file", article, "-t", marker,
+      ...phoneArgs, "--draft",
+    ];
+  }
   return [
     "publish", "-p", code, "-f", video, "-t", `${marker} 标题`,
     "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
     ...(spec.tags ? ["--tags", spec.tags] : []),
     ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
     ...(address ? ["--address", address] : []),
-    ...(phone ? ["--phone", String(phone)] : []),
+    ...phoneArgs,
     ...(show ? ["--show"] : []), "--draft",
   ];
 }

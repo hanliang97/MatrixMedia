@@ -196,6 +196,11 @@
       "description": "验证视频管理「获取状态」命中后回写 publishStatus（#71）："
     },
     {
+      "name": "comments-args-missing-value",
+      "file": "scripts/test-comments-args-missing-value.js",
+      "description": "comments 系列命令漏填参数值回归（#163）：带值选项后跟 --json 等选项时报缺值而非吞标志，--wait 非负整数契约"
+    },
+    {
       "name": "history-args",
       "file": "scripts/test-history-args.js",
       "description": "验证 `cli history` 参数解析的输入契约（#41）："
@@ -213,6 +218,11 @@
       "name": "history-login-summary",
       "file": "scripts/test-history-login-summary.js",
       "description": "cli history 汇总行漏算「需重新登录」回归（#157）：login_required 必须计入 extra 汇总"
+    },
+    {
+      "name": "history-failed-dates",
+      "file": "scripts/test-history-failed-dates.js",
+      "description": "history 读取失败日期不再静默跳过回归（#180）：损坏日期文件在 stderr 列出提示，正常记录不受影响"
     },
     {
       "name": "history-days-window",
@@ -498,6 +508,11 @@
       "name": "work-item-title",
       "file": "scripts/test-work-item-title.js",
       "description": "抖音作品入库保留短标题回归（#114）：mergeWorks 新入库/更新同步 itemTitle，按短标题查询精确命中不拿「第二集」数据"
+    },
+    {
+      "name": "batch-file-resolve",
+      "file": "scripts/test-batch-file-resolve.js",
+      "description": "目录批量发布文件名解析回归（#188）：主干索引只收视频文件，跳过目录/封面，同名多视频字典序确定性，大小写扩展名；反证旧语义误解析到封面/目录"
     },
     {
       "name": "work-publish-time",

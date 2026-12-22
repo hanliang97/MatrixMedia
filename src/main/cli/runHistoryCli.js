@@ -94,6 +94,14 @@ function truncate(s, maxWidth) {
   return out;
 }
 
+/** 读取失败的日期文件不再静默跳过（#180）：末尾（stderr）提示用户哪些日期丢了 */
+function printFailedDatesNotice(failedDates) {
+  if (!failedDates || !failedDates.length) return;
+  console.error(
+    "以下日期的记录读取失败，数据可能不完整：" + failedDates.join("、")
+  );
+}
+
 export function runHistoryCli(options) {
   const dir = getPushDataDir();
   reconcileStalePushData({
@@ -123,11 +131,13 @@ export function runHistoryCli(options) {
 
   const rows = [];
   const sourceRows = new Map();
+  const failedDates = [];
   for (const f of targetFiles) {
     let list;
     try {
       list = JSON.parse(fs.readFileSync(path.join(dir, f.file), "utf-8"));
     } catch {
+      failedDates.push(f.date);
       continue;
     }
     if (!Array.isArray(list)) continue;
@@ -192,16 +202,19 @@ export function runHistoryCli(options) {
     }
     console.log(options.json ? JSON.stringify({ filePath: target, recordCount }) :
       `已导出 ${recordCount} 条发布记录到 ${target}`);
+    printFailedDatesNotice(failedDates);
     return 0;
   }
 
   if (options.json) {
     console.log(JSON.stringify(limited, null, 2));
+    printFailedDatesNotice(failedDates);
     return 0;
   }
 
   if (limited.length === 0) {
     console.log("（无匹配记录）数据目录：" + dir);
+    printFailedDatesNotice(failedDates);
     return 0;
   }
 
@@ -248,5 +261,6 @@ export function runHistoryCli(options) {
   console.log(
     `\n共 ${rows.length} 条记录，显示前 ${limited.length}：成功 ${okN} / 失败 ${failN} / 发布中 ${pubN} / 等待定时 ${scheduledN} / 任务过期 ${expiredN}${extra}`
   );
+  printFailedDatesNotice(failedDates);
   return 0;
 }

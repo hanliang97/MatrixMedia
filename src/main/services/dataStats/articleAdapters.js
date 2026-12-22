@@ -86,7 +86,7 @@ const READ_BAIJIAHAO = String.raw`
     for (const item of list) {
       const url = String(item.url || "");
       if (!["news","article","graphic"].includes(item.type) &&
-          (item.type || !/^https:\/\/baijiahao\.baidu\.com\/s\?/.test(url))) continue;
+          (item.type || !/^https?:\/\/baijiahao\.baidu\.com\/s\?/.test(url))) continue;
       const status = [item.status_name,item.status_desc,item.status_text,item.status].join(" ");
       if (/草稿|定时发布|待发布/.test(status)) continue;
       works.push({

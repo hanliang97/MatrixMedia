@@ -69,7 +69,10 @@ function parseFlags(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--platforms" || a === "-p") out.platforms = argv[++i];
-    else if (a === "--article") out.article = argv[++i];
+    else if (a === "--article") {
+      out.article = argv[++i];
+      if (!out.article || out.article.startsWith("-")) throw new Error("--article 需要测试文档路径");
+    }
     else if (a === "--cover") out.cover = argv[++i];
     else if (a === "--zhihu-statement") {
       if (out.zhihuStatement !== undefined) throw new Error("知乎创作声明最多指定一次");
@@ -117,6 +120,7 @@ function usage() {
 
 选项:
   -p zhihu                单独验证知乎登录，--yes 不会公开发文
+  -p tt --article <路径>    用测试文档验证头条文章自动保存，仅存草稿
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
   --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
   --platforms, -p <列表>   平台别名，逗号分隔（默认 dy,blbl,sph,xhs；可用 dy/blbl/sph/xhs/ks/bjh/tt）
@@ -226,10 +230,15 @@ async function main() {
   }
 
   const zhihu = ["zhihu", "知乎"].includes(flags.platforms);
-  if (!zhihu && (flags.confirmPublic || flags.article || flags.cover || flags.zhihuStatement)) throw new Error("文章参数仅限 -p zhihu");
   const codes = zhihu ? [] : resolvePlatformCodes(flags.platforms);
+  const article = flags.article && codes.length === 1 && codes[0] === "tt" ? path.resolve(flags.article) : "";
+  if (!zhihu && (flags.confirmPublic || flags.cover || flags.zhihuStatement || (flags.article && !article))) {
+    throw new Error("头条仅支持 -p tt --article 测试草稿，其他文章参数仅限 -p zhihu");
+  }
+  if (article && flags.video) throw new Error("头条文章测试不能同时传入 --video");
+  if (article && !fs.statSync(article).isFile()) throw new Error("--article 需要测试文档路径");
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
-  const ffmpegPath = zhihu ? "" : detectFfmpeg();
+  const ffmpegPath = zhihu || article ? "" : detectFfmpeg();
   const managePages = zhihu ? {} : await loadPlatformManagePages();
 
   // 命令形态：
@@ -301,9 +310,11 @@ async function main() {
     console.log(`App 版本: ${appVersion || "未知"}`);
   }
 
-  // 测试视频
+  // 文章草稿不生成视频，也不走视频发布入口。
   let video = flags.video;
-  if (video) {
+  if (article) {
+    console.log(`测试文档: ${article}\n`);
+  } else if (video) {
     if (!fs.existsSync(video)) throw new Error(`--video 文件不存在: ${video}`);
   } else {
     video = ensureVideo({
@@ -312,7 +323,7 @@ async function main() {
       force: flags.refreshFixture,
     });
   }
-  console.log(`测试视频: ${video}\n`);
+  if (video) console.log(`测试视频: ${video}\n`);
 
   const runId = new Date()
     .toISOString()
@@ -356,6 +367,7 @@ async function main() {
     const cliArgs = buildDraftPublishArgs({
       code,
       video,
+      article,
       marker,
       phone: phoneForRun,
       spec,
@@ -442,7 +454,7 @@ async function main() {
       appBin,
       appVersion,
       video,
-      address: flags.address,
+      ...(article ? { article } : { address: flags.address }),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
     },
