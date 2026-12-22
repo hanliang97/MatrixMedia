@@ -236,30 +236,29 @@ async function focusEditorEnd(page) {
 }
 
 async function clearEditorBody(page) {
-  const ok = await page.evaluate(function () {
-    var ui = window.$EDITORUI_V2 || {};
-    var keys = Object.keys(ui);
-    var ed = null;
-    for (var i = 0; i < keys.length; i++) {
-      if (ui[keys[i]] && ui[keys[i]].editor) {
-        ed = ui[keys[i]].editor;
-        break;
+  // 百家号可能在编辑器出现后异步恢复上一次的内容，连续回读为空才继续。
+  let empty = 0;
+  for (let i = 0; i < 10; i++) {
+    const cleared = await page.evaluate(function () {
+      const body = document.querySelector("iframe#ueditor_0")?.contentDocument?.body;
+      if (!body) return false;
+      if (!body.textContent.replace(/[\s\u200B\uFEFF]/g, "") &&
+          !body.querySelector("img, video, audio, iframe, table, hr, embed")) return true;
+      const editor = Object.values(window.$EDITORUI_V2 || {}).map(ui => ui?.editor)
+        .find(ed => ed?.body === body && typeof ed.setContent === "function");
+      if (editor) {
+        editor.setContent("");
+      } else {
+        body.innerHTML = "<p><br></p>";
+        body.dispatchEvent(new Event("input", { bubbles: true }));
       }
-    }
-    if (ed && typeof ed.setContent === "function") {
-      ed.setContent("");
-      return true;
-    }
-    var iframe = document.querySelector("iframe#ueditor_0");
-    var body = iframe && iframe.contentDocument && iframe.contentDocument.body;
-    if (!body) return false;
-    body.innerHTML = "<p><br></p>";
-    return true;
-  });
-  if (!ok) {
-    throw new Error("未找到百家号正文编辑器实例");
+      return false;
+    });
+    empty = cleared ? empty + 1 : 0;
+    if (empty >= 3) return;
+    await page.waitForTimeout(200);
   }
-  await page.waitForTimeout(200);
+  throw new Error("百家号初始正文未清空，已停止写入");
 }
 
 async function appendTextBlock(page, text) {
@@ -456,7 +455,10 @@ async function insertInlineImage(page, imagePath) {
   throw new Error(`插图确认后未在正文检测到图片节点: ${imagePath}`);
 }
 
-async function importDocumentToBody(page, filePath) {
+export async function importDocumentToBody(page, filePath) {
+  const hasTitle = await page.$eval(TITLE_EDITOR_SELECTOR, el => Boolean(el.textContent.trim()));
+  if (hasTitle) await fillBjhArticleTitle(page, "");
+  await clearEditorBody(page);
   await clickCenterBySelector(page, INSERT_DRAWER_SELECTOR, "百家号工具栏「插入」入口");
   await page.waitForTimeout(400);
 
@@ -495,6 +497,11 @@ async function importDocumentToBody(page, filePath) {
   if (!docInput) {
     throw new Error("未找到导入文档文件选择框");
   }
+  // 打开菜单期间也可能恢复旧草稿。上传前再确认，避免把旧正文误判为导入成功。
+  const before = await readEditorState(page);
+  if (!before.ready || before.text.replace(/[\u200B\uFEFF]/g, "") || before.imgCount) {
+    throw new Error("导入前检测到正文未清空，已停止导入");
+  }
   await docInput.uploadFile(path.resolve(filePath));
 
   const deadline = Date.now() + 45000;
@@ -532,7 +539,7 @@ async function importDocumentToBody(page, filePath) {
     }
 
     const edState = await readEditorState(page);
-    const hasContent = edState.text.length > 0 || edState.imgCount > 0;
+    const hasContent = edState.text.replace(/[\s\u200B\uFEFF]/g, "").length > 0 || edState.imgCount > 0;
     const imgsReady = edState.images.every(function (img) {
       return !img.isPending;
     });
@@ -609,14 +616,34 @@ async function openCoverUpload(page, triple = false) {
       radio.click();
       return false;
     }
-    return Array.from(cover.querySelectorAll("div, span, button")).find(function (el) {
-      return !el.childElementCount && el.textContent.trim() === "选择封面" && el.offsetWidth > 0;
-    });
-  }, { timeout: 15000 }, triple).catch(function (error) {
-    if (error.name === "TimeoutError") throw new Error("未找到百家号「选择封面」入口");
+    const visible = el => el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility !== "hidden";
+    if (Array.from(cover.querySelectorAll(".cheetah-spin-spinning")).some(visible)) return false;
+    return Array.from(cover.querySelectorAll("div, span, button")).find(el =>
+      !el.childElementCount && el.textContent.trim() === "选择封面" && visible(el)) ||
+      Array.from(cover.querySelectorAll('img[class*="-coverImg"], [class*="-coverWrapper"] img')).find(visible);
+  }, { timeout: 15000, polling: 200 }, triple).catch(function (error) {
+    if (error.name === "TimeoutError") throw new Error("未找到百家号封面选择入口或已有封面预览");
     throw error;
   });
-  await choose.asElement().click();
+  const previousCovers = await page.$$eval("#bjhNewsCover img", images =>
+    images.filter(img => img.offsetWidth && img.offsetHeight).map(img => img.src));
+  // 已有封面时「选择封面」会消失。悬停显示「编辑 / 更换」，编辑只裁剪旧图。
+  const entry = choose.asElement();
+  if (await entry.evaluate(el => el.tagName === "IMG")) {
+    await entry.hover();
+    const replace = await page.waitForFunction(img => {
+      const wrapper = img.closest('[class*="-coverWrapper"]') || img.parentElement;
+      return Array.from(wrapper.querySelectorAll("button")).find(btn =>
+        btn.offsetWidth && btn.offsetHeight && !btn.disabled && getComputedStyle(btn).visibility !== "hidden" &&
+        (btn.getAttribute("aria-label") === "更换封面" || /^更换(封面)?$/.test(btn.textContent.trim())));
+    }, { timeout: 5000 }, entry).catch(error => {
+      if (error.name === "TimeoutError") throw new Error("已有封面，但未找到百家号「更换封面」按钮");
+      throw error;
+    });
+    await replace.asElement().click();
+  } else {
+    await entry.click();
+  }
 
   // 有正文图时避开裁剪区的另一个 input，纯文字文章则显示「点击本地上传」。
   const input = await page.waitForFunction(function (selector) {
@@ -632,7 +659,7 @@ async function openCoverUpload(page, triple = false) {
     if (error.name === "TimeoutError") throw new Error("封面弹窗未出现或未找到「正文/本地上传」控件");
     throw error;
   });
-  return input.asElement();
+  return { input: input.asElement(), previousCovers };
 }
 
 // selectedItem 只表示正在裁剪的图片。实际勾选顺序取自右上角的蓝色编号。
@@ -669,7 +696,7 @@ function checkThreeCovers(selector, expected, requested, confirm) {
 
 // 三图在同一弹窗内按顺序逐张上传，排除预选正文图片，避免异步上传打乱顺序。
 export async function uploadThreeCovers(page, covers) {
-  await openCoverUpload(page, true);
+  const { previousCovers } = await openCoverUpload(page, true);
   const selected = [];
   let step = '';
   try {
@@ -720,9 +747,12 @@ export async function uploadThreeCovers(page, covers) {
         const state = await page.evaluate(checkThreeCovers, COVER_PANEL, selected, [], true);
         confirmed = Boolean(state.ready);
         if (confirmed) step = '等待三张封面回显';
-      } else if (confirmed && await page.evaluate(selector => !document.querySelector(selector)?.offsetWidth &&
-        Array.from(document.querySelectorAll('#bjhNewsCover img')).filter(img => img.offsetWidth && img.complete && img.naturalWidth).length === 3,
-      COVER_PANEL)) return;
+      } else if (confirmed && await page.evaluate((selector, previous) => {
+        if (document.querySelector(selector)?.offsetWidth) return false;
+        const images = Array.from(document.querySelectorAll('#bjhNewsCover img')).filter(img => img.offsetWidth);
+        return images.length === 3 && images.every(img => img.complete && img.naturalWidth) &&
+          images.some((img, index) => img.src !== previous[index]);
+      }, COVER_PANEL, previousCovers)) return;
       await page.waitForTimeout(250);
     }
     throw new Error('超时');
@@ -732,7 +762,7 @@ export async function uploadThreeCovers(page, covers) {
 }
 
 export async function uploadArticleCover(page, coverPath) {
-  const input = await openCoverUpload(page);
+  const { input, previousCovers } = await openCoverUpload(page);
   // 打开时正文图可能已被选中，「确定 (1)」此时就可点。必须等本次上传的缩略图出现。
   const originalImages = await input.evaluate(function (el) {
     const panel = el.closest('[role="tabpanel"]');
@@ -758,7 +788,7 @@ export async function uploadArticleCover(page, coverPath) {
       throw new Error(`文章封面上传失败：${toast.text}`);
     }
     const canConfirm = readySince > 0 && Date.now() - readySince >= 900;
-    const state = await page.evaluate(function (selector, previous, didSelect, didConfirm, ready) {
+    const state = await page.evaluate(function (selector, previous, didSelect, didConfirm, ready, oldCovers) {
       function visible(el) {
         return el && el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility !== "hidden";
       }
@@ -767,7 +797,7 @@ export async function uploadArticleCover(page, coverPath) {
         if (!didConfirm) return { error: "封面弹窗在确认前关闭" };
         const cover = document.querySelector("#bjhNewsCover");
         if (cover && Array.from(cover.querySelectorAll("img")).some(function (img) {
-          return visible(img) && img.complete && img.naturalWidth > 0;
+          return visible(img) && img.complete && img.naturalWidth > 0 && !oldCovers.includes(img.src);
         })) return { done: true };
         return { waiting: "封面预览回显" };
       }
@@ -804,7 +834,7 @@ export async function uploadArticleCover(page, coverPath) {
       if (!ready) return { ready: true, waiting: "封面裁剪完成" };
       button.click();
       return { confirmed: true, waiting: "封面弹窗关闭" };
-    }, COVER_PANEL, originalImages, selectionRequested, confirmClicked, canConfirm);
+    }, COVER_PANEL, originalImages, selectionRequested, confirmClicked, canConfirm, previousCovers);
     if (state.error) throw new Error(`文章封面上传失败：${state.error}`);
     if (state.done) return;
     readySince = state.ready ? readySince || Date.now() : 0;
