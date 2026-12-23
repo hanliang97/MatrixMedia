@@ -11,9 +11,8 @@
           :disabled="loading || syncing" @click="refresh()">刷新本地数据</el-button>
         <el-button class="export-ledger" size="small" icon="el-icon-download" :loading="saving"
           :disabled="loading || syncing || !!error || !sorted.length" @click="saveCsv">导出 CSV</el-button>
-        <el-button class="sync-ledger" size="small" icon="el-icon-refresh-right" type="primary"
-          :loading="syncing" :disabled="syncing || loading || !!error || !syncTargets.length"
-          @click="sync(syncTargets)">{{ syncLabel }}</el-button>
+        <stats-sync-button class="sync-ledger" :label="syncLabel"
+          :disabled="loading || !!error || !syncTargets.length" @sync="sync(syncTargets)" />
       </div>
     </header>
 
@@ -152,7 +151,6 @@ export default {
       return (this.selected ? [this.selected] : this.filtered).filter(row => row.canSync);
     },
     syncLabel() {
-      if (this.syncing) return "同步中";
       if (this.selected) return this.selected.canSync ? "同步此账号" : "暂不可同步";
       const label = this.platform || this.keyword.trim() ? "同步筛选结果" : "同步全部数据";
       return this.syncTargets.length ? label + " (" + this.syncTargets.length + ")" : label;
@@ -218,6 +216,21 @@ export default {
     sync(rows) {
       if (this.syncing || this.loading || !rows.length) return;
       return this.syncTask.start({ rows });
+    },
+    async updateLedgerRow({ accountId, row }) {
+      if (!row || row.accountId !== accountId) return;
+      this.accounts = this.accounts.map(item => item.accountId === accountId ? row : item);
+      if (this.selected?.accountId !== accountId) return;
+      this.selected = row;
+      const id = this.requestId;
+      try {
+        const works = await getLedgerWorks(accountId);
+        if (id !== this.requestId) return;
+        this.works = works;
+        this.page = Math.min(this.page, Math.ceil(this.sorted.length / this.pageSize) || 1);
+      } catch (_) {
+        // 保留上次明细，任务结束时统一刷新。
+      }
     },
     async refresh(snapshot) {
       const id = ++this.requestId;

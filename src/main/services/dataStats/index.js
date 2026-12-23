@@ -13,6 +13,7 @@
 const { ipcMain } = require("electron");
 const { collectAccount } = require("./collector");
 const store = require("./store");
+const { readLedger } = require("./ledger");
 const { findVideoWork } = require("../publishedWorkLinks.js");
 const { supportsVideoLink } = require("../../../shared/publishedVideoLink.js");
 const accountRegistry = require("./accountRegistry");
@@ -33,6 +34,7 @@ function collectionQueue(args, active) {
     if (!account || conflicts.has(account.accountId) || !Object.hasOwn(ADAPTERS, account.platform)) return;
     const { accountId, accountKey, platform, groupNames } = account;
     queue.set(accountId, {
+      account,
       accountId, platform, group: groupNames.includes(group) ? group : groupNames[0] || "",
       partition: buildAccountPartition(accountKey, platform),
     });
@@ -56,6 +58,15 @@ async function collectAccounts(accounts, sender) {
     if (cancelled) break;
     const acc = accounts[i];
     const progress = (status, extra = {}) => {
+      // 队列结束时统一刷新。中途只读取刚落盘的账号，不把分区或作品列表传给页面。
+      let row;
+      if (status !== "running" && i + 1 < total) {
+        try {
+          [row] = readLedger(store, [acc.account]);
+        } catch (_) {
+          // 预览读取失败不改变采集结果，队列结束时重试。
+        }
+      }
       try {
         sender.send("stats:progress", {
           index: i,
@@ -63,6 +74,8 @@ async function collectAccounts(accounts, sender) {
           group: acc.group,
           platform: acc.platform,
           accountId: acc.accountId,
+          accountName: acc.account.accountName,
+          row,
           status,
           ...extra,
         });
@@ -118,7 +131,6 @@ async function collectAccounts(accounts, sender) {
 function registerDataStatsIpc() {
   ipcMain.handle("stats:ledger", async (_event, args = {}) => {
     const { activeStatsAccounts } = await import("../accountLookup.js");
-    const { readLedger } = require("./ledger");
     return readLedger(store, activeStatsAccounts(store), args.accountId);
   });
 

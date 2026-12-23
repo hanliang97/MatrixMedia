@@ -46,9 +46,11 @@ if (!process.versions.electron) {
   const calls = [];
   let hold = false;
   let finish;
+  let ledgerRows;
   let cancellations = 0;
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, fn) => {
+    if (channel === "stats:ledger") ledgerRows = fn;
     if (channel === "check-for-updates") return handle(channel, () => ({ hasUpdate: false }));
     if (channel === "stats:cancel") return handle(channel, () => {
       cancellations++;
@@ -219,6 +221,14 @@ if (!process.versions.electron) {
       daily["2026-12-16"].fans = fans;
       fs.writeFileSync(file, JSON.stringify(daily));
     };
+    const advance = async fans => {
+      setFans(fans);
+      const row = (await ledgerRows({})).find(r => r.accountId === calls[0][0]);
+      wc.send("stats:progress", { index: 0, total: 4, accountId: row.accountId, status: "success", row });
+      wc.send("stats:progress", { index: 1, total: 4, accountId: calls[0][1], status: "running" });
+      await wait("document.querySelector('.sync-message')?.innerText.includes('2 / 4')");
+      assert.equal(await js("document.querySelector('.sync-track .el-progress-bar__inner').style.width"), "25%");
+    };
     hold = true;
     await analysis();
     await click(trendSync);
@@ -230,13 +240,17 @@ if (!process.versions.electron) {
     await locked(".ledger tbody tr:first-child .sync-row");
     assert.ok(await js("document.querySelector('.ledger tbody tr:first-child .badge').innerText.includes('同步中')"));
     assert.equal(calls.length, 5);
-    setFans(537);
+    await advance(537);
+    await wait("document.querySelector('.ledger td.fans')?.innerText.includes('537') && document.querySelector('.ledger .sync-ledger').disabled");
     finish({ results: calls[4].map(accountId => ({ accountId, success: true })) });
     await wait("document.querySelector('.ledger td.fans')?.innerText.includes('537') && !document.querySelector('.ledger .sync-ledger').disabled");
     await click(".ledger .sync-ledger");
     await analysis();
     await wait("document.querySelector('.data-stats-page .sync-progress')?.innerText.includes('造物笔记')");
     await locked(trendSync);
+    await advance(548);
+    await wait("document.querySelector('.group-stats-table')?.innerText.includes('548')");
+    console.log("✓ 批量任务未结束时，台账与趋势逐账号更新");
     await click(".group-stats-table .clickable-row");
     await wait("!!document.querySelector('.data-stats-group-page .sync-progress')");
     await locked(".data-stats-group-page .head-actions .el-button--primary");

@@ -10,16 +10,7 @@
         <el-button size="small" icon="el-icon-document" @click="openLogs">
           拉取记录
         </el-button>
-        <el-button
-          type="primary"
-          size="small"
-          icon="el-icon-refresh"
-          :loading="syncing"
-          :disabled="syncing"
-          @click="syncThis"
-        >
-          {{ syncing ? "同步中…" : "同步数据" }}
-        </el-button>
+        <stats-sync-button label="同步数据" @sync="syncThis" />
       </div>
     </div>
     <stats-sync-progress />
@@ -32,7 +23,6 @@
         <publish-growth
           v-if="activeTab === 'growth'"
           :works="works"
-          :syncing="syncing"
           :last-collect-at="meta.lastCollectAt"
           @sync="syncThis"
         />

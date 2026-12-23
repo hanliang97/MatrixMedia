@@ -4,7 +4,8 @@ import {
   cancelCollect, collectAccounts, getLedgerAccounts, onStatsProgress, syncLedgerAccounts,
 } from "@/utils/statsApi";
 
-const progressLabels = { running: "同步中", success: "已读取", failed: "同步失败" };
+const progressLabels = { running: "同步中", success: "已更新", failed: "同步失败" };
+let lastSummary;
 
 // 同一窗口只有一个 stats:collect 队列。进度订阅跟随任务，切换或销毁页面不会中断它。
 export const useStatsSyncStore = defineStore("statsSync", {
@@ -14,12 +15,16 @@ export const useStatsSyncStore = defineStore("statsSync", {
     runningId: "",
     progressText: "",
     total: 0,
+    completed: 0,
+    lastSettled: null,
     latestRows: null,
   }),
   actions: {
     // 台账传已筛选的行，趋势页使用完整台账，分组页保留原有分组和平台范围。
     async start({ rows, accounts } = {}) {
       if (this.syncing) return;
+      lastSummary?.close();
+      lastSummary = null;
       this.syncing = true;
       this.latestRows = null;
       this.progressText = "正在核对可同步账号…";
@@ -43,7 +48,9 @@ export const useStatsSyncStore = defineStore("statsSync", {
           if (!accounts && !row) return;
           this.runningId = p.status === "running" ? p.accountId : "";
           this.total = p.total;
-          const name = row?.accountName || p.group;
+          this.completed = p.index + (p.status === "running" ? 0 : 1);
+          if (p.status !== "running" && this.completed < p.total) this.lastSettled = p;
+          const name = row?.accountName || p.accountName || p.group;
           const platform = row?.platform || p.platform;
           this.progressText = (p.index + 1) + " / " + p.total + "　" + platform + " · " + name + "　" + progressLabels[p.status];
         });
@@ -80,14 +87,17 @@ export const useStatsSyncStore = defineStore("statsSync", {
           if (reason) summary.push(reason);
         }
         if (skipped) summary.push(skipped + " 个未同步");
-        if (cancelled || failed || skipped) Message.warning(summary.join("，"));
-        else Message.success(summary.join("，"));
+        lastSummary = Message({
+          type: cancelled || failed || skipped ? "warning" : "success",
+          message: summary.join("，"),
+        });
       } catch (_) {
         Message.error("同步未完成，请检查账号清单和统计目录");
       } finally {
         unsubscribe?.();
         this.runningId = this.progressText = "";
-        this.total = 0;
+        this.total = this.completed = 0;
+        this.lastSettled = null;
         this.syncing = this.stopping = false;
       }
     },

@@ -6,20 +6,11 @@
         <el-button size="small" icon="el-icon-document" @click="openLogs">
           拉取记录
         </el-button>
-        <el-button
-          type="primary"
-          size="small"
-          icon="el-icon-refresh"
-          :loading="syncing"
-          :disabled="syncing"
-          @click="syncTask.start()"
-        >
-          {{ syncing ? "同步中…" : "同步全部数据" }}
-        </el-button>
+        <stats-sync-button @sync="syncTask.start()" />
       </div>
-      <stats-sync-progress />
-    <collect-log-dialog :visible.sync="logVisible" :logs="logs" />
     </div>
+    <stats-sync-progress />
+    <collect-log-dialog :visible.sync="logVisible" :logs="logs" />
     <stats-overview :rows="rows" />
     <div class="platform-card">
       <div class="card-head">

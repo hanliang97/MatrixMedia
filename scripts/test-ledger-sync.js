@@ -163,6 +163,9 @@ async function integration(dir) {
   assert.deepEqual(calls, platforms.map((pt, i) => "persist:k" + i + pt));
   assert.equal(events.filter(p => p.status === "success").length, 7);
   const updated = await ledger();
+  const firstResult = events.find(p => p.status === "success");
+  assert.deepEqual(firstResult.row, updated[0], "采集进度中仅携带已落盘的单账号台账行");
+  assert.ok(!("partition" in firstResult) && !("works" in firstResult.row));
   assert.ok(updated.slice(0, 7).every(r => r.status === "成功"));
   assert.equal(updated[1].playsSource, "作品合计");
   assert.equal(updated[4].playsSource, "平台看板");
