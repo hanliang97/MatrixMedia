@@ -12,7 +12,6 @@ import {
   safeStorage,
 } from "electron";
 import { spawn } from "child_process";
-import Server from "../server/index";
 
 import { winURL } from "../config/StaticPath";
 import downloadFile from "./downloadFile";
@@ -107,6 +106,23 @@ export default {
     ipcMain.handle("publish:export-history", createPublishHistoryExportHandler({
       dialog, BrowserWindow, app: electronApp,
     }));
+
+    const ledgerExport = ["账号台账", "作品明细"].map(label =>
+      createPublishHistoryExportHandler({ dialog, BrowserWindow, app: electronApp, label })
+    );
+    const isLedgerPage = event => isInternalAppUrl(event.senderFrame?.url, {
+      appRoot: electronApp.getAppPath(),
+      devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+    });
+    ipcMain.handle("stats:export-ledger", (event, args = {}) => {
+      if (!isLedgerPage(event)) return { ok: false, message: "请从台账页面导出" };
+      return ledgerExport[args.works === true ? 1 : 0](event, args);
+    });
+    ipcMain.handle("stats:open-link", async (event, value) => {
+      const url = require("../../shared/ledgerLink.cjs").webLink(value);
+      if (!isLedgerPage(event) || !url) throw new Error("无效的外部链接");
+      await shell.openExternal(url);
+    });
 
     // puppeteerFile 上传文件发布，获取登录状态
     registerPuppeteerIpc();
@@ -836,24 +852,6 @@ export default {
       }
     });
 
-    ipcMain.handle("statr-server", async () => {
-      try {
-        const serveStatus = await Server.StatrServer();
-        return serveStatus;
-      } catch (error) {
-        const message = error && error.message ? error.message : String(error);
-        dialog.showErrorBox("错误", message);
-        return false;
-      }
-    });
-    ipcMain.handle("stop-server", async (event, arg) => {
-      try {
-        const serveStatus = await Server.StopServer();
-        return serveStatus;
-      } catch (error) {
-        // dialog.showErrorBox("错误", error);
-      }
-    });
     let childWin = null;
     let cidArray = [];
     ipcMain.handle("open-win", (event, arg) => {

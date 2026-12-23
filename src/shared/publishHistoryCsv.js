@@ -13,7 +13,7 @@ const STATUS_TEXT = {
   native_scheduled: "平台已排期",
 };
 
-function csvCell(value) {
+export function csvCell(value) {
   let text = value == null ? "" : String(value);
   // 标题等用户输入不能被 Excel 当成公式执行，引用符不能防止公式注入。
   if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;

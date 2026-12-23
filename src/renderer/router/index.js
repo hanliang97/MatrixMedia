@@ -11,7 +11,7 @@ export const constantRouterMap = [
     component: Layout,
     meta: {
       navModule: "dataStats",
-      title: "所有账号",
+      title: "账号台账",
       sidebarLeaf: true,
       affix: true,
     },
@@ -19,8 +19,21 @@ export const constantRouterMap = [
       {
         path: "",
         name: "账号数据",
+        component: () => import("@/views/dataStats/AccountLedger"),
+        meta: { title: "账号台账" },
+      },
+    ],
+  },
+  {
+    path: "/data-stats/analysis",
+    component: Layout,
+    meta: { navModule: "dataStats", title: "趋势分析", sidebarLeaf: true, affix: true },
+    children: [
+      {
+        path: "",
+        name: "趋势分析",
         component: () => import("@/views/dataStats/index"),
-        meta: { title: "所有账号" },
+        meta: { title: "趋势分析" },
       },
     ],
   },

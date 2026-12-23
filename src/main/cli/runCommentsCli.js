@@ -8,7 +8,11 @@
 import { probeAccount, collectComments, replyComments } from "../services/comments/collector.js";
 import store from "../services/comments/store.js";
 import statsStore from "../services/dataStats/store.js";
-import { resolveTaskPartition } from "../services/accountLookup.js";
+import {
+  resolveTaskPartition,
+  registerKnownStatsAccounts,
+  resolveStatsAccountIdentity,
+} from "../services/accountLookup.js";
 import fs from "fs";
 
 function print(data) {
@@ -161,7 +165,16 @@ export async function runCommentsCli({
     // 注意：works.json 的抖音 workId 有 JS 大整数精度丢失（…018 → …000），
     // 评论侧 aweme_id 为字符串无损 —— join 键做 Number 归一化对齐两侧。
     try {
-      const worksData = statsStore.readWorks(phone, platform) || { works: [] };
+      let worksData = { works: [] };
+      let statsAccountId = null;
+      try {
+        registerKnownStatsAccounts(statsStore);
+        const identity = resolveStatsAccountIdentity({ phone, pt: platform });
+        statsAccountId = statsStore.resolveAccountId(identity.group, platform, identity.accountKey);
+        if (statsAccountId) worksData = statsStore.readWorksById(statsAccountId) || { works: [] };
+      } catch (_) {
+        /* 评论主流程不因缺少统计快照失败，且不创建临时统计账号 */
+      }
       const titleMap = new Map();
       for (const w of worksData.works || []) {
         const id = String(w.workId || "");

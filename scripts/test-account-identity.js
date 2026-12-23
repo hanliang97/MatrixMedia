@@ -10,6 +10,25 @@
  */
 
 const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { buildSync } = require("esbuild");
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-account-identity-"));
+process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+function bundle(relativePath, name) {
+  const outfile = path.join(tempDir, name);
+  buildSync({
+    entryPoints: [path.join(__dirname, "..", relativePath)],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+  });
+  return require(outfile);
+}
+
 const {
   legacyPhoneGroup,
   sanitizeAccountKey,
@@ -22,10 +41,10 @@ const {
   accountLoginFlagNameOf,
   buildCompatPhone,
   normalizeAccountRecordFields,
-} = require("../src/shared/accountIdentity.js");
+} = bundle("src/shared/accountIdentity.js", "accountIdentity.cjs");
 const {
   buildGroupOrderMap,
-} = require("../src/shared/accountGroupOrder.js");
+} = bundle("src/shared/accountGroupOrder.js", "accountGroupOrder.cjs");
 
 /* ── 老数据兼容：分区必须与历史规则一致 ── */
 assert.strictEqual(buildAccountPartitionOf("宠物", "抖音"), "persist:宠物抖音");

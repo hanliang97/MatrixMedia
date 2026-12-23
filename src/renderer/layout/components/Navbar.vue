@@ -454,6 +454,7 @@ export default {
         return;
       }
 
+      const fromLedger = this.$route.path === "/data-stats";
       const doAdd = () => {
         dataRequest({
           type: "add",
@@ -466,7 +467,11 @@ export default {
             pt,
             url: this.ptConfig[pt].index,
           },
-        }).then(() => {
+        }).then((result) => {
+          if (!result || !result.success) {
+            this.$message.error(result?.message || "账号保存失败");
+            return;
+          }
           if (sharedLoginGroup) {
             this.$message({
               type: "success",
@@ -491,6 +496,12 @@ export default {
           usePermissionStore()
             .GenerateRoutes()
             .then(() => {
+              // 从台账登记仅更新清单，避免跳转媒体管理页面后自动打开登录窗口。
+              if (fromLedger) {
+                this.refreshAccountMenuIndex();
+                this.$root.$emit("ledger:account-added");
+                return;
+              }
               setTimeout(() => {
                 this.refreshAccountMenuIndex();
                 const accountRoutes = this.$router

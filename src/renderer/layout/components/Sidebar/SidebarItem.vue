@@ -86,6 +86,7 @@ const PT_ICON_STEM = {
   番茄视频: "fq",
   掘金: "juejin",
   公众号: "gzh",
+  微信公众号: "gzh",
   知乎: "zhihu",
 };
 

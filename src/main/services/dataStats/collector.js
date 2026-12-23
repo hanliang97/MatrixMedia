@@ -7,7 +7,8 @@
 
 const path = require("path");
 const fs = require("fs");
-const { BrowserWindow, app } = require("electron");
+const { BrowserWindow } = require("electron");
+const { baseDir } = require("./store");
 const { ADAPTERS } = require("./adapters");
 const { PRELOAD_SOURCE } = require("./preloadSource");
 
@@ -19,11 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 每次采集前把内嵌源码写入 userData，路径稳定且随版本更新。
  */
 function ensureSnifferPreloadPath() {
-  const file = path.join(
-    app.getPath("userData"),
-    "data-stats",
-    "preload-sniffer.js"
-  );
+  const file = path.join(baseDir(), "preload-sniffer.js");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, PRELOAD_SOURCE);
   return file;
@@ -131,14 +128,22 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
       }),
     ]);
 
-    if (!result || typeof result !== "object" || (worksOnly && !Array.isArray(result.works))) {
+    if (!result || typeof result !== "object" || !Array.isArray(result.works)) {
       throw new Error("采集脚本未返回有效数据");
+    }
+    // 发布状态核对可以返回空列表。统计采集没有任何有效数据时保留上次快照。
+    if (!worksOnly && !article && !result.works.length &&
+        !Object.values(result.overview || {}).some(Number.isFinite) &&
+        result.collection?.paginationComplete !== true) {
+      throw new Error("未获取有效统计数据，请检查登录状态");
     }
     return {
       overview: result.overview || {},
       fansHistory: Array.isArray(result.fansHistory) ? result.fansHistory : [],
       works: Array.isArray(result.works) ? result.works : [],
       complete: result.complete === true,
+      metricMeta: result.metricMeta || {},
+      collection: result.collection || {},
       collectedAt: Date.now(),
     };
   } finally {

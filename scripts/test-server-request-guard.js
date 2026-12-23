@@ -1,20 +1,6 @@
 "use strict";
 
-/**
- * 内置 HTTP 服务（127.0.0.1:30088）访问守卫回归测试。
- *
- * 背景：服务端对所有响应发了 `Access-Control-Allow-Origin: *`，
- * 因此「谁算可信来源」是唯一一道门。历史上这道门只对 Origin 做了
- * 前缀匹配（`^(https?://localhost)`），于是：
- *
- *   1. 外部页面 http://localhost.evil.com 携带的 Origin 会被判为可信，
- *      配合 `*` 的 CORS 头，任意网站都能跨源读写本机 API；
- *   2. `/publish` 是全项目唯一一个漏加守卫的写接口，且它接受 http(s)
- *      远程视频 URL（会先下载再发布到已登录账号）。
- *
- * 本测试锁住两件事：origin 必须按 hostname 精确比对；每个写接口都必须带守卫。
- */
-
+// 本地来源也必须持有本实例的令牌。所有写接口都要执行守卫。
 const assert = require("assert");
 const path = require("path");
 const fs = require("fs");
@@ -22,7 +8,6 @@ const fs = require("fs");
 const root = path.join(__dirname, "..");
 const {
   isTrustedLocalRequest,
-  isTrustedOrigin,
 } = require(path.join(root, "src/main/server/requestGuard.js"));
 
 const reqWithOrigin = (origin) => ({ headers: { origin } });
@@ -30,7 +15,7 @@ const trusted = (origin) => isTrustedLocalRequest(reqWithOrigin(origin));
 const refererTrusted = (referer) =>
   isTrustedLocalRequest({ headers: { referer } });
 
-/* ---------- 1. 可信来源：必须是本机页面 ---------- */
+/* ---------- 1. 本机页面也不能单凭来源访问 ---------- */
 
 const TRUSTED = [
   "http://localhost:9080",
@@ -41,7 +26,7 @@ const TRUSTED = [
   "http://[::1]:9080",
 ];
 for (const origin of TRUSTED) {
-  assert.strictEqual(trusted(origin), true, `应放行本机来源: ${origin}`);
+  assert.strictEqual(trusted(origin), false, `应拒绝无令牌的本机来源: ${origin}`);
 }
 
 /* ---------- 2. 前缀撞名：外部域名不得借 localhost 前缀蒙混 ---------- */
@@ -82,7 +67,7 @@ for (const broken of ["http://", "::::", "//localhost", "http://[::1"]) {
 
 /* ---------- 4. Referer 走同一套判定 ---------- */
 
-assert.strictEqual(refererTrusted("http://localhost:9080/index.html"), true);
+assert.strictEqual(refererTrusted("http://localhost:9080/index.html"), false);
 assert.strictEqual(refererTrusted("http://localhost.evil.com/x.html"), false);
 
 /* ---------- 5. 令牌仍然无条件放行（file:// 页面靠它） ---------- */
@@ -123,7 +108,7 @@ assert.ok(
   "renderer API 请求必须携带主进程签发的令牌"
 );
 assert.ok(
-  /target\.origin === ['"]http:\/\/127\.0\.0\.1:30088['"]/.test(
+  /target\.origin === HTTP_ORIGIN/.test(
     rendererRequestSource
   ),
   "renderer API 令牌不得附加到其他 origin"

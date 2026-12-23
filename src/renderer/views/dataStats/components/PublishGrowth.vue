@@ -1,16 +1,7 @@
 <template>
   <div class="publish-growth">
     <div class="growth-toolbar">
-      <el-button
-        type="primary"
-        size="medium"
-        icon="el-icon-refresh"
-        class="sync-btn"
-        :loading="syncing"
-        @click="$emit('sync')"
-      >
-        {{ syncing ? "同步中…" : "同步当前页发布数据" }}
-      </el-button>
+      <stats-sync-button class="sync-btn" label="同步当前页发布数据" @sync="$emit('sync')" />
       <span v-if="lastSyncText" class="last-sync">上次同步：{{ lastSyncText }}</span>
     </div>
     <div class="growth-tip">
@@ -80,13 +71,15 @@
 </template>
 
 <script>
+import StatsSyncButton from "./StatsSyncButton.vue";
+
 const PAGE_SIZE = 10;
 
 export default {
   name: "PublishGrowth",
+  components: { StatsSyncButton },
   props: {
     works: { type: Array, default: () => [] },
-    syncing: { type: Boolean, default: false },
     lastCollectAt: { type: Number, default: 0 },
   },
   data() {

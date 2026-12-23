@@ -21,7 +21,8 @@ const dataRoot = path.join(tmpRoot, "userData");
 fs.mkdirSync(dataRoot, { recursive: true });
 
 // 2) 复制 store.js 并把 electron 的 require 换成桩（同步 buildSync 不支持 plugins）
-const src = fs.readFileSync(path.join(root, "src/main/services/dataStats/store.js"), "utf8");
+const srcFile = path.join(root, "src/main/services/dataStats/store.js");
+const src = fs.readFileSync(srcFile, "utf8");
 const patched = src.replace(
   /const \{ app \} = require\("electron"\);/,
   `const app = { getPath: () => ${JSON.stringify(dataRoot)} };`
@@ -30,12 +31,9 @@ if (patched === src) {
   console.error("无法替换 electron 依赖，测试中止");
   process.exit(1);
 }
-const patchedFile = path.join(tmpRoot, "store.patched.js");
-fs.writeFileSync(patchedFile, patched);
-
 const outfile = path.join(tmpRoot, "store.cjs");
 buildSync({
-  entryPoints: [patchedFile],
+  stdin: { contents: patched, resolveDir: path.dirname(srcFile), sourcefile: srcFile },
   bundle: true,
   platform: "node",
   format: "cjs",

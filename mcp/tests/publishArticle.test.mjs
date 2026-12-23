@@ -1,3 +1,5 @@
+import { register } from 'node:module';
+register('./mockRuntime.mjs', import.meta.url);
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { handlePublishArticle, publishArticleTool } from '../dist/tools/publishArticle.js';
 import zhihu from '../../src/shared/zhihuStatement.js';
 import gzh from '../../src/shared/gzhStatement.js';
+const { handlePublishArticle, publishArticleTool } = await import('../dist/tools/publishArticle.js');
 
 async function withFakeMatrixmedia(script, fn) {
   const dir = await mkdtemp(path.join(tmpdir(), 'matrixmedia-mcp-test-'));
@@ -80,7 +82,7 @@ test('头条拒绝多个作品声明，不创建发布任务', async () => {
 
 // 走真实 stdio tools/call → 发布任务 → CLI 子进程，只替代最后的发布程序。
 test('头条 Word 文档通过 MCP 原样传参，并返回核验结果', async () => {
-  const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+  const entry = fileURLToPath(new URL('./mockServer.mjs', import.meta.url));
   const url = 'https://www.toutiao.com/item/1001/';
   const expected = ['publish-article', '-p', 'tt', '--phone', toutiao.phone, '--file', toutiao.file, '--show'];
   await withFakeMatrixmedia(`
@@ -316,7 +318,7 @@ test('公众号必须提供 Word 和单图封面，可保存草稿并透传核�
     JSON.stringify(expected) + "); process.stdout.write(JSON.stringify({channel:'puppeteerFile-done'," +
     "status:true,publishMode:'draft',draftVerified:true,message:'草稿已保存并核验'})+'\\n');";
   await withFakeMatrixmedia(script, async () => {
-    const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+    const entry = fileURLToPath(new URL('./mockServer.mjs', import.meta.url));
     const client = new Client({name:'gzh-article-test', version:'1'});
     try {
       await client.connect(new StdioClientTransport({command:process.execPath, args:[entry],
