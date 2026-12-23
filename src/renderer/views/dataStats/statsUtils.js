@@ -224,8 +224,8 @@ function rowDateOfWeeklyKey(key) {
 
 /** 统计指标定义（卡片、折线图、柱状图共用） */
 export const STATS_METRICS = [
-  { key: "fans", label: "粉丝总数", color: "#409EFF" },
-  { key: "likes", label: "点赞总数", color: "#F56C6C" },
-  { key: "comments", label: "评论总数", color: "#E6A23C" },
-  { key: "favorites", label: "收藏总数", color: "#67C23A" },
+  { key: "fans", label: "粉丝总数", color: "var(--info)" },
+  { key: "likes", label: "点赞总数", color: "var(--err)" },
+  { key: "comments", label: "评论总数", color: "var(--warn)" },
+  { key: "favorites", label: "收藏总数", color: "var(--ok)" },
 ];

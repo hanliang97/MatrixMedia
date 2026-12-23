@@ -141,7 +141,7 @@ export default {
 
 .time-sub {
   font-size: 11px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .platform-cell {
@@ -157,11 +157,11 @@ export default {
 }
 
 .ok-text {
-  color: #67c23a;
+  color: var(--ok);
 }
 
 .error-text {
-  color: #f56c6c;
+  color: var(--err);
   display: inline-block;
   max-width: 100%;
   overflow: hidden;
@@ -171,16 +171,16 @@ export default {
 
   &.clickable {
     cursor: pointer;
-    border-bottom: 1px dashed #f56c6c;
+    border-bottom: 1px dashed var(--err);
   }
 }
 
 ::v-deep .fail-row > td {
-  background-color: #fef0f0 !important;
+  background-color: color-mix(in srgb, var(--err) 10%, var(--card)) !important;
 }
 
 .empty-text {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 </style>

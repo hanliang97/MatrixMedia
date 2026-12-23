@@ -126,8 +126,6 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .publish-growth {
   display: flex;
   flex-direction: column;
@@ -146,14 +144,14 @@ export default {
 
 .last-sync {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .growth-tip {
   font-size: 12px;
   line-height: 1.7;
-  color: #606266;
-  background: #f4f4f5;
+  color: var(--text-2);
+  background: var(--bg-soft);
   border-radius: 4px;
   padding: 8px 12px;
 }
@@ -175,11 +173,11 @@ export default {
   font-variant-numeric: tabular-nums;
 
   &.down {
-    color: #f56c6c;
+    color: var(--err);
   }
 
   &.muted {
-    color: #c0c4cc;
+    color: var(--text-2);
   }
 }
 
@@ -190,6 +188,6 @@ export default {
 
 .empty-text {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 </style>

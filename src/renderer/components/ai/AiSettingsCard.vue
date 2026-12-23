@@ -339,20 +339,20 @@ export default {
   margin-left: 6px;
 }
 .ai-danger {
-  color: #f56c6c;
+  color: var(--err);
 }
 .ai-key-error {
-  color: #f56c6c;
+  color: var(--err);
   font-size: 12px;
 }
 .form-tip {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   line-height: 1.5;
 }
 .form-tip-error {
-  color: #f56c6c;
+  color: var(--err);
 }
 .model-picker {
   display: flex;

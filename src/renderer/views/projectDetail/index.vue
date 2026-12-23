@@ -886,12 +886,10 @@ export default async function (page, data, window, event) {
 </script>
 
 <style rel="stylesheet/scss" lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .overview-list {
   margin: 0;
   padding-left: 20px;
-  color: #606266;
+  color: var(--text-2);
   line-height: 1.8;
   font-size: 14px;
 }
@@ -899,14 +897,14 @@ export default async function (page, data, window, event) {
 .section-tip {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
   line-height: 1.6;
 }
 
 .section-note {
   margin: 12px 0 0;
   font-size: 13px;
-  color: #e6a23c;
+  color: var(--warn);
   line-height: 1.6;
 }
 
@@ -922,7 +920,7 @@ export default async function (page, data, window, event) {
   margin-bottom: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #606266;
+  color: var(--text-2);
 }
 
 .platform-table-label {
@@ -932,8 +930,9 @@ export default async function (page, data, window, event) {
 .code-pre {
   margin: 0;
   padding: 12px 14px;
-  background-color: #1e1e1e;
-  color: #d4d4d4;
+  background-color: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.6;
@@ -944,16 +943,19 @@ export default async function (page, data, window, event) {
 
 code {
   padding: 2px 6px;
-  background-color: #f0f2f5;
+  background-color: var(--bg);
   border-radius: 3px;
   font-size: 12px;
-  color: #c7254e;
+  color: var(--info);
 }
 
 .tab-toggle {
   margin-bottom: 16px;
   display: flex;
   gap: 12px;
+  flex-wrap: wrap;
+
+  .el-button { margin: 0; }
 }
 
 .dev-section {
@@ -962,8 +964,8 @@ code {
   h3 {
     margin: 0 0 10px;
     font-size: 16px;
-    color: #303133;
-    border-left: 4px solid #f56c6c;
+    color: var(--text);
+    border-left: 4px solid var(--err);
     padding-left: 10px;
   }
 }
