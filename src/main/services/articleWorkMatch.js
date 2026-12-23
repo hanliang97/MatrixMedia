@@ -31,6 +31,30 @@ export function articleTime(value, now) {
   return !year && ms > now + 5 * MINUTE ? stamp(y - 1) : ms;
 }
 
+// 微信列表时间只精确到分钟。补查时以当前时间解释「今天/昨天」，但用原提交时间
+// 限制匹配范围，不能把几小时后新发的同名文章当成本次回执。
+export function matchGzhSubmission(works, title, { startedAt, previousUrls }, end, now = Date.now()) {
+  if (!title || !startedAt || !end || startedAt > end) return { workLinkStatus: "missing" };
+  const previous = new Set(Array.isArray(previousUrls) ? previousUrls : []);
+  const earliest = Math.floor(startedAt / MINUTE) * MINUTE;
+  const matches = new Map();
+  for (const work of works) {
+    if (work.title !== title || work.deleted || work.rejected || previous.has(work.url)) continue;
+    const time = articleTime(work.timeText, now);
+    if (!time || time < earliest || time > end + MINUTE) continue;
+    const link = articleLink("公众号", work.url);
+    if (link && previous.has(link.publishWorkUrl)) continue;
+    const key = link?.publishWorkId || JSON.stringify([work.timeText, work.url]);
+    matches.set(key, { work, link });
+  }
+  if (matches.size !== 1) return { workLinkStatus: matches.size ? "ambiguous" : "missing" };
+  const { work, link } = matches.values().next().value;
+  if (work.reviewing) return { workLinkStatus: "reviewing", reviewStatus: "pending" };
+  if (!link) return { workLinkStatus: "no_url" };
+  return { ...link, publishVerified: true, reviewStatus: "approved", workLinkStatus: "ready",
+    workLinkSource: "list", workLinkNextAt: null };
+}
+
 export function matchArticleWork(row, works, now = Date.now()) {
   const title = normalizeWorkTitle(row.bt || row.title || row.textOtherName);
   const at = Number(row.lastPublishAt || row.createTime);

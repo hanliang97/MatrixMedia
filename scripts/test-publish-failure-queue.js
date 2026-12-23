@@ -15,8 +15,9 @@ async function main() {
   let disconnects = 0;
   let windowsCreated = 0;
   let noRetryAttempts = 0;
-  const ttSteps = [];
+  const articleSteps = [];
   const ttUrl = "https://mp.toutiao.com/profile_v4/graphic/publish";
+  const gzhUrl = "https://mp.weixin.qq.com/";
   const timers = [];
   const originalSetTimeout = global.setTimeout;
   const originalClearTimeout = global.clearTimeout;
@@ -25,20 +26,21 @@ async function main() {
     ipcMain: { on() {} },
     dialog: {},
     BrowserWindow: class {
-      constructor() {
+      constructor(options) {
+        harness.windowOptions = options;
         windowsCreated++;
         this.handlers = new Map();
         this.destroyed = false;
         this.webContents = {
           on() {},
           isDestroyed: () => this.destroyed,
-          setUserAgent(ua) { if (ua === "tt-test") ttSteps.push("ua"); },
+          setUserAgent(ua) { if (ua === "tt-test" || ua === "gzh-test") articleSteps.push("ua"); },
           setWindowOpenHandler() {},
           capturePage: async () => ({ isEmpty: () => true }),
         };
       }
       async loadURL(url) {
-        if (url === ttUrl) ttSteps.push("load");
+        if (url === ttUrl || url === gzhUrl) articleSteps.push("load");
         harness.currentUrl = url;
       }
       on(name, handler) { this.handlers.set(name, handler); }
@@ -51,19 +53,19 @@ async function main() {
     },
     pie: {
       connect: async (_, client) => {
-        if (client.core) ttSteps.push("connect-core");
+        if (client.core) articleSteps.push("connect-core");
         return { disconnect() { disconnects++; } };
       },
       getPage: async (_, win, allowBlank) => ({
-        evaluateOnNewDocument: async () => { if (allowBlank === false) ttSteps.push("inject"); },
-        setUserAgent: async () => ttSteps.push("override-ua"),
+        evaluateOnNewDocument: async () => { if (allowBlank === false) articleSteps.push("inject"); },
+        setUserAgent: async () => articleSteps.push("override-ua"),
         allowBlank,
         url: () => harness.currentUrl || "https://member.bilibili.com/platform/upload/video/frame/",
         screenshot: async () => { screenshots++; return Buffer.alloc(0); },
       }),
     },
-    async tt(page, data, win, event) {
-      ttSteps.push(page.allowBlank === false ? "loaded-editor" : "blank-page");
+    async finishArticle(page, data, win, event) {
+      articleSteps.push(page.allowBlank === false ? "loaded-editor" : "blank-page");
       event.reply("puppeteerFile-done", { ...data, status: true, draftVerified: true });
       win.close();
     },
@@ -90,11 +92,11 @@ async function main() {
   const stubs = new Map([
     ["electron", "module.exports = global.__mmFailureQueueHarness;"],
     ["puppeteer-core", "module.exports = { core: true };"],
-    ["./upLoad/ttArticle.js", "module.exports = global.__mmFailureQueueHarness.tt;"],
+    ["./upLoad/ttArticle.js", "module.exports = global.__mmFailureQueueHarness.finishArticle;"],
     ["puppeteer-extra", "exports.addExtra = () => ({ use() {} });"],
     ["puppeteer-extra-plugin-stealth", "module.exports = () => ({});"],
     ["puppeteer-in-electron", "module.exports = global.__mmFailureQueueHarness.pie;"],
-    ["./Type", "module.exports = { '哔哩哔哩': global.__mmFailureQueueHarness.fail, '百家号文章': global.__mmFailureQueueHarness.failNoRetry };"],
+    ["./Type", "module.exports = { '哔哩哔哩': global.__mmFailureQueueHarness.fail, '百家号文章': global.__mmFailureQueueHarness.failNoRetry, '公众号文章': global.__mmFailureQueueHarness.finishArticle };"],
     ["./proxyConfig.js", "exports.applyAccountProxyForTask = async () => ({ applied: false });"],
     ["./upLoad/xhsChrome.js", "module.exports = async () => {};"],
   ]);
@@ -171,21 +173,30 @@ async function main() {
     assert.strictEqual(noRetryFailure.payload.noRetry, undefined, "内部重试标记不得进入发布回执");
     assert.strictEqual(screenshots, 14, "失败截图应覆盖普通重试与不可重试失败");
     assert.ok(disconnects >= 11, "失败重试应释放浏览器连接");
-    runPuppeteerTask({
-      taskId: "tt-cloud-draft", pt: "头条", textType: "article", publishMode: "draft",
-      partition: "persist:test头条", url: ttUrl, useragent: "tt-test", data: {},
-    }, { reply: (channel, payload) => replies.push({ channel, payload }) },
-    () => { finished++; });
-    for (let i = 0; i < 5 && finished < 6; i++) {
-      const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
-      if (index < 0) break;
-      await timers.splice(index, 1)[0].fn();
-      await new Promise(resolve => setImmediate(resolve));
+    for (const [pt, url, useragent] of [["头条", ttUrl, "tt-test"], ["公众号", gzhUrl, "gzh-test"]]) {
+      articleSteps.length = 0;
+      const target = finished + 1;
+      runPuppeteerTask({
+        taskId: useragent, pt, textType: "article", publishMode: "draft",
+        partition: "persist:test" + pt, url, useragent, data: {},
+      }, { reply: (channel, payload) => replies.push({ channel, payload }) },
+      () => { finished++; });
+      for (let i = 0; i < 5 && finished < target; i++) {
+        const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
+        if (index < 0) break;
+        await timers.splice(index, 1)[0].fn();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.deepStrictEqual(articleSteps, ["ua", "load", "connect-core", "loaded-editor"],
+        pt + "文章应先按登录窗口加载页面，再连接原生 Puppeteer，不注入通用脚本");
+      assert.strictEqual(finished, target);
+      assert.strictEqual(replies.at(-1).payload.draftVerified, true);
+      if (pt === "公众号") {
+        assert.strictEqual(harness.windowOptions.width, 1200);
+        assert.strictEqual(harness.windowOptions.autoHideMenuBar, true);
+        assert.strictEqual(harness.windowOptions.webPreferences.partition, "persist:test公众号");
+      }
     }
-    assert.deepStrictEqual(ttSteps, ["ua", "load", "connect-core", "loaded-editor"],
-      "头条文章应先按登录窗口加载编辑器，再连接原生 Puppeteer，不注入通用脚本");
-    assert.strictEqual(finished, 6);
-    assert.strictEqual(replies.at(-1).payload.draftVerified, true);
     console.log("test-publish-failure-queue: 全部断言通过");
   } finally {
     global.setTimeout = originalSetTimeout;

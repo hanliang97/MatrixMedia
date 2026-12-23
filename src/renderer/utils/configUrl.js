@@ -51,6 +51,12 @@ export default {
     useragent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
     listIndex: "https://creator.xiaohongshu.com/new/note-manager",
   },
+  公众号: {
+    index: "https://mp.weixin.qq.com/",
+    articleUpload: "https://mp.weixin.qq.com/",
+    useragent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+    listIndex: "https://mp.weixin.qq.com/",
+  },
   知乎: {
     index: "https://www.zhihu.com/signin",
     articleUpload: "https://zhuanlan.zhihu.com/write",

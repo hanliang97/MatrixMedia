@@ -1,3 +1,5 @@
+import { validateGzhArticle, validateGzhCover, validateGzhDocument } from "./gzhArticleFile.js";
+import { publishedGzhPartitions } from "./gzhPublishHint.js";
 import { inspectZhihuFile, checkZhihuCover } from "./zhihuArticleFile.js";
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
 import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
@@ -562,23 +564,47 @@ export default {
       return result.filePaths[0];
     });
 
-    ipcMain.handle("dialog:openZhihuFile", async (event, kind) => {
+    ipcMain.handle("article:gzhPublishedPartitions", event => {
+      if (!isInternalAppUrl(event.senderFrame?.url, {
+        appRoot: electronApp.getAppPath(),
+        devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+      })) return [];
+      return Array.from(publishedGzhPartitions());
+    });
+
+    ipcMain.handle("article:checkGzhFiles", (_event, article) => {
+      try {
+        validateGzhArticle(article);
+        return "";
+      } catch (error) {
+        return error.message;
+      }
+    });
+
+    ipcMain.handle("dialog:openZhihuFile", async (event, kind) => openWordFile(event, kind, "知乎"));
+    ipcMain.handle("dialog:openGzhFile", async (event, kind) => openWordFile(event, kind, "公众号"));
+    async function openWordFile(event, kind, platform) {
       const cover = kind === "cover";
       const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
         properties: ["openFile"],
-        filters: [cover ? { name: "知乎封面", extensions: ["jpg", "jpeg", "png"] }
-          : { name: "知乎 Word 文档", extensions: ["docx"] }],
+        filters: [cover ? { name: platform + "封面", extensions: ["jpg", "jpeg", "png"] }
+          : { name: platform + " Word 文档", extensions: platform === "公众号" ? ["doc", "docx"] : ["docx"] }],
       });
       if (result.canceled || !result.filePaths.length) return undefined;
       const filePath = result.filePaths[0];
       try {
+        if (platform === "公众号") {
+          if (cover) validateGzhCover(filePath);
+          else validateGzhDocument(filePath);
+          return { filePath };
+        }
         if (!cover) return inspectZhihuFile(filePath);
         checkZhihuCover(filePath);
         return { filePath };
       } catch (error) {
         return { error: error.message };
       }
-    });
+    }
 
     ipcMain.handle("dialog:openToutiaoArticleFile", async (event) => {
       const result = await dialog.showOpenDialog(

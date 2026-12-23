@@ -1,5 +1,35 @@
 "use strict";
 
+// 公众号首页的草稿和发表记录可能同名。只读「近期发表」和「发表记录」
+// 的作品卡片，不能把同页的草稿、预览、自动生成的贴图当成发表结果。
+function readGzhArticles(expectedTitle, previousUrls = []) {
+  if (location.origin !== "https://mp.weixin.qq.com" ||
+      !/^\/cgi-bin\/(home|appmsgpublish)$/.test(location.pathname) || !document.body) return null;
+  const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+  const rows = [];
+  for (const card of document.querySelectorAll(".weui-desktop-mass__content")) {
+    const status = card.querySelector(".weui-desktop-mass__status");
+    if (!visible(card) || !visible(status)) continue;
+    const state = status.innerText.trim().split(/\s+/)[0];
+    const reviewing = /^(审核中|待审核|正在审核)$/.test(state);
+    const rejected = /^(审核未通过|未通过|已驳回)$/.test(state);
+    const deleted = /^(已删除|已被删除)$/.test(state);
+    if (!reviewing && !rejected && !deleted && state !== "已发表" && state !== "已群发") continue;
+    const time = card.querySelector(".weui-desktop-mass__time");
+    for (const label of card.querySelectorAll(".weui-desktop-mass-appmsg__title")) {
+      if (!visible(label)) continue;
+      rows.push({ title: label.innerText.trim(), timeText: time ? time.innerText.trim() : "",
+        url: (label.href || "").split(/[?#]/)[0], reviewing, rejected, deleted });
+    }
+  }
+  if (expectedTitle) {
+    const matches = rows.filter(row => row.title === expectedTitle && !row.deleted && !row.rejected && row.timeText &&
+      (row.reviewing || row.url) && !previousUrls.includes(row.url));
+    return matches.length ? matches : null;
+  }
+  return rows.length || document.body.innerText.includes("暂无发表记录") ? rows : null;
+}
+
 // 仅在对应账号自己的文章管理页面读取。字符串注入避免生产打包后引用主进程闭包。
 // 不读取正文。只返回标题、时间、审核结果和公开详情地址。
 const READ_CARDS = String.raw`
@@ -105,8 +135,39 @@ const READ_BAIJIAHAO = String.raw`
   }
 `;
 
+// 使用微信首页当前账号提供的「发表记录」入口。只在隐藏的只读窗口内跳转，
+// 不拼接登录参数，不触碰用户的编辑器，也不将管理地址传到渲染进程。
+async function readGzhHistory(contents) {
+  const target = await contents.executeJavaScript(`(() => {
+    if (location.origin !== "https://mp.weixin.qq.com" || location.pathname !== "/cgi-bin/home") return "";
+    return Array.from(document.links).find(a => a.origin === location.origin &&
+      a.pathname === "/cgi-bin/appmsgpublish" && a.textContent.trim() === "发表记录")?.href || "";
+  })()`);
+  if (!target) return;
+  const url = new URL(target);
+  if (url.origin !== "https://mp.weixin.qq.com" || url.pathname !== "/cgi-bin/appmsgpublish") return;
+  await contents.loadURL(target);
+}
+
 function articleAdapter(platform, config) {
   const landingPage = config.listIndex;
+  if (platform === "公众号") {
+    return {
+      landingPage, userAgent: config.useragent, settleMs: 2000,
+      loginUrlPattern: /\/cgi-bin\/(?:login|loginpage|bizlogin)(?:[/?#]|$)/,
+      openHistory: readGzhHistory,
+      // 等首屏作品渲染完再返回。只读取第一页，没命中不能据此判定历史文章已删除。
+      collectScript: () => `(async () => {
+        const read = (${readGzhArticles.toString()});
+        for (let i = 0; i < 24; i++) {
+          const works = read();
+          if (works) return { works, complete: false };
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        return { works: [], complete: false };
+      })()`,
+    };
+  }
   const { origin, pathname } = new URL(landingPage);
   return {
     landingPage, userAgent: config.useragent, settleMs: 3500,
@@ -125,4 +186,4 @@ function articleAdapter(platform, config) {
   };
 }
 
-module.exports = { articleAdapter };
+module.exports = { articleAdapter, readGzhArticles };

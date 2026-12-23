@@ -148,3 +148,18 @@ node mcp/smoke/toutiaoArticle.mjs
 最后一条使用本仓库的 Electron 和 MCP stdio 服务，不使用已安装的旧版。对空文档和超过平台大小限制的文档（头条 15 MB、知乎 30 MB），分别验证 CLI 退出码 `2`，以及 MCP `publish_article` → `get_publish_status` 返回失败并保留校验原因。要对照已有的成功记录，可将环境变量 `MM_TT_ARTICLE_RECORD_ID` 设为 `cli history --json -p tt` 中的文章记录 ID 再运行；仅比对 CLI/MCP 的历史结果，不重新发文。
 
 冒烟通过不等于平台本次已发布。真实正向验证应使用允许公开的新稿，只提交一次；MCP 返回 `running` 时查询原 `jobId`，不要再次调用发布。视频草稿 e2e 也不覆盖 Word 文章。
+
+## 公众号 Word 文章验证
+
+默认只检查本地登录记录，不上传文档。后台会话是否有效以实际打开的页面为准。草稿验证使用自动生成的无个人信息 Word 文档和封面，只保存草稿，不发表文章。
+
+```sh
+node e2e/run.js -p gzh --yes
+node e2e/run.js -p gzh --phone 账号名 --confirm-draft --yes
+```
+
+完整验证结果保存在 `e2e/artifacts/gzh-*/report.md`。只有重新打开后草稿编号、标题、正文、媒体数量、封面预览、自定义摘要和默认创作来源「含AI生成内容」均通过核验，才会报告 `PASS_VERIFIED`。出现 `LOGIN_REQUIRED` 时需在账号管理中重新扫码。结果不明时先检查草稿箱，不要重复提交。
+
+如需离线验证创作来源提醒、群发通知开关及次数用完、继续发表、扫码、跳转首页、同名旧稿排除和审核中等分支，将环境变量 `GZH_TEST_CHROME` 设为本机 Chrome 或 Edge 可执行文件路径，运行 `node scripts/test-gzh-article-browser.js`。该测试拦截浏览器请求并返回模拟页面，不会向平台提交内容。
+
+仅在已获授权的公开发表测试中使用 `publish-article -p gzh --show`。公众号可能同时显示群发设置和「未开启群发通知」对话框。扫码后仍需手机确认，最终应核对「发表记录」中的新文章、公开链接及通知状态。不要为了重测回执再次发表同一篇文章。

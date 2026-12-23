@@ -71,6 +71,11 @@
       "description": "知乎 Word 标题识别、上传副本去重、原稿保护及 CLI 参数"
     },
     {
+      "name": "gzh-article",
+      "file": "scripts/test-gzh-article.js",
+      "description": "公众号 Word、封面、CLI 参数、账号/历史筛选和登录态校验"
+    },
+    {
       "name": "article-republish",
       "file": "scripts/test-article-republish.js"
     },

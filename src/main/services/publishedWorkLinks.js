@@ -5,13 +5,14 @@ import { buildAccountPartition, canonicalAccountPartition } from "../../shared/a
 import { matchesVideoTitle } from "../../shared/workStatsMatch.js";
 import { publicVideoUrl, resolvedLink } from "../../shared/publishedVideoLink.js";
 import {
-  supportsWorkLink, isPublishedWork, workUrlOf, workLinkFields, retryDelays, linkNextAt,
+  supportsWorkLink, isPublishedWork, workUrlOf, workLinkFields, retryDelays, linkNextAt, canVerifyGzhSubmission,
 } from "../../shared/publishedWorkLink.js";
-import { matchArticleWork } from "./articleWorkMatch.js";
+import { matchArticleWork, matchGzhSubmission } from "./articleWorkMatch.js";
 import { collectAccount } from "./dataStats/collector.js";
 
 const recordKey = row => JSON.stringify([row.date, String(row.id)]);
-const canFetch = (row, recheck) => isPublishedWork(row) && supportsWorkLink(row) && (recheck || !workUrlOf(row));
+const canFetch = (row, recheck) => canVerifyGzhSubmission(row) ||
+  (isPublishedWork(row) && supportsWorkLink(row) && (recheck || !workUrlOf(row)));
 
 function partitionOf(row) {
   if (row.partition) return canonicalAccountPartition(row.partition, row.pt);
@@ -21,6 +22,7 @@ function partitionOf(row) {
 
 function sameAttempt(before, after) {
   return after && canFetch(after, true) && before.pt === after.pt && before.textType === after.textType &&
+    before.publishStatus === after.publishStatus &&
     before.publishWorkUrl === after.publishWorkUrl && before.videoLink === after.videoLink &&
     before.workLinkStatus === after.workLinkStatus && before.videoLinkStatus === after.videoLinkStatus &&
     partitionOf(before) === partitionOf(after) &&
@@ -127,6 +129,12 @@ export function createWorkLinkQueue({
       const nextKey = article ? "workLinkNextAt" : "videoLinkNextAt";
       const results = rows.map(row => {
         if (failure) return { [statusKey]: failure };
+        if (canVerifyGzhSubmission(row) || (platform === "公众号" && row.gzhReceipt && !row.publishWorkId)) {
+          const receipt = row.gzhReceipt || { startedAt: row.createTime, previousUrls: [] };
+          const previousUrls = [row.publishWorkUrl, row.previousWorkUrl].concat(receipt.previousUrls || []).filter(Boolean);
+          return matchGzhSubmission(works, row.bt || row.title || row.textOtherName,
+            { ...receipt, previousUrls }, row.lastPublishAt, now());
+        }
         // 旧记录可能只有链接。复查时先从已校验的链接恢复 ID，避免按标题误认另一条作品。
         // 百家号视频页的 vid 和创作后台的 article_id 并非同一字段。
         const publishWorkId = row.publishWorkId ||
@@ -165,7 +173,8 @@ export function createWorkLinkQueue({
           summary[state]++;
           return;
         }
-        const suppress = ["not_found", "deleted", "reviewing", "rejected", "no_url"].includes(state);
+        const recovering = canVerifyGzhSubmission(row);
+        const suppress = !recovering && ["not_found", "deleted", "reviewing", "rejected", "no_url"].includes(state);
         const update = write({
           type: "update", fileName: "pushData",
           item: {
@@ -173,7 +182,14 @@ export function createWorkLinkQueue({
             [nextKey]: ["login", "rejected", "deleted", "ready"].includes(state) ? null : nextCheck(row, now()),
             ...(suppress ? { publishWorkUrl: "", videoLink: "", publishVerified: false } : {}),
             ...(suppress || row.reviewStatus === "pending" ? { reviewStatus: null } : {}),
-            ...result,
+            ...(recovering && state !== "ready" ? { workLinkStatus: state } : result),
+            ...(row.gzhReceipt && state === "ready" ? { gzhReceipt: null } : {}),
+            ...(recovering && state === "ready" ? {
+              publishStatus: "success", publishAbnormalCount: Math.max(0, (Number(row.publishAbnormalCount) || 0) - 1),
+              publishSuccessCount: (Number(row.publishSuccessCount) || 0) + 1,
+              lastPublishMessage: "已在微信发表记录核实本次文章，已获取作品链接",
+              publishAbnormal: false, needsAttention: false, failScreenshot: "",
+            } : {}),
           },
         });
         summary.total++;

@@ -42,6 +42,20 @@ assert.strictEqual(baijiahaoState.form.category, "");
 assert.deepStrictEqual(baijiahaoState.tags, []);
 assert.strictEqual(baijiahaoState.form.summary, "");
 
+const gzh = buildArticleRepublishState({ pt: "公众号", summary: "  分享卡片摘要  ", category: "前端", tags: "旧标签" });
+assert.equal(gzh.form.summary, "分享卡片摘要");
+assert.equal(gzh.form.category, "");
+assert.deepEqual(gzh.tags, []);
+assert.equal(buildArticleRepublishState({ pt: "公众号" }).form.summary, "");
+assert.equal(gzh.gzhStatement, "含AI生成内容");
+assert.equal(gzh.gzhMassNotify, false);
+assert.equal(buildArticleRepublishState({ pt: "公众号", gzhMassNotify: true }).gzhMassNotify, true);
+assert.equal(buildArticleRepublishState({ pt: "公众号", data: { gzhMassNotify: "false" } }).gzhMassNotify, false);
+assert.equal(buildArticleRepublishState({ pt: "头条" }).gzhMassNotify, undefined);
+assert.equal(buildArticleRepublishState({ pt: "公众号", gzhStatement: "无需声明" }).gzhStatement, "无需声明");
+assert.equal(buildArticleRepublishState({ pt: "公众号", data: { gzhStatement: "个人观点，仅供参考" } }).gzhStatement, "个人观点，仅供参考");
+assert.equal(buildArticleRepublishState({ pt: "知乎" }).gzhStatement, undefined);
+
 assert.equal(buildArticleRepublishState({ pt: "知乎" }).zhihuStatement, "无声明");
 assert.equal(buildArticleRepublishState({ pt: "知乎", zhihuStatement: "包含剧透" }).zhihuStatement, "包含剧透");
 assert.equal(buildArticleRepublishState({ pt: "知乎", data: { zhihuStatement: "虚构创作" } }).zhihuStatement, "虚构创作");
