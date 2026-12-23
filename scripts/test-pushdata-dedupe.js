@@ -152,6 +152,22 @@ function readList() {
   assert.equal(repeated.length, 3);
   assert.equal(repeated[2].publishAttemptCount, 2);
   assert.equal(readList()[1].zhihuStatement, "无声明");
+  assert.equal(registerArticle({ pt: "公众号" }).length, 4);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "含AI生成内容" }).length, 5);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" }).length, 6);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" })[5].publishAttemptCount, 2);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: false }).length, 6);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: true }).length, 7);
+  // 后续同一篇重发失败或改存草稿，也不应丢失该账号之前的成功记录。
+  const first = registerArticle({ pt: "公众号", partition: "persist:新号公众号" }).at(-1);
+  const update = (row, fields) => changeData({ fileName: "pushData", type: "update",
+    item: { id: row.id, date: today(), ...fields } }).data.find(item => item.id === row.id);
+  update(first, { publishMode: "publish", publishStatus: "success" });
+  assert.equal(registerArticle({ pt: "公众号", partition: first.partition }).at(-1).gzhPublishedOnce, true);
+  assert.equal(update(first, { publishStatus: "failed" }).gzhPublishedOnce, true);
+  const draft = registerArticle({ pt: "公众号", partition: "persist:草稿公众号" }).at(-1);
+  update(draft, { publishMode: "draft", publishStatus: "draft", publishSuccessCount: 1 });
+  assert.equal(update(draft, { publishMode: "publish", publishStatus: "publishing" }).gzhPublishedOnce, undefined);
 
   console.log("pushdata-dedupe: 全部断言通过");
 })()

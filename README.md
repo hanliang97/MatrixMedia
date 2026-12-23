@@ -136,7 +136,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 | `list_accounts`      | 列出本机已登录账号，支持按平台过滤                          |
 | `list_history`       | 查询本机发布记录，支持按平台 / 状态 / 天数过滤              |
 | `publish_video`      | 发布视频到指定平台（最长 35 分钟，支持定时发布）            |
-| `publish_article`    | 发布掘金、头条号、百家号或知乎文章（需已登录对应账号）                            |
+| `publish_article`    | 发布掘金、头条号、百家号、知乎或公众号文章（需已登录对应账号）                  |
 | `get_publish_status` | 发布返回 `running` + `jobId` 后，用本工具查询该任务最终结果  |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
@@ -146,7 +146,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 
 > **发布是异步的**：`publish_video` / `publish_article` 返回 `running` 和 `jobId` 时，任务还没结束，需再调 `get_publish_status`（传 `jobId`）拿最终结果，不要直接判定成功。
 
-> **登录说明**：所有平台均需在 GUI 中完成登录后再通过 MCP 发布。MCP 运行在无头 stdio 环境，无法弹出扫码窗口。
+> **登录说明**　请先登录对应平台。MCP 复用桌面端的登录状态。在有图形桌面的电脑上，公众号公开发表可传 `show: true` 显示微信验证窗口。
 
 **DeepSeek Harness（DSH）**：[`dsh-plugin/`](./dsh-plugin) 目录是现成的 DSH 插件（范式同 [dsh-plugin-kuaizi-atom](https://github.com/hanliang97/dsh-plugin-kuaizi-atom)），在 DSH Web UI → 插件 → 添加插件 → Git 仓库中填入插件仓库地址即可一键接入上述 MCP 工具，详见 [dsh-plugin/README.md](./dsh-plugin/README.md)。
 
@@ -234,7 +234,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `cli login`           | **抖音**（`-p dy`）、**视频号**（`-p sph`）                                   | 终端二维码扫码登录                                             |
 | `cli publish`         | **8 个已自动化平台**（`dy \| tt \| ks \| blbl \| bjh \| sph \| xhs \| fqsp`） | 发布视频（本地路径或 http(s) URL，与 GUI「本地视频发布」等价） |
-| `cli publish-article` | **掘金、头条、百家号、知乎**（`juejin` / `tt` / `bjh` / `zhihu`） | 发布掘金文章、头条/百家号 Word 文章或导入知乎 DOCX 并设置封面和创作声明 |
+| `cli publish-article` | **掘金、头条、百家号、知乎、公众号**（`juejin` / `tt` / `bjh` / `zhihu` / `gzh`） | 发布掘金文章、头条/百家号 Word 文章、知乎 DOCX（支持封面和创作声明）或公众号 Word 文章 |
 | `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出所有账号并实时检测 cookie 登录态                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
 | `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
@@ -265,6 +265,9 @@ matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 
 # 导入知乎 DOCX 并立即公开发布（封面可选，创作声明默认「无声明」）
 matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png --zhihu-statement "虚构创作"
+
+# 导入公众号 Word 并保存草稿（封面必填，创作来源默认「含AI生成内容」，可用 --gzh-statement 改选）
+matrixmedia cli publish-article -p gzh --phone 账号名 --file ./article.docx --cover ./cover.png --draft
 
 # 查看账号 / 历史（JSON）
 matrixmedia cli accounts --json

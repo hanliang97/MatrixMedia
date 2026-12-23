@@ -10,7 +10,7 @@
         <el-radio-button label="article">文章管理</el-radio-button>
       </el-radio-group>
       <p class="page-desc">
-        {{ managementKind === "article" ? "发布知乎、头条、百家号或掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
+        {{ managementKind === "article" ? "发布公众号、知乎、头条、百家号或掘金文章，查看文章发布记录" : "选择视频或目录发布，也可将视频拖到本页；查看本地发布记录与审核状态" }}
       </p>
     </div>
 
@@ -90,6 +90,9 @@
                       <el-button type="text" size="mini" :title="workUrlOf(sub)"
                         @click="openWork(sub, index)">打开 <i class="el-icon-top-right" /></el-button>
                     </template>
+                    <el-button v-else-if="canVerifyGzhSubmission(sub)" type="text" size="mini"
+                      :disabled="!!linkBusy" :loading="linkQueries.includes(index + '/' + sub.id)"
+                      @click="fetchWorkLinks(sub, index)">核对发表记录</el-button>
                     <template v-else-if="!isPublishedWork(sub)">—</template>
                     <template v-else-if="!supportsWorkLink(sub)">
                       <span>暂无直链</span>
@@ -267,6 +270,7 @@ import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
 import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
+import { recordGzhStatement, recordGzhMassNotify } from "../../../shared/gzhStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   accountDisplayLabel,
@@ -283,7 +287,7 @@ import { resolvePublishCompletion } from "../../../shared/publishResult.js";
 import { resolvePublishStatus } from "../../../shared/publishStatusResolve.js";
 import { publishStatusText } from "../../../shared/publishStatusText.js";
 import {
-  workUrlOf, isPublishedWork, supportsWorkLink, publicWorkUrl, workLinkStatus, linkNextAt,
+  workUrlOf, isPublishedWork, supportsWorkLink, publicWorkUrl, workLinkStatus, linkNextAt, canVerifyGzhSubmission,
 } from "../../../shared/publishedWorkLink.js";
 import { canonicalAccountPartition } from "../../../shared/accountPartition.js";
 
@@ -465,6 +469,7 @@ export default {
     copy: copyToClipboard,
     workUrlOf,
     isPublishedWork,
+    canVerifyGzhSubmission,
     supportsWorkLink,
     workLinkStatus,
     linkLabel(row) {
@@ -544,7 +549,7 @@ export default {
       );
       // 用户明确点击「获取状态」时重新核对已有地址。批量获取仍只补缺失链接。
       const published = (row.showAlltype || [row]).filter(item =>
-        item.id && item.date && isPublishedWork(item) && supportsWorkLink(item));
+        item.id && item.date && (isPublishedWork(item) || canVerifyGzhSubmission(item)) && supportsWorkLink(item));
       if (!targets.length && !published.length) {
         this.$message.info((row.showAlltype || []).some(isNativeSchedule)
           ? "原生排期请到平台核对排期及公开状态"
@@ -626,7 +631,7 @@ export default {
       if (!row) return false;
       if (row.textType !== "article") return true;
       return (row.showAlltype || [row]).some(
-        (item) => isPublishedWork(item) && supportsWorkLink(item)
+        (item) => (isPublishedWork(item) || canVerifyGzhSubmission(item)) && supportsWorkLink(item)
       );
     },
     normalizeCount(v) {
@@ -695,6 +700,7 @@ export default {
       }
     },
     publishStatusType(status, reviewStatus, linkStatus) {
+      if (status === "abnormal" && linkStatus === "pending") return "warning";
       if (linkStatus === "not_found") return "warning";
       if (linkStatus === "deleted") return "info";
       if (status === "success" && (linkStatus === "rejected" || reviewStatus === "rejected")) return "danger";
@@ -718,8 +724,8 @@ export default {
     publishStatusText,
     isPublishFailed(row) {
       if (!row) return false;
-      // 知乎提交结果不明时禁止自动勾选重发，需先人工核对作品。
-      if (row.pt === "知乎" && row.publishStatus === "abnormal") return false;
+      // 知乎、公众号提交结果不明时禁止自动勾选重发，需先人工核对作品。
+      if (["知乎", "公众号"].includes(row.pt) && ["abnormal", "draft_unverified"].includes(row.publishStatus)) return false;
       if (
         ["fail", "failed", "expired", "abnormal", "login_required"].includes(
           String(row.publishStatus || "")
@@ -990,6 +996,8 @@ export default {
         this.getArticleField(row, "articleFilePath"),
         this.getArticleField(row, "coverPath"),
         recordZhihuStatement(row),
+        recordGzhStatement(row),
+        recordGzhMassNotify(row),
         this.getArticleField(row, "category"),
         this.getArticleTags(row),
         this.getArticleField(row, "summary"),
@@ -1149,6 +1157,7 @@ export default {
         return;
       }
       if (abnormal) {
+        const verifyingGzh = donePayload.pt === "公众号" && !!donePayload.gzhReceipt;
         await dataRequest({
           type: "update",
           fileName: "pushData",
@@ -1158,6 +1167,7 @@ export default {
             publishAbnormalCount:
               this.normalizeCount(row.publishAbnormalCount) + 1,
             publishStatus: "abnormal",
+            ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
             ...(failScreenshot ? { failScreenshot } : {}),
             lastPublishMessage:
               donePayload.message ||
@@ -1166,12 +1176,12 @@ export default {
           },
         });
         this.$notify({
-          title: "发布异常",
+          title: verifyingGzh ? "正在核对公众号发表记录" : "发布异常",
           message:
             donePayload.message ||
             `${donePayload.pt || ""} 发布后页面未跳转，请到平台确认是否已发布`,
-          type: "error",
-          duration: 0,
+          type: verifyingGzh ? "warning" : "error",
+          duration: verifyingGzh ? 5000 : 0,
         });
         this.loadRecords();
         return;
@@ -1190,7 +1200,7 @@ export default {
             : row.publishFailCount + 1,
           publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
           ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-          publishStatus: donePayload.pt === "知乎" && donePayload.loginRequired ? "login_required" : success
+          publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
             ? isDraftMode
               ? "draft"
               : "success"
@@ -1201,6 +1211,8 @@ export default {
             ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
           ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
             ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
+          ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
+            ? { gzhReceipt: donePayload.gzhReceipt } : {}),
           ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
           ...(donePayload.textType === "article" && donePayload.title
             ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
@@ -1215,8 +1227,8 @@ export default {
           lastPublishAt: Date.now(),
         },
       });
-      if (!success && donePayload.pt === "知乎" && donePayload.textType === "article") {
-        this.$notify({ title: "知乎文章未发布", message: donePayload.message, type: "warning", duration: 0 });
+      if (!success && ["知乎", "公众号"].includes(donePayload.pt) && donePayload.textType === "article") {
+        this.$notify({ title: donePayload.pt + (isDraftMode ? "草稿未保存" : "文章未发布"), message: donePayload.message, type: "warning", duration: 0 });
       }
       if (!success && donePayload.pt === "头条" && donePayload.textType === "article") {
         this.$notify({

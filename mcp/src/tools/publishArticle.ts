@@ -6,6 +6,19 @@ const ZHIHU_STATEMENTS = [
   '包含剧透', '包含医疗建议', '虚构创作', '包含理财内容',
   '包含 AI 辅助创作 作者对内容负责', '无声明',
 ];
+const GZH_STATEMENTS = [
+  '含AI生成内容', '素材来源官方媒体/网络新闻', '内容剧情演绎，仅供娱乐', '个人观点，仅供参考',
+  '健康医疗分享，仅供参考', '投资观点，仅供参考', '无需声明',
+];
+
+// MCP 独立发包，按桌面端 articleContent.js 的公众号计数规则校验。
+function gzhTextLength(text: string): number {
+  let units = 0;
+  for (const ch of text.replace(/\r\n?/g, '\n')) {
+    units += ch.codePointAt(0)! < 0x800 ? 1 : 2;
+  }
+  return Math.ceil(units / 2);
+}
 
 function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') {
@@ -41,14 +54,14 @@ function isPuppeteerDoneResult(value: unknown): value is Record<string, unknown>
 
 export const publishArticleTool: Tool = {
   name: 'publish_article',
-  description: '发布掘金、百家号、头条或知乎文章。知乎支持 DOCX 标题识别、可选封面和创作声明，立即公开发布。头条和百家号 Word 参数及草稿能力按平台规则生效。',
+  description: '发布掘金、百家号、头条、知乎或公众号文章。公众号支持 Word 文档和必选单图封面，draft 为 true 时仅存草稿，否则公开发表。知乎支持 DOCX 标题识别、可选封面和创作声明，立即公开发布。头条和百家号 Word 参数及草稿能力按平台规则生效。',
   inputSchema: {
     type: 'object',
     properties: {
       platform: {
         type: 'string',
-        enum: ['juejin', 'bjh', 'tt', 'zhihu'],
-        description: 'zhihu（知乎 DOCX）、tt（头条）、bjh（百家号）或 juejin（掘金）。',
+        enum: ['juejin', 'bjh', 'tt', 'zhihu', 'gzh'],
+        description: 'gzh（公众号）、zhihu（知乎 DOCX）、tt（头条）、bjh（百家号）或 juejin（掘金）。',
       },
       phone: {
         type: 'string',
@@ -56,7 +69,7 @@ export const publishArticleTool: Tool = {
       },
       title: {
         type: 'string',
-        description: '文章标题（知乎可选，最多 100 字；头条 2～30 字；百家号 2～64 字）。头条/百家号 DOCX 默认取文件名。',
+        description: '文章标题（公众号默认取文件名，最多 64 字；知乎可选，最多 100 字；头条 2～30 字；百家号 2～64 字）。头条/百家号 DOCX 默认取文件名。',
       },
       content: {
         type: 'string',
@@ -64,15 +77,17 @@ export const publishArticleTool: Tool = {
       },
       file: {
         type: 'string',
-        description: '文章文件路径（知乎 .docx 最大 30 MB；掘金 .md/.txt；百家号 .md/.txt/.docx/.pdf）。知乎和头条必须传文件。',
+        description: '文章文件路径（公众号必选 .doc/.docx 最大 15 MB；知乎 .docx 最大 30 MB；掘金 .md/.txt；百家号 .md/.txt/.docx/.pdf）。知乎和头条必须传文件。',
       },
       cover: {
         type: 'string',
-        description: '本地单图封面路径。百家号必须提供 cover 或 covers。',
+        description: '本地单图封面路径。公众号必选一张 JPG/PNG。百家号必须提供 cover 或 covers。',
       },
       covers: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3, description: '按顺序指定三张封面，和 cover 互斥。' },
       noCover: { type: 'boolean', description: '仅头条无封面。' },
       zhihuStatement: { type: 'string', enum: ZHIHU_STATEMENTS, description: '仅知乎，创作声明单选，省略时为「无声明」。' },
+      gzhStatement: { type: 'string', enum: GZH_STATEMENTS, description: '仅公众号，创作来源单选，默认「含AI生成内容」。选择「素材来源官方媒体/网络新闻」时须传 show: true 补充资料。' },
+      gzhMassNotify: { type: 'boolean', default: false, description: '仅公众号立即发表时可开启群发通知。次数用完时跳过通知，继续发表。' },
       ttStatements: { type: 'array', maxItems: 1, items: { type: 'string' }, description: '头条作品声明最多选择一项，例如 ["引用AI"]，空数组表示不声明。' },
       ttFirst: { type: 'boolean', description: '声明头条首发，须符合 72 小时独家要求。' },
       ttSyncMicro: { type: 'boolean', description: '同步发布微头条。' },
@@ -88,7 +103,7 @@ export const publishArticleTool: Tool = {
       },
       summary: {
         type: 'string',
-        description: '可选文章摘要（仅掘金）。',
+        description: '掘金和公众号可选。公众号摘要最多 120 字，留空由微信截取正文开头。',
       },
       publishAt: {
         type: 'string',
@@ -96,11 +111,11 @@ export const publishArticleTool: Tool = {
       },
       draft: {
         type: 'boolean',
-        description: '是否保存为草稿（tt / bjh）。',
+        description: '是否保存为草稿（tt / bjh / gzh）。',
       },
       show: {
         type: 'boolean',
-        description: '如果为 true，显示底层浏览器窗口。',
+        description: '公众号显示微信窗口，便于补充媒体来源或扫码。其他文章平台忽略。',
       },
     },
     additionalProperties: false,
@@ -109,8 +124,8 @@ export const publishArticleTool: Tool = {
 };
 
 export async function handlePublishArticle(args: Record<string, unknown>): Promise<string> {
-  if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt' && args.platform !== 'zhihu') {
-    throw new Error('platform must be juejin or bjh or tt or zhihu');
+  if (args.platform !== 'juejin' && args.platform !== 'bjh' && args.platform !== 'tt' && args.platform !== 'zhihu' && args.platform !== 'gzh') {
+    throw new Error('platform must be juejin or bjh or tt or zhihu or gzh');
   }
   const platform = args.platform;
 
@@ -131,10 +146,24 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   const file = getNonEmptyString(args.file);
   const cover = getNonEmptyString(args.cover);
   const covers = args.covers;
-  if (covers !== undefined && (!Array.isArray(covers) || covers.length !== 3 || covers.some(item => !getNonEmptyString(item)) || cover || platform === 'juejin' || platform === 'zhihu')) {
+  if (covers !== undefined && (!Array.isArray(covers) || covers.length !== 3 || covers.some(item => !getNonEmptyString(item)) || cover || platform === 'juejin' || platform === 'zhihu' || platform === 'gzh')) {
     throw new Error('covers 必须是三张图片，不能与 cover 一起使用');
   }
   if (args.noCover && (covers || cover)) throw new Error('noCover 与封面图片冲突');
+  if (args.gzhMassNotify !== undefined) {
+    if (platform !== 'gzh') throw new Error('仅公众号支持 gzhMassNotify');
+    if (typeof args.gzhMassNotify !== 'boolean') throw new Error('gzhMassNotify 必须为布尔值');
+    if (args.gzhMassNotify && args.draft) throw new Error('gzhMassNotify 仅用于立即发表，不能与 draft 同用');
+  }
+  if (args.gzhStatement !== undefined) {
+    if (platform !== 'gzh') throw new Error('仅公众号支持 gzhStatement');
+    if (typeof args.gzhStatement !== 'string' || !GZH_STATEMENTS.includes(args.gzhStatement)) {
+      throw new Error('公众号创作来源 gzhStatement 请选择以下一项：' + GZH_STATEMENTS.join('、'));
+    }
+    if (args.gzhStatement === '素材来源官方媒体/网络新闻' && args.show !== true) {
+      throw new Error('此创作来源需要 show: true，在微信窗口补充来源、事件时间和地点');
+    }
+  }
   if (args.zhihuStatement !== undefined) {
     if (platform !== 'zhihu') throw new Error('仅知乎支持 zhihuStatement');
     if (typeof args.zhihuStatement !== 'string' || !ZHIHU_STATEMENTS.includes(args.zhihuStatement)) {
@@ -148,14 +177,26 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
   for (const key of ['title', 'cover', 'publishAt']) {
     if (args[key] != null && !getNonEmptyString(args[key])) throw new Error(`${key} must be a non-empty string`);
   }
-  for (const key of ['draft', 'ttFirst', 'ttSyncMicro', 'noCover', 'bjhAi', 'bjhPodcast']) {
+  for (const key of ['draft', 'show', 'ttFirst', 'ttSyncMicro', 'noCover', 'bjhAi', 'bjhPodcast']) {
     if (args[key] != null && typeof args[key] !== 'boolean') throw new Error(`${key} must be boolean`);
   }
-  if (platform !== 'tt' && platform !== 'zhihu' && !(platform === 'bjh' && file && /\.docx$/i.test(file)) && title === null) throw new Error('title must be non-empty string');
+  if (platform !== 'tt' && platform !== 'zhihu' && platform !== 'gzh' && !(platform === 'bjh' && file && /\.docx$/i.test(file)) && title === null) throw new Error('title must be non-empty string');
   if (platform === 'bjh' && cover === null && !covers) {
     throw new Error('cover must be a non-empty local image path for bjh articles');
   }
-  if (platform === 'zhihu') {
+  if (platform === 'gzh') {
+    for (const key of ['content', 'category', 'tags', 'publishAt']) {
+      if (args[key] !== undefined) throw new Error('公众号 Word 导入不支持 ' + key);
+    }
+    if (!file || !/\.docx?$/i.test(file)) throw new Error('公众号 file 必须是 .doc 或 .docx');
+    if (!cover || !/\.(jpe?g|png)$/i.test(cover)) throw new Error('公众号 cover 必须是单张 JPG、JPEG 或 PNG 封面');
+    const actualTitle = typeof args.title === 'string' ? args.title : file.split(/[\\/]/).pop()!.replace(/\.docx?$/i, '').trim();
+    if (!actualTitle || gzhTextLength(actualTitle) > 64 || /[\r\n]/.test(actualTitle)) throw new Error('公众号标题须为单行文本，最多 64 字');
+    if (args.summary !== undefined) {
+      if (typeof args.summary !== 'string') throw new Error('公众号摘要必须为文本');
+      if (gzhTextLength(args.summary) > 120) throw new Error('公众号摘要最多 120 字');
+    }
+  } else if (platform === 'zhihu') {
     for (const key of ['content', 'category', 'tags', 'summary', 'publishAt', 'draft', 'covers']) {
       if (args[key] != null) throw new Error('知乎文档导入不接受 ' + key);
     }
@@ -198,6 +239,8 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     ...(Array.isArray(covers) ? covers.flatMap(image => ['--cover', image]) : []),
     ...(args.noCover ? ['--no-cover'] : []),
     ...(args.zhihuStatement !== undefined ? ['--zhihu-statement', args.zhihuStatement] : []),
+    ...(args.gzhStatement !== undefined ? ['--gzh-statement', args.gzhStatement] : []),
+    ...(args.gzhMassNotify === true ? ['--gzh-mass-notify'] : []),
     ...(Array.isArray(args.ttStatements) ? args.ttStatements.flatMap(item => ['--tt-statement', item]) : []),
     ...(args.ttFirst ? ['--tt-first'] : []),
     ...(args.ttSyncMicro ? ['--tt-sync-micro'] : []),
@@ -248,8 +291,15 @@ export async function handlePublishArticle(args: Record<string, unknown>): Promi
     });
   }
 
-  if ((platform === 'tt' || platform === 'zhihu') && result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
-    return JSON.stringify({ status: result.lastJson.resultStatus, id: result.lastJson.id, message: result.lastJson.message });
+  if ((platform === 'tt' || platform === 'zhihu' || platform === 'gzh') && result.exitCode === 4 && isPuppeteerDoneResult(result.lastJson)) {
+    return JSON.stringify({
+      status: result.lastJson.resultStatus,
+      id: result.lastJson.id,
+      ...(platform === 'gzh' && result.lastJson.publishMode === 'draft'
+        ? { publishMode: 'draft', draftVerified: result.lastJson.draftVerified === true }
+        : {}),
+      message: result.lastJson.message,
+    });
   }
   if (result.exitCode === 4) {
     throw new Error('草稿/发布需人工核对: ' + getCliMessage(result, '未能确认保存结果，请到平台核对'));

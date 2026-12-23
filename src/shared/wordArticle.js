@@ -6,7 +6,7 @@ export const TT_STATEMENTS = [
 ];
 
 export function wordTitle(path) {
-  return String(path || "").split(/[\\/]/).pop().replace(/\.docx$/i, "").trim();
+  return String(path || "").split(/[\\/]/).pop().replace(/\.docx?$/i, "").trim();
 }
 
 export function newWordSettings() {

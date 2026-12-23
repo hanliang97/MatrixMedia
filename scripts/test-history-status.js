@@ -108,10 +108,13 @@ try {
   fs.writeFileSync(path.join(dir, `${date}.json`), JSON.stringify([
     { id: "zhihu", pt: "知乎", publishStatus: "failed", zhihuStatement: "虚构创作" },
     { id: "old", pt: "知乎", publishStatus: "success" },
+    { id: "gzh", pt: "公众号", publishStatus: "success", gzhStatement: "含AI生成内容", gzhMassNotify: true },
   ]));
   const zhihu = run(["-p", "zhihu"]);
   assert.strictEqual(zhihu.find(r => r.id === "zhihu").zhihuStatement, "虚构创作");
   assert.strictEqual(zhihu.find(r => r.id === "old").zhihuStatement, undefined);
+  assert.strictEqual(run(["-p", "gzh"])[0].gzhStatement, "含AI生成内容");
+  assert.strictEqual(run(["-p", "gzh"])[0].gzhMassNotify, true);
 } finally {
   Module._load = origLoad;
   fs.rmSync(tmp, { recursive: true, force: true });

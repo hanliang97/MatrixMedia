@@ -36,7 +36,7 @@
       </p>
     </el-card>
 
-    <el-card v-if="title !== '知乎'" class="section-card" shadow="never">
+    <el-card v-if="!['知乎', '公众号'].includes(title)" class="section-card" shadow="never">
       <div slot="header" class="card-header">
         <span>发布设置</span>
         <el-tag v-if="isXhsPlatform && useRealBrowser" size="mini" type="success"

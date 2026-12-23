@@ -9,6 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 import { handlePublishArticle, publishArticleTool } from '../dist/tools/publishArticle.js';
 import zhihu from '../../src/shared/zhihuStatement.js';
+import gzh from '../../src/shared/gzhStatement.js';
 
 async function withFakeMatrixmedia(script, fn) {
   const dir = await mkdtemp(path.join(tmpdir(), 'matrixmedia-mcp-test-'));
@@ -239,5 +240,134 @@ test('知乎默认使用 DOCX 标题识别，可选覆盖标题和封面并保�
   for (const bad of [{ draft: true }, { publishAt: '2027-01-01' }, { tags: '话题' },
     { file: 'a.pdf' }, { cover: 'a.webp' }, { content: '正文' }, { title: '字'.repeat(101) }]) {
     await assert.rejects(handlePublishArticle({ ...args, ...bad }), /知乎/);
+  }
+});
+
+test('公众号扫码后核对到本次新增文章，透传公开作品链接', async () => {
+  const args = { platform: 'gzh', phone: '示例账号', file: '文档.docx', cover: '封面.png', show: true };
+  const publishWorkId = 'AbCdEfGhIjKlMnOpQrStUv';
+  const publishWorkUrl = 'https://mp.weixin.qq.com/s/' + publishWorkId;
+  const receipt = { channel: 'puppeteerFile-done', status: true, workLinkStatus: 'ready',
+    publishVerified: true, publishWorkUrl, publishWorkId, message: '公众号文章已发表' };
+  await withFakeMatrixmedia(`console.log(JSON.stringify(${JSON.stringify(receipt)}));`, async () => {
+    const result = JSON.parse(await handlePublishArticle(args));
+    assert.equal(result.status, 'success');
+    assert.equal(result.publishWorkUrl, publishWorkUrl);
+    assert.equal(result.publishWorkId, publishWorkId);
+    assert.equal(result.publishVerified, true);
+  });
+});
+
+test('公众号群发通知默认关闭，仅明确开启时传给立即发表任务', async () => {
+  const args = { platform: 'gzh', phone: '示例账号', file: '文档.docx', cover: '封面.png' };
+  assert.equal(publishArticleTool.inputSchema.properties.gzhMassNotify.default, false);
+  for (const gzhMassNotify of [undefined, false, true]) {
+    const expected = ['publish-article', '-p', 'gzh', '--phone', args.phone, '--file', args.file,
+      '--cover', args.cover, ...(gzhMassNotify ? ['--gzh-mass-notify'] : [])];
+    const message = gzhMassNotify ? '公众号文章已发表，群发通知次数已用完，已跳过通知' : '公众号文章已发表';
+    await withFakeMatrixmedia(`require('node:assert/strict').deepEqual(process.argv.slice(2), ${JSON.stringify(expected)});
+      console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,message:${JSON.stringify(message)}}));`, async () => {
+      const result = JSON.parse(await handlePublishArticle({ ...args, gzhMassNotify }));
+      assert.equal(result.status, 'success');
+      assert.equal(result.message, message);
+    });
+  }
+  await assert.rejects(handlePublishArticle({ ...args, platform: 'zhihu', gzhMassNotify: true }), /仅公众号/);
+  await assert.rejects(handlePublishArticle({ ...args, gzhMassNotify: 'true' }), /布尔值/);
+  await assert.rejects(handlePublishArticle({ ...args, draft: true, gzhMassNotify: true }), /draft/);
+});
+
+test('公众号创作来源与桌面端一致，媒体来源需显示微信窗口', async () => {
+  const args = { platform: 'gzh', phone: '示例账号', file: '文档.docx', cover: '封面.png', draft: true };
+  assert.deepEqual(publishArticleTool.inputSchema.properties.gzhStatement.enum, gzh.GZH_STATEMENTS);
+  for (const gzhStatement of gzh.GZH_STATEMENTS) {
+    const show = gzhStatement === gzh.GZH_MEDIA_STATEMENT;
+    const expected = ['publish-article', '-p', 'gzh', '--phone', args.phone, '--file', args.file,
+      '--cover', args.cover, '--gzh-statement', gzhStatement, '--draft', ...(show ? ['--show'] : [])];
+    await withFakeMatrixmedia(`require('node:assert/strict').deepEqual(process.argv.slice(2), ${JSON.stringify(expected)});
+      console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,draftVerified:true}));`, async () => {
+      const result = JSON.parse(await handlePublishArticle({ ...args, gzhStatement, show }));
+      assert.equal(result.draftVerified, true);
+    });
+  }
+  for (const value of ['', '未知', ['无需声明'], null, true]) {
+    await assert.rejects(handlePublishArticle({ ...args, gzhStatement: value }), /gzhStatement/);
+  }
+  await assert.rejects(handlePublishArticle({ ...args, gzhStatement: gzh.GZH_MEDIA_STATEMENT }), /show/);
+  await assert.rejects(handlePublishArticle({ ...args, show: 'false' }), /show must be boolean/);
+  await assert.rejects(handlePublishArticle({ ...args, platform: 'zhihu', gzhStatement: '无需声明' }), /仅公众号/);
+});
+
+test('公众号必须提供 Word 和单图封面，可保存草稿并透传核验回执', async () => {
+  const args = {
+    platform: 'gzh',
+    phone: '示例账号',
+    file: '公众号文章.docx',
+    cover: '公众号封面.png',
+    summary: '自定义分享摘要 ABC',
+    gzhStatement: '含AI生成内容',
+    draft: true,
+  };
+  const expected = [
+    'publish-article', '-p', 'gzh', '--phone', args.phone,
+    '--file', args.file, '--cover', args.cover, '--gzh-statement', args.gzhStatement, '--summary', args.summary, '--draft',
+  ];
+  const script = "require('node:assert/strict').deepEqual(process.argv.slice(2)," +
+    JSON.stringify(expected) + "); process.stdout.write(JSON.stringify({channel:'puppeteerFile-done'," +
+    "status:true,publishMode:'draft',draftVerified:true,message:'草稿已保存并核验'})+'\\n');";
+  await withFakeMatrixmedia(script, async () => {
+    const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+    const client = new Client({name:'gzh-article-test', version:'1'});
+    try {
+      await client.connect(new StdioClientTransport({command:process.execPath, args:[entry],
+        env:{...process.env, MATRIXMEDIA_INLINE_WAIT_MS:'20000'}}));
+      const response = await client.callTool({name:'publish_article', arguments:args});
+      assert.ok(!response.isError, response.content[0].text);
+      const { jobId, kind, platform, phone, elapsedSeconds, ...receipt } = JSON.parse(response.content[0].text);
+      assert.ok(jobId && elapsedSeconds >= 0);
+      assert.equal(kind, 'publish_article');
+      assert.equal(platform, 'gzh');
+      assert.equal(phone, args.phone);
+      assert.deepEqual(receipt, {
+        status: 'success',
+        publishMode: 'draft',
+        draftVerified: true,
+        message: '草稿已保存并核验',
+      });
+    } finally { await client.close(); }
+  });
+
+  await assert.rejects(handlePublishArticle({ ...args, cover: undefined }), /cover/);
+  await assert.rejects(handlePublishArticle({ ...args, file: 'article.pdf' }), /公众号 file/);
+  await assert.rejects(handlePublishArticle({ ...args, summary: '字'.repeat(120) + 'a' }), /摘要最多 120 字/);
+  await assert.rejects(handlePublishArticle({ ...args, summary: 123 }), /摘要必须为文本/);
+  await assert.rejects(handlePublishArticle({ ...args, content: '正文' }), /公众号 Word 导入/);
+  await assert.rejects(handlePublishArticle({ ...args, covers: ['a.png', 'b.png', 'c.png'] }), /covers/);
+  await assert.rejects(handlePublishArticle({ ...args, zhihuStatement: '无声明' }), /仅知乎/);
+});
+
+test('公众号标题和摘要按微信计数器的半字边界校验', async () => {
+  const args = { platform: 'gzh', phone: '示例账号', file: '示例.docx', cover: '封面.jpg',
+    draft: true, title: 'é'.repeat(128), summary: '文'.repeat(119) + 'ΑΒ' };
+  await withFakeMatrixmedia("console.log(JSON.stringify({channel:'puppeteerFile-done',status:true,draftVerified:true}));", async () => {
+    assert.equal(JSON.parse(await handlePublishArticle(args)).draftVerified, true);
+    await assert.rejects(handlePublishArticle({ ...args, title: args.title + 'A' }), /64 字/);
+    await assert.rejects(handlePublishArticle({ ...args, summary: args.summary + 'A' }), /120 字/);
+    await assert.rejects(handlePublishArticle({ ...args, title: '文'.repeat(63) + '👋🏽' }), /64 字/);
+  });
+});
+
+test('公众号未核验草稿与未确认发表都保留原回执，不能显示成功', async () => {
+  const args = { platform: 'gzh', phone: '示例账号', file: '示例.doc', cover: '封面.jpg' };
+  for (const draft of [true, false]) {
+    const resultStatus = draft ? 'needs_attention' : 'publish_abnormal';
+    const receipt = { channel:'puppeteerFile-done', status:false, resultStatus,
+      publishMode: draft ? 'draft' : 'publish', message:'请核对', id:'123' };
+    await withFakeMatrixmedia("console.log(JSON.stringify(" + JSON.stringify(receipt) + ")); process.exitCode=4;", async () => {
+      assert.deepEqual(JSON.parse(await handlePublishArticle({ ...args, draft })), {
+        status: resultStatus, message: '请核对', id:'123',
+        ...(draft ? {publishMode:'draft', draftVerified:false} : {}),
+      });
+    });
   }
 });

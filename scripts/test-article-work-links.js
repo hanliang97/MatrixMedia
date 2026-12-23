@@ -18,7 +18,7 @@ require("@babel/register")({
 const { changeData, readWorkRecords } = require("../src/main/server/utils");
 const { createWorkLinkQueue } = require("../src/main/services/publishedWorkLinks");
 const { articleTime, matchArticleWork } = require("../src/main/services/articleWorkMatch");
-const { workUrlOf, workLinkFields, retryDelays, articleLink } = require("../src/shared/publishedWorkLink");
+const { workUrlOf, workLinkFields, retryDelays, articleLink, canVerifyGzhSubmission } = require("../src/shared/publishedWorkLink");
 const { parseHistoryArgs } = require("../src/main/cli/parseHistoryArgs");
 const { runHistoryCli } = require("../src/main/cli/runHistoryCli");
 const { buildPublishHistoryCsv } = require("../src/shared/publishHistoryCsv");
@@ -106,6 +106,64 @@ async function checkBrowser() {
   } finally { await browser.close(); }
 }
 
+async function checkGzhRecovery() {
+  const old = "https://mp.weixin.qq.com/s/OldLinkAbCDeFgHiJkLmNo";
+  const fresh = "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv";
+  const article = { ...base, id: "gzh", pt: "公众号", publishMode: "publish", publishStatus: "publishing",
+    publishSuccessCount: 0, partition: "persist:测试公众号" };
+  const selected = { records: [{ date, id: article.id }], recheck: true };
+  const oldRow = { title, url: old, timeText: "今天 13:05" };
+  const newRow = { ...oldRow, url: fresh };
+  const receipt = { startedAt: start, previousUrls: [old] };
+  const failed = { id: article.id, publishStatus: "abnormal", lastPublishAt: start + 35000,
+    publishAbnormalCount: 1, gzhReceipt: receipt };
+  const legacy = { ...article, ...failed, publishAttemptCount: 1, createTime: start, gzhReceipt: undefined,
+    lastPublishMessage: "未能在微信「近期发表」中唯一核实本次文章" };
+  assert.equal(canVerifyGzhSubmission(legacy), true);
+  for (const fields of [{ publishMode: "draft" }, { publishStatus: "failed" }, { publishAttemptCount: 2 },
+    { lastPublishMessage: "扫码等待超时" }, { pt: "头条" }, { publishWorkUrl: old }]) {
+    assert.equal(canVerifyGzhSubmission({ ...legacy, ...fields }), false);
+  }
+  write("add", article);
+  write("update", failed);
+  assert.equal(read("gzh").workLinkNextAt, failed.lastPublishAt + 30000);
+  let works = [oldRow], now = failed.lastPublishAt + 30000;
+  const refresh = createWorkLinkQueue({ now: () => now, collect: async opts => {
+    assert.equal(opts.partition, article.partition);
+    assert.equal(opts.article, true);
+    return { works, complete: false };
+  } });
+  assert.equal((await refresh({ automatic: true, records: selected.records })).missing, 1);
+  assert.equal(read("gzh").workLinkNextAt, failed.lastPublishAt + 120000);
+  for (const row of [{ ...newRow, timeText: "今天 13:11" }, { ...newRow, deleted: true },
+    { ...newRow, rejected: true }, { ...newRow, reviewing: true }, { ...newRow, url: "" }]) {
+    works = [oldRow, row];
+    await refresh(selected);
+    assert.equal(read("gzh").publishStatus, "abnormal");
+    assert.equal(workUrlOf(read("gzh")), "");
+  }
+  works = [oldRow, newRow, { ...newRow, url: fresh.replace("Ab", "Cd") }];
+  assert.equal((await refresh(selected)).ambiguous, 1);
+  assert.equal(read("gzh").publishSuccessCount, 0);
+  works = [oldRow, newRow];
+  now = failed.lastPublishAt + 120000;
+  assert.equal((await refresh({ automatic: true, records: selected.records })).ready, 1);
+  assert.equal((await refresh(selected)).ready, 1);
+  const result = read("gzh");
+  assert.equal(result.publishStatus, "success");
+  assert.equal(result.publishSuccessCount, 1);
+  assert.equal(result.publishAbnormalCount, 0);
+  assert.equal(result.lastPublishAt, failed.lastPublishAt);
+  assert.equal(result.workLinkNextAt, null);
+  assert.equal(result.gzhReceipt, null);
+  assert.equal(workUrlOf(result), fresh);
+  const [cli] = await history("--all", "-p", "gzh");
+  assert.equal(cli.publishVerified, true);
+  assert.equal(cli.publishWorkUrl, fresh);
+  assert.equal(cli.status, "success");
+  write("delete", { id: article.id });
+}
+
 async function main() {
   assert.deepEqual(articleLink("百家号", bjhListUrl + "&from=feed#ref"),
     { publishWorkUrl: urls.百家号, publishWorkId: id });
@@ -119,6 +177,7 @@ async function main() {
     "http://baijiahao.baidu.com/s?id=123abc",
   ]) assert.equal(articleLink("百家号", invalid), null);
   assert.equal(articleLink("头条", urls.头条.replace("https:", "http:")), null);
+  await checkGzhRecovery();
   assert.equal(articleTime("12-31 23:59", Date.parse("2027-01-01T00:05+08:00")), Date.parse("2026-12-31T23:59+08:00"));
   assert.equal(articleTime("今天 13:05", start), start - 12000);
   assert.equal(retryDelays(base).length, 9);

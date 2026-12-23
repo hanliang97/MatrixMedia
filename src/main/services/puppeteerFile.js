@@ -19,7 +19,7 @@ import {
 } from "../../shared/xhsPublishPolicy.js";
 import { resolveChromePath } from "./chromeConfig.js";
 import xhsChromeHandler from "./upLoad/xhsChrome.js";
-import { isPlatformLoginUrl } from "../../shared/platformPageState.js";
+import { isNewGzhEditor, isPlatformLoginUrl } from "../../shared/platformPageState.js";
 import {
   DEVTOOLS_PROTOCOL_TIMEOUT_MS,
   readDevToolsVersion,
@@ -360,6 +360,14 @@ function isExpectedPublishUrl(data, currentUrl) {
       return url.origin === "https://zhuanlan.zhihu.com" && /^\/(write|p\/\d+\/edit)\/?$/.test(url.pathname);
     } catch (_) { return false; }
   }
+  if (data && data.pt === "公众号" && data.textType === "article") {
+    try {
+      const url = new URL(currentUrl);
+      if (url.origin !== "https://mp.weixin.qq.com") return false;
+      if (url.pathname === "/" || url.pathname === "/cgi-bin/home") return true;
+      return url.pathname === "/cgi-bin/appmsg" && url.searchParams.get("action") === "edit";
+    } catch (_) { return false; }
+  }
   if (currentUrl === data.url) return true;
   if (data && data.pt === "掘金") {
     try {
@@ -539,6 +547,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
   }
   const isToutiaoArticle = data.pt === "头条" && data.textType === "article";
   const isZhihuArticle = data.pt === "知乎" && data.textType === "article";
+  const isGzhArticle = data.pt === "公众号" && data.textType === "article";
+  const loadBeforeConnect = isToutiaoArticle || isGzhArticle;
   const maxRetries = getPublishAttemptLimit(data, 5);
   let currentAttempt = 0;
   let finished = false;
@@ -884,9 +894,9 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         );
       }
 
-      // 头条文章按账号登录窗口的方式先加载原生编辑器。预先接入通用插件、
-      // 注入页面脚本时，开启云端草稿的账号可能收到 7050「保存失败」。
-      if (!isToutiaoArticle) {
+      // 与账号管理一致，先原生加载再接入 Puppeteer。通用脚本会干扰
+      // 公众号首页和编辑器布局，也可能导致头条云端草稿保存失败（7050）。
+      if (!loadBeforeConnect) {
         browser = await connectDevTools(app, puppeteer);
         activeBrowser = browser;
       }
@@ -897,8 +907,9 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         : data?.show ?? false;
       win = new BrowserWindow({
         show: initialShow,
-        width: data?.width ?? 1300,
+        width: data?.width ?? (isGzhArticle ? 1200 : 1300),
         height: data?.height ?? 800,
+        autoHideMenuBar: isGzhArticle,
         title: `${data.partition} (尝试${currentAttempt}/${maxRetries})`,
         webPreferences: {
           partition: data.partition,
@@ -984,6 +995,23 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       win.on("closed", () => {
         cleanupAttemptWindow();
         if (finished) return;
+        if (isGzhArticle && data.gzhDraftSaveAttempted) {
+          safeReply("puppeteerFile-done", {
+            ...data, status: true, publishMode: "draft", draftVerified: false,
+            draftUnverified: true, needsAttention: true, noRetry: true,
+            outcome: "draft_unverified", message: "公众号草稿保存后窗口关闭，尚未重新打开核验，请检查草稿箱。",
+          });
+          finishOnce();
+          return;
+        }
+        if (isGzhArticle && data.gzhSubmitAttempted) {
+          safeReply("puppeteerFile-done", {
+            ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
+            outcome: "publish_abnormal", message: "公众号提交后窗口关闭，请先到公众号草稿箱或发表记录核对，避免重复操作。",
+          });
+          finishOnce();
+          return;
+        }
         if (isZhihuArticle && data.zhihuSubmitAttempted) {
           safeReply("puppeteerFile-done", {
             ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
@@ -1056,9 +1084,20 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
             }
             return;
           }
+          if (isGzhArticle && data.gzhDraftSaveAttempted) {
+            safeReply("puppeteerFile-done", {
+              ...data, status: true, publishMode: "draft", draftVerified: false,
+              draftUnverified: true, needsAttention: true, noRetry: true,
+              outcome: "draft_unverified", message: "公众号草稿保存后页面异常退出，尚未重新打开核验，请检查草稿箱。",
+            });
+            finishOnce();
+            if (win && !win.isDestroyed()) closePublishWinProgrammatically(win);
+            return;
+          }
           safeReply("puppeteerFile-done", {
             ...data,
-            ...(isToutiaoArticle || (isZhihuArticle && data.zhihuSubmitAttempted) ? {
+            ...(isToutiaoArticle || (isZhihuArticle && data.zhihuSubmitAttempted) ||
+              (isGzhArticle && data.gzhSubmitAttempted) ? {
               status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
               outcome: "publish_abnormal",
               message: `${data.pt}文章发布窗口异常关闭，请先到平台作品管理和草稿箱核对，避免重复发布。`,
@@ -1104,7 +1143,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         // choice === 1：用户明确选择中止发布，跳过页面 beforeunload 二次弹窗直接走关窗跳过链路
         skipCloseConfirmation(win);
       });
-      if (!isToutiaoArticle) {
+      if (!loadBeforeConnect) {
         page = await pie.getPage(browser, win);
         activePage = page;
       }
@@ -1268,7 +1307,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       });
 
       // 平台自己打开的弹窗（预览/编辑/确认等）同源放行，跨域仍拒绝
-      installSameSitePopupPolicy(win);
+      // 公众号从首页点「文章」可能打开新窗口，后续导入和回执仍需绑定同一任务。
+      installSameSitePopupPolicy(win, isGzhArticle ? url =>
+        isNewGzhEditor(url) && /^https:\/\/mp\.weixin\.qq\.com\/(?:cgi-bin\/home)?(?:[?#]|$)/.test(win.webContents.getURL())
+        : undefined);
 
       // 站点在上传中常注册 beforeunload；用户主动关窗时二次确认，程序自动关窗见 skipCloseConfirmation。
       win.webContents.on("will-prevent-unload", (event) => {
@@ -1344,7 +1386,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         await win.loadURL(data.url);
       }
 
-      if (isToutiaoArticle) {
+      if (loadBeforeConnect) {
         if (finished || win.isDestroyed()) return;
         browser = await connectDevTools(app, puppeteerCore);
         if (finished || win.isDestroyed()) {
@@ -1572,6 +1614,27 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     runtimeTask.setCancelHandler((reason) => {
       if (finished) return;
       const message = reason || "上传任务已主动中断";
+      if (isGzhArticle && data.gzhSubmitAttempted) {
+        safeReply("puppeteerFile-done", {
+          ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
+          outcome: "publish_abnormal", message: "公众号提交后任务中断，请到公众号草稿箱或发表记录核对，避免重复操作。",
+        });
+        const publishingWindow = activeWin;
+        finishOnce();
+        closePublishWinProgrammatically(publishingWindow);
+        return;
+      }
+      if (isGzhArticle && data.gzhDraftSaveAttempted) {
+        safeReply("puppeteerFile-done", {
+          ...data, status: true, publishMode: "draft", draftVerified: false,
+          draftUnverified: true, needsAttention: true, noRetry: true,
+          outcome: "draft_unverified", message: "公众号草稿保存后任务中断，尚未重新打开核验，请检查草稿箱。",
+        });
+        const publishingWindow = activeWin;
+        finishOnce();
+        closePublishWinProgrammatically(publishingWindow);
+        return;
+      }
       if (isZhihuArticle && data.zhihuSubmitAttempted) {
         safeReply("puppeteerFile-done", {
           ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,

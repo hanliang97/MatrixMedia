@@ -165,6 +165,10 @@ export function runHistoryCli(options) {
         ...workLinkFields(item),
         failCount: Number(item.publishFailCount) || 0,
         ...(item.pt === "知乎" && item.zhihuStatement ? { zhihuStatement: item.zhihuStatement } : {}),
+        ...(item.pt === "公众号" && item.gzhStatement ? { gzhStatement: item.gzhStatement } : {}),
+        ...(item.pt === "公众号" && typeof item.gzhMassNotify === "boolean" ? { gzhMassNotify: item.gzhMassNotify } : {}),
+        ...(item.pt === "公众号" && ["draft", "draft_unverified"].includes(status) && typeof item.draftVerified === "boolean"
+          ? { draftVerified: item.draftVerified } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",
@@ -228,7 +232,8 @@ export function runHistoryCli(options) {
     statusLabel(r.status),
     `${r.successCount}/${r.attemptCount}`,
     truncate(r.title, MAX_TITLE),
-    truncate(r.lastMessage, MAX_MSG) + (r.zhihuStatement ? `  创作声明：${r.zhihuStatement}` : ""),
+    truncate(r.lastMessage, MAX_MSG) + (r.zhihuStatement ? `  创作声明：${r.zhihuStatement}` : "") +
+      (r.gzhStatement ? `  创作来源：${r.gzhStatement}` : ""),
     r.publishWorkUrl || "-",
     reviewLabel(sourceRows.get(r)) || "-",
   ]);

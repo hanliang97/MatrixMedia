@@ -19,7 +19,7 @@ export const listHistoryTool: Tool = {
       },
       platform: {
         type: 'string',
-        enum: ['dy', 'ks', 'blbl', 'bjh', 'tt', 'sph', 'xhs', 'fqsp', 'zhihu', 'juejin'],
+        enum: ['dy', 'ks', 'blbl', 'bjh', 'tt', 'sph', 'xhs', 'fqsp', 'zhihu', 'juejin', 'gzh'],
       },
       status: {
         type: 'string',
