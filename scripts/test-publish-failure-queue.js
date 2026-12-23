@@ -57,6 +57,12 @@ async function main() {
         return { disconnect() { disconnects++; } };
       },
       getPage: async (_, win, allowBlank) => ({
+        async goto(url, options) {
+          assert.strictEqual(options.waitUntil, "domcontentloaded");
+          assert.ok(options.timeout > 0 && options.timeout <= 60000);
+          harness.currentUrl = url;
+          harness.biliNavigations++;
+        },
         evaluateOnNewDocument: async () => { if (allowBlank === false) articleSteps.push("inject"); },
         setUserAgent: async () => articleSteps.push("override-ua"),
         allowBlank,
@@ -64,6 +70,7 @@ async function main() {
         screenshot: async () => { screenshots++; return Buffer.alloc(0); },
       }),
     },
+    biliNavigations: 0,
     async finishArticle(page, data, win, event) {
       articleSteps.push(page.allowBlank === false ? "loaded-editor" : "blank-page");
       event.reply("puppeteerFile-done", { ...data, status: true, draftVerified: true });
@@ -160,6 +167,7 @@ async function main() {
     }
     assert.strictEqual(finished, 5, "失败重试与百家号前置校验都必须结束任务");
     assert.deepStrictEqual(attempts, [...Array(5).fill("first"), ...Array(5).fill("second")]);
+    assert.strictEqual(harness.biliNavigations, 10, "B 站每次尝试都应在 DOM 就绪后进入上传流程");
     assert.strictEqual(noRetryAttempts, 1, "带 noRetry 的百家号素材失败只执行一次");
     assert.strictEqual(windowsCreated, 11, "无效标题和缺少封面的百家号文章应在创建发布窗口前被拦截");
     const completions = replies.filter((item) => item.channel === "puppeteerFile-done");

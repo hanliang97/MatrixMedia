@@ -1376,8 +1376,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         }
       }
 
-      if (data.pt.indexOf("视频") !== -1) {
-        // 视频号原来用 page.goto + domcontentloaded，保持不变避免回归。
+      if (data.pt.indexOf("视频") !== -1 || data.pt === "哔哩哔哩") {
+        // B 站投稿页的上传控件可能早于其他资源就绪，避免等待整页 load 卡住选文件。
         await page.goto(data.url, {
           waitUntil: "domcontentloaded",
           timeout: 60000,
