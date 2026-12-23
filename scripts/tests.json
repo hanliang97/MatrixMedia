@@ -119,6 +119,11 @@
       "file": "scripts/test-blbl-cover.js"
     },
     {
+      "name": "blbl-upload",
+      "file": "scripts/test-blbl-upload.js",
+      "description": "B 站上传入口、选文件无响应、编辑器就绪与关窗回归"
+    },
+    {
       "name": "change-data-path",
       "file": "scripts/test-change-data-path.js",
       "description": "业务数据读写（POST /changeData → server/utils.changeData）入参校验回归测试"
