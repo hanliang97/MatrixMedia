@@ -36,7 +36,11 @@ export function validateWordTarget(pt, title, options) {
   if (pt === "头条") {
     const length = countArticleTitleLength(title);
     if (length < 2 || length > 30) throw new Error("头条号标题须为 2～30 字，请修改发布页标题");
-    if ((options.statements || []).some(item => !TT_STATEMENTS.includes(item))) {
+    const statements = options.statements ?? [];
+    if (!Array.isArray(statements) || statements.length > 1) {
+      throw new Error("头条作品声明最多选择一项，请重新选择或不声明");
+    }
+    if (statements.some(item => !TT_STATEMENTS.includes(item))) {
       throw new Error("不支持的头条作品声明");
     }
   }

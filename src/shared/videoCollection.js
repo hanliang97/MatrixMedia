@@ -98,10 +98,14 @@ export function matchCollectionOption(options, targetName, platformName = "平�
   }
 
   const fullMatches = realOptions.filter((opt) => opt.normFull === target);
+  // 精确匹配（整段文本全等）之外，还要看「首行同名」的项：
+  // 下拉项常是多行（首行合集名 + 第二行作品数），一条带作品数、一条不带时，
+  // 只看 fullMatches 会把另一条同名漏掉、判成不歧义然后误选（#169）。
+  const firstLineMatches = realOptions.filter((opt) => opt.firstLine === target);
   const matches =
-    fullMatches.length > 0
+    fullMatches.length > 0 && firstLineMatches.length <= fullMatches.length
       ? fullMatches
-      : realOptions.filter((opt) => opt.firstLine === target);
+      : firstLineMatches;
 
   if (matches.length === 0) {
     return {

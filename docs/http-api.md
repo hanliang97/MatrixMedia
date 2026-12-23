@@ -71,7 +71,7 @@
 | `xhs`  | 小红书   | xiaohongshu / 小红书   | 是     |
 | `fqsp` | 番茄视频 | fanqie / fq / 番茄视频 | 可用   |
 
-> 掘金文章请使用 CLI `publish-article`，当前无 HTTP 接口。
+> 掘金、百家号、头条和知乎文章请使用 CLI `publish-article` 或 MCP `publish_article`，当前无文章发布 HTTP 接口。
 
 ## GET /creative-statements
 
@@ -111,6 +111,8 @@
 | `item`     | 具体数据项，结构随 `fileName` 与 `type` 变化；`item.date` 必须是 `YYYY-MM-DD` |
 
 ## POST /publish
+
+单平台发布成功且已经取得作品链接时，响应包含 `publishWorkUrl` 和字符串 `publishWorkId`。多平台异步提交后，可通过 `POST /changeData` 读取 `pushData`，以返回的记录 ID 定位各账号的发布记录。桌面端自动查询缺失链接，成功后记录的 `videoLinkStatus` 为 `ready`。公开作品页请使用 `publishWorkUrl`，记录中的 `url` 指向创作者后台。链接待查不会改变发布结果或触发重发。
 
 发布视频到单平台或多平台（本地路径或 `http(s)` 远程 URL）。参数解析与 `cli publish` 共用 `parseMultiPublishRequest`。
 

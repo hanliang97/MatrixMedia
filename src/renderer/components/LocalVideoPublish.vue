@@ -1992,7 +1992,7 @@ export default {
         return {
           id: phone,
           title: phone,
-          children: (node.children || []).map((child) => ({
+          children: (node.children || []).filter(child => child.meta.pt !== "知乎").map((child) => ({
             id: child.meta.id,
             pt: child.meta.pt,
             // phone 保留完整记录值；分组/账号名/登录主键按新分组模型透传
@@ -2020,7 +2020,7 @@ export default {
             })(),
           })),
         };
-      });
+      }).filter(group => group.children.length > 0);
     },
 
     verifyLogin(parent) {
@@ -2538,11 +2538,13 @@ export default {
 
       // 封面解析：绝对路径直接用；相对路径相对视频目录。无效路径直接阻断，
       // 与 resolveBatchFiles「任何一条匹配不到都不发」同一策略。
+      // 封面按「行下标」关联（#185）：同一 fileName 出现在两行时各用自己的
+      // 封面，不能互相覆盖；第一行留空也不继承第二行的图。
       const fs = require("fs");
       const nodePath = require("path");
       const coverErrors = [];
       const coverResolvedByRow = new Map();
-      filteredRows.forEach((row) => {
+      filteredRows.forEach((row, rowIndex) => {
         const raw = String(row.coverPath || "").trim();
         if (!raw) return;
         const abs = nodePath.isAbsolute(raw)
@@ -2558,7 +2560,7 @@ export default {
           coverErrors.push(`${row.fileName}: ${abs}`);
           return;
         }
-        coverResolvedByRow.set(row.fileName, abs);
+        coverResolvedByRow.set(rowIndex, abs);
       });
       if (coverErrors.length) {
         this.$message.error(
@@ -2569,7 +2571,7 @@ export default {
         return;
       }
 
-      this.dirBatchFiles = filteredRows.map((row) => {
+      this.dirBatchFiles = filteredRows.map((row, rowIndex) => {
         const resolved = pathToByName.get(row.fileName);
         return {
           ...row,
@@ -2577,7 +2579,7 @@ export default {
             ? resolved.matchedFileName || row.fileName
             : row.fileName,
           resolvedPath: resolved ? resolved.resolvedPath : "",
-          coverResolved: coverResolvedByRow.get(row.fileName) || "",
+          coverResolved: coverResolvedByRow.get(rowIndex) || "",
         };
       });
 

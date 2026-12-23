@@ -5,6 +5,7 @@ import {
   buildGenerateMessages,
   extractCompletionText,
   parseGeneration,
+  parseModelList,
   redactSecret,
 } from "../../shared/aiContent.js";
 
@@ -83,6 +84,32 @@ export async function chatCompletion(
   const text = extractCompletionText(res && res.data);
   if (!text) throw new Error("AI 接口返回格式不正确（缺少 choices[0].message.content），请确认接口兼容 OpenAI 协议");
   return text;
+}
+
+/**
+ * 获取可用模型列表：GET {baseURL}/models。
+ * 接口不支持（404 等）或返回格式不对时抛错，界面据此退回手动填写模型。
+ */
+export async function fetchModels({ baseURL, apiKey, timeoutMs = AI_TEST_TIMEOUT_MS }, { http = axios } = {}) {
+  let res;
+  try {
+    res = await http.request({
+      method: "GET",
+      url: `${baseURL}/models`,
+      timeout: timeoutMs,
+      headers: { Authorization: `Bearer ${apiKey}` },
+      validateStatus: (s) => s >= 200 && s < 300,
+    });
+  } catch (error) {
+    // 404 时不把远端文案带进来：这里多半是接口本身没有 /models，而不是模型名写错
+    if (error && error.response && error.response.status === 404) {
+      throw new Error("该接口不支持获取模型列表（404），请手动填写模型名称");
+    }
+    throw toFriendlyError(error, apiKey);
+  }
+  const models = parseModelList(res && res.data);
+  if (!models.length) throw new Error("接口没有返回可用的模型列表，请手动填写模型名称");
+  return models;
 }
 
 /** 生成标题 / 正文 / 标签 */

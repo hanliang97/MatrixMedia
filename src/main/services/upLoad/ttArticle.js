@@ -8,6 +8,26 @@ import maybeClosePublishWindow from "./closeWindow.js";
 const IMPORT_BUTTON = '.syl-toolbar-tool.doc-import button.syl-toolbar-button';
 const DOCUMENT_INPUT = '.doc-import-panel .upload-handler input[type=file]';
 
+// 云端自动保存可能返回 HTTP 200、业务码 7050，页脚却一直显示「草稿保存中」。
+// 只采信当前页面、当前标题的自动保存拒绝，不靠网络响应单独判成功，也不记录请求正文。
+function watchCloudDraftFailure(page, expected) {
+  const controller = new AbortController();
+  const onResponse = async response => {
+    try {
+      const url = new URL(response.url());
+      if (url.origin !== 'https://mp.toutiao.com' || url.pathname !== '/mp/agw/article/publish') return;
+      const request = response.request();
+      if (request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
+      const form = new URLSearchParams(request.postData());
+      if (form.get('save') !== '0' || form.get('title')?.trim() !== expected) return;
+      const result = await response.json();
+      if (Number(result.code) === 7050 && result.message === '保存失败') controller.abort();
+    } catch (_) { /* 响应不可读时仍按编辑器回执判断。 */ }
+  };
+  page.on('response', onResponse);
+  return { signal: controller.signal, stop: () => page.off('response', onResponse) };
+}
+
 // 在页面上下文执行，初始保护和导入后校验必须对「空正文」使用同一个判据。
 function readEditor(requireImported, allowEmptyTitle = false) {
   const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -118,6 +138,45 @@ async function openImportPanel(page) {
   }
 }
 
+// 在上传前建立基线，捕获导入期间就已完成的保存。只认状态变化，
+// 不把页脚重绘、无关按钮变化或旧的「草稿已保存」当作本次回执。
+function watchDraftSave(expected) {
+  const titleMatches = () => document.querySelector('.editor-title textarea')?.value.trim() === expected;
+  const current = () => {
+    const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
+    if (!footer || !footer.getClientRects().length || getComputedStyle(footer).visibility === 'hidden') return null;
+    const text = footer.innerText;
+    if (text.includes('保存失败')) return '保存失败';
+    return text.includes('草稿已保存') ? '草稿已保存' : '';
+  };
+  let previous = current();
+  let receipt = false;
+  const update = () => {
+    const state = current();
+    // 换节点的空档不能当成一次新的保存。
+    if (state === null) return false;
+    if (state !== previous) {
+      previous = state;
+      receipt = titleMatches() && state;
+    }
+    return receipt;
+  };
+  // 头条可能整体替换页脚，绑定在旧节点的监听器会漏掉新回执。
+  const observer = new MutationObserver(update);
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  return {
+    reset() {
+      previous = current() ?? previous;
+      receipt = false;
+    },
+    read() {
+      if (!titleMatches()) throw new Error('保存时标题已变化，已停止提交');
+      return update();
+    },
+    stop() { observer.disconnect(); },
+  };
+}
+
 async function importToutiaoDocument(page, data) {
   const doc = validateToutiaoArticleFile(data.data && data.data.articleFilePath);
   if (!doc.ok) throw new Error(doc.message);
@@ -133,6 +192,8 @@ async function importToutiaoDocument(page, data) {
   let importedTitle = '';
   let expectedToutiaoCovers = [];
   let checkDraft = false;
+  let saveWatcher;
+  let cloud;
   try {
     const editor = await page.waitForFunction(readEditor, { timeout: 30000 }, false);
     const initial = await editor.jsonValue();
@@ -141,17 +202,22 @@ async function importToutiaoDocument(page, data) {
     stage = '打开文档导入弹窗';
     const input = await openImportPanel(page);
     stage = '上传并解析文档';
+    if (finalTitle) {
+      saveWatcher = await page.evaluateHandle(watchDraftSave, finalTitle);
+      cloud = watchCloudDraftFailure(page, finalTitle);
+    }
     checkDraft = true;
     await input.uploadFile(doc.filePath);
     const parsed = await page.waitForFunction(readEditor, { timeout: 120000 }, true, Boolean(finalTitle) || doc.filePath.toLowerCase().endsWith('.docx'));
     let {title, bodyTitle, length} = await parsed.jsonValue();
-    if (finalTitle) {
+    if (finalTitle && title !== finalTitle) {
       stage = "覆盖并核对头条标题";
-      // 先监听本次编辑后的新回执，不能复用上传 Word 时已经存在的「草稿已保存」。
-      await page.evaluate(value => {
+      // 同标题保留导入回执。只有实际修改标题时，才要求再收到一次保存回执。
+      await page.evaluate((value, watcher) => {
         const field = document.querySelector('.editor-title textarea');
-        const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
-        if (!field || !footer) throw new Error('未找到标题或草稿状态栏');
+        if (!field) throw new Error('未找到标题输入框');
+        if (field.value.trim() === value) return;
+        watcher.reset();
         const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
         const write = text => {
           set.call(field, text);
@@ -160,18 +226,9 @@ async function importToutiaoDocument(page, data) {
         };
         field.focus();
         write('');
-        const observer = new MutationObserver(() => {
-          const text = footer.innerText.trim();
-          if (field.value.trim() !== value) return;
-          if (/保存失败/.test(text)) footer.dataset.mmSave = 'failed';
-          else if (/草稿已保存/.test(text)) footer.dataset.mmSave = 'saved';
-          else delete footer.dataset.mmSave;
-        });
-        delete footer.dataset.mmSave;
-        observer.observe(footer, { childList: true, characterData: true, subtree: true });
         write(value);
         field.blur();
-      }, finalTitle);
+      }, finalTitle, saveWatcher);
       const updated = await page.evaluate(readEditor, true, false);
       if (!updated || updated.title !== finalTitle) throw new Error('头条标题回读不一致，已停止提交');
       ({title, length} = updated);
@@ -192,6 +249,7 @@ async function importToutiaoDocument(page, data) {
       }
     }
     importedTitle = title;
+    if (!cloud && title) cloud = watchCloudDraftFailure(page, title);
     stage = '校验导入标题';
     if (length > 30 || length < 2) {
       const error = new Error(length > 30 ? `头条文章标题为 ${length} 字，超过 30 字限制。请修改发布页标题，尚未发布。` : '头条文章标题至少需要 2 个字，尚未发布');
@@ -201,42 +259,54 @@ async function importToutiaoDocument(page, data) {
       stage = '等待头条识别 Word 图片';
       await page.waitForTimeout(1000);
       stage = "设置头条封面";
-      expectedToutiaoCovers = await setToutiaoCover(page, articleOptions);
+      expectedToutiaoCovers = await setToutiaoCover(page, articleOptions, saveWatcher);
       stage = "设置头条作品声明与同步选项";
       await configureToutiao(page, articleOptions, TT_STATEMENTS);
     }
     // Word 解析完成后，内嵌图片、默认封面和自动存稿仍可能未就绪。
     // 此时点预览会被表单校验留在编辑页。等编辑器页脚的保存回执，而不是固定延时。
     stage = '等待头条自动保存草稿';
-    const saveState = await page.waitForFunction(expected => {
-      if (expected) {
-        const field = document.querySelector('.editor-title textarea');
-        const footer = document.querySelector('.footer-draft-save') || document.querySelector('.publish-footer');
-        if (!field || field.value.trim() !== expected) throw new Error('保存时标题已变化，已停止提交');
-        if (footer?.dataset.mmSave === 'failed') return '保存失败';
-        return footer?.dataset.mmSave === 'saved' && footer.innerText.includes('草稿已保存') ? '草稿已保存' : false;
+    if (cloud?.signal.aborted) throw new Error('云端草稿保存失败');
+    const saveState = await page.waitForFunction(watcher => {
+      for (const el of document.querySelectorAll('.byte-message-content,[role=alert]')) {
+        if (el.getClientRects().length && !el.closest('[contenteditable],article') &&
+          /^(?:草稿)?保存失败[！!。]?$/.test(el.innerText.trim())) return '保存失败';
       }
+      if (watcher) return watcher.read();
       for (const el of document.querySelectorAll('span,div,[role=alert]')) {
         if (!el.getClientRects().length || el.closest('[contenteditable],article') || getComputedStyle(el).visibility === 'hidden') continue;
         const text = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
         if (text === '草稿已保存' || /^(?:草稿)?保存失败[！!。]?$/.test(text)) return text;
       }
       return false;
-    }, {timeout: 60000, polling: 200}, finalTitle);
+    }, {timeout: 60000, polling: 200, signal: cloud?.signal}, saveWatcher);
     if ((await saveState.jsonValue()) !== '草稿已保存') {
       throw new Error('Word 已导入，但头条提示「保存失败」。请在同一账号的头条创作中心核对草稿，未提交发布');
     }
+    const saved = await page.evaluate(readEditor, true, false);
+    if (!saved || saved.title !== title) throw new Error('保存后标题不一致或正文为空，已停止提交');
     if (articleOptions && articleOptions.coverMode !== 'auto') {
       stage = '核对头条保存后的封面';
       await verifyToutiaoCoverAfterSave(page, articleOptions, expectedToutiaoCovers);
     }
+    if (cloud?.signal.aborted) throw new Error('云端草稿保存失败');
     return { title, expectedToutiaoCovers };
   } catch (error) {
     const hint = checkDraft ? '请在该账号的头条号草稿箱检查自动保存的草稿，处理后从空白编辑器重新导入。' : '';
-    const failure = new Error(`${stage}：${error.message || error} ${hint}`.trim());
+    const rejected = cloud?.signal.aborted;
+    const unverified = !rejected && stage === '等待头条自动保存草稿' && error.name === 'TimeoutError';
+    const reason = rejected ? '头条云端草稿保存失败（错误码 7050），未提交发布。'
+      : unverified ? '60 秒内未能确认本次草稿已保存，未提交发布。' : error.message || error;
+    const failure = new Error(`${stage}：${reason} ${hint}`.trim());
     failure.title = importedTitle;
-    failure.unverified = stage === '等待头条自动保存草稿' && error.name === 'TimeoutError';
+    failure.unverified = unverified;
     throw failure;
+  } finally {
+    cloud?.stop();
+    if (saveWatcher) {
+      await saveWatcher.evaluate(watcher => watcher.stop()).catch(() => {});
+      await saveWatcher.dispose().catch(() => {});
+    }
   }
 }
 

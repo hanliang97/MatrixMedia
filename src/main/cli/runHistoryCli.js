@@ -4,6 +4,11 @@ import path from "path";
 import fs from "fs";
 import { app } from "electron";
 import { reconcileStalePushData } from "../services/publishReconcile.js";
+// 状态推断统一走共享模块，与 GUI「视频管理」唯一真源一致（#154）
+import { resolvePublishStatus } from "../../shared/publishStatusResolve.js";
+import { workLinkFields, reviewLabel } from "../../shared/publishedWorkLink.js";
+import { buildPublishHistoryCsv } from "../../shared/publishHistoryCsv.js";
+import { refreshWorkLinks } from "../services/publishedWorkLinks.js";
 
 function getPushDataDir() {
   const documents = app.getPath("documents");
@@ -35,29 +40,12 @@ function listDateFiles(dir) {
 }
 
 // 与 GUI「视频管理」publishStatusText 认识的状态保持一致（#47）：
-// 草稿/异常/跳过必须原样保留，不能被成功计数兜底成 success
-const KNOWN_STATUSES = new Set([
-  "success",
-  "failed",
-  "publishing",
-  "scheduled",
-  "native_scheduled",
-  "expired",
-  "draft",
-  "draft_unverified",
-  "drafting",
-  "abnormal",
-  "skipped",
-  "login_required",
-]);
-
+// 草稿/异常/跳过必须原样保留，不能被成功计数兜底成 success；
+// #154 起唯一真源为 src/shared/publishStatusResolve.js，CLI 与 GUI 共用。
 export function normalizeStatus(item) {
-  const raw = String(item.publishStatus || "").toLowerCase();
-  if (KNOWN_STATUSES.has(raw)) return raw;
-  if (raw === "fail") return "failed";
-  if (Number(item.publishSuccessCount) > 0) return "success";
-  if (Number(item.publishFailCount) > 0) return "failed";
-  return "publishing";
+  // 不会让 stale publishing 转 abnormal：cli history 只做列表统计，
+  // 「10 分钟未收敛」的展示层兜底由 GUI 视频管理负责（#71）。
+  return resolvePublishStatus(item).status;
 }
 
 function statusLabel(s) {
@@ -106,6 +94,14 @@ function truncate(s, maxWidth) {
   return out;
 }
 
+/** 读取失败的日期文件不再静默跳过（#180）：末尾（stderr）提示用户哪些日期丢了 */
+function printFailedDatesNotice(failedDates) {
+  if (!failedDates || !failedDates.length) return;
+  console.error(
+    "以下日期的记录读取失败，数据可能不完整：" + failedDates.join("、")
+  );
+}
+
 export function runHistoryCli(options) {
   const dir = getPushDataDir();
   reconcileStalePushData({
@@ -123,25 +119,38 @@ export function runHistoryCli(options) {
     // --all：不限天数，把所有日期文件都读进来
     targetFiles = allFiles;
   } else {
-    targetFiles = allFiles.slice(0, options.days);
+    // --days N：以「今天」为终点往前推 N 个自然日，只保留窗口内的日期文件。
+    // 用 setDate 做日历运算而非 Date.now()-N*86400000，避免夏令时/跨月边界偏移。
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const startDay = new Date(today);
+    startDay.setDate(startDay.getDate() - (options.days - 1));
+    const startTs = startDay.getTime();
+    targetFiles = allFiles.filter(f => f.ts >= startTs);
   }
 
   const rows = [];
+  const sourceRows = new Map();
+  const failedDates = [];
   for (const f of targetFiles) {
     let list;
     try {
       list = JSON.parse(fs.readFileSync(path.join(dir, f.file), "utf-8"));
     } catch {
+      failedDates.push(f.date);
       continue;
     }
     if (!Array.isArray(list)) continue;
     for (const item of list) {
+      if (options.id && String(item.id) !== String(options.id)) continue;
+      if (options.textType && item.textType !== options.textType) continue;
       if (options.platform && item.pt !== options.platform) continue;
       if (options.phone && String(item.phone) !== String(options.phone)) continue;
       const status = normalizeStatus(item);
       if (options.status && status !== options.status) continue;
-      rows.push({
+      const row = {
         date: f.date,
+        kind: item.textType === "article" ? "article" : "video",
         phone: item.phone || "",
         pt: item.pt || "",
         title: item.bt || item.data?.bt1 || item.bookName || "",
@@ -153,30 +162,63 @@ export function runHistoryCli(options) {
         nativeScheduleVerified: item.nativeScheduleVerified,
         attemptCount: Number(item.publishAttemptCount) || 1,
         successCount: Number(item.publishSuccessCount) || 0,
+        ...workLinkFields(item),
         failCount: Number(item.publishFailCount) || 0,
-        ...(status === 'success' && item.reviewStatus === 'pending' ? { reviewStatus: 'pending' } : {}),
+        ...(item.pt === "知乎" && item.zhihuStatement ? { zhihuStatement: item.zhihuStatement } : {}),
         lastMessage: item.lastPublishMessage || "",
         lastAt: item.lastPublishAt || item.createTime || null,
         file: item.selectedFile || item.filePath || "",
         id: item.id || "",
-      });
+      };
+      rows.push(row);
+      if (options.exportCsv || !options.json) sourceRows.set(row, item);
     }
   }
 
   rows.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   const limited = rows.slice(0, options.limit);
 
+  if (options.refreshLinks && limited.length) {
+    return refreshWorkLinks({ records: limited, recheck: options.recheckLinks === true }).then(() =>
+      runHistoryCli({ ...options, refreshLinks: false }));
+  }
+
+  if (options.exportCsv) {
+    const grouped = {};
+    for (const row of limited) {
+      if (!grouped[row.date]) grouped[row.date] = [];
+      grouped[row.date].push({ ...sourceRows.get(row), publishStatus: row.status, showAlltype: undefined });
+    }
+    const { csv, recordCount } = buildPublishHistoryCsv(grouped);
+    const target = options.exportCsv === "auto"
+      ? path.join(app.getPath("documents"), "MatrixMedia", "exports", `MatrixMedia-${Date.now()}-${process.pid}.csv`)
+      : path.resolve(options.exportCsv);
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, csv, { encoding: "utf8", flag: "wx" });
+    } catch (err) {
+      console.error(err.code === "EEXIST" ? "CSV 已存在，请换一个文件名" : "导出 CSV 失败：" + err.message);
+      return 1;
+    }
+    console.log(options.json ? JSON.stringify({ filePath: target, recordCount }) :
+      `已导出 ${recordCount} 条发布记录到 ${target}`);
+    printFailedDatesNotice(failedDates);
+    return 0;
+  }
+
   if (options.json) {
     console.log(JSON.stringify(limited, null, 2));
+    printFailedDatesNotice(failedDates);
     return 0;
   }
 
   if (limited.length === 0) {
     console.log("（无匹配记录）数据目录：" + dir);
+    printFailedDatesNotice(failedDates);
     return 0;
   }
 
-  const header = ["时间", "账号", "平台", "状态", "次数", "标题", "说明"];
+  const header = ["时间", "账号", "平台", "状态", "次数", "标题", "说明", "作品链接", "审核状态"];
   const MAX_TITLE = 30;
   const MAX_MSG = 24;
   const lines = limited.map(r => [
@@ -186,7 +228,9 @@ export function runHistoryCli(options) {
     statusLabel(r.status),
     `${r.successCount}/${r.attemptCount}`,
     truncate(r.title, MAX_TITLE),
-    truncate(r.lastMessage, MAX_MSG),
+    truncate(r.lastMessage, MAX_MSG) + (r.zhihuStatement ? `  创作声明：${r.zhihuStatement}` : ""),
+    r.publishWorkUrl || "-",
+    reviewLabel(sourceRows.get(r)) || "-",
   ]);
   const widths = header.map((h, i) =>
     Math.max(displayWidth(h), ...lines.map(row => displayWidth(row[i])))
@@ -208,6 +252,7 @@ export function runHistoryCli(options) {
     ["drafting", "保存草稿中"],
     ["abnormal", "发布异常"],
     ["skipped", "已跳过"],
+    ["login_required", "需重新登录"],
   ]
     .map(([s, label]) => [label, rows.filter(r => r.status === s).length])
     .filter(([, n]) => n > 0)
@@ -216,5 +261,6 @@ export function runHistoryCli(options) {
   console.log(
     `\n共 ${rows.length} 条记录，显示前 ${limited.length}：成功 ${okN} / 失败 ${failN} / 发布中 ${pubN} / 等待定时 ${scheduledN} / 任务过期 ${expiredN}${extra}`
   );
+  printFailedDatesNotice(failedDates);
   return 0;
 }
