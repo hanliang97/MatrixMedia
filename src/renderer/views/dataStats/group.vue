@@ -116,16 +116,7 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-.data-stats-group-page {
-  padding: 20px;
-}
-
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 4px;
-}
+@import "./statsPage.scss";
 
 .pt-icon {
   width: 32px;
@@ -139,16 +130,10 @@ export default {
   min-width: 0;
 }
 
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  color: #303133;
-}
-
 .page-desc {
   margin: 6px 0 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .head-actions {

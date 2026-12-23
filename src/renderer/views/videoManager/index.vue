@@ -1381,13 +1381,11 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .toolbar {
   margin-bottom: 16px;
   padding: 16px 20px;
-  background: $cardBg;
-  border: 1px solid $borderColor;
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 4px;
 }
 
@@ -1409,7 +1407,7 @@ export default {
 
 .toolbar-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
   margin-right: 4px;
 }
 
@@ -1428,7 +1426,7 @@ export default {
 }
 
 .date-label {
-  color: #303133;
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -1471,7 +1469,7 @@ export default {
   align-items: center;
   gap: 10px;
   min-height: 30px;
-  color: var(--text-2, #737d8b);
+  color: var(--text-2);
   font-size: 13px;
   white-space: nowrap;
 
@@ -1488,11 +1486,11 @@ export default {
 
 .progress-count {
   font-size: 12px;
-  color: #666;
+  color: var(--text-2);
 }
 
 .progress-count.success {
-  color: #2e8b57;
+  color: var(--ok);
 }
 
 .progress-count.fail {
@@ -1507,7 +1505,7 @@ export default {
 }
 
 .progress-count.fail-clickable:hover {
-  color: #f56c6c;
+  color: var(--err);
 }
 
 .shot-body {
@@ -1520,19 +1518,19 @@ export default {
 .shot-path {
   margin-bottom: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   word-break: break-all;
 }
 
 .shot-img {
   max-width: 100%;
-  border: 1px solid $borderColor;
+  border: 1px solid var(--line);
   border-radius: 4px;
 }
 
 .shot-empty {
   padding: 40px 0;
-  color: #909399;
+  color: var(--text-2);
   font-size: 13px;
 }
 
@@ -1548,7 +1546,7 @@ export default {
 }
 
 .fail {
-  color: #c00;
+  color: var(--err);
   cursor: pointer;
 }
 </style>

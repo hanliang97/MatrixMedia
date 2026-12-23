@@ -107,24 +107,7 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
-.data-stats-page {
-  padding: 14px 20px 20px;
-}
-
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  color: #303133;
-}
+@import "./statsPage.scss";
 
 .head-actions {
   display: flex;
@@ -134,9 +117,9 @@ export default {
 
 .platform-card {
   margin-top: 12px;
-  background: #ffffff;
-  border: 1px solid $borderColor;
-  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
 }
 
@@ -150,18 +133,18 @@ export default {
 .card-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
 }
 
 .card-tip {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .card-empty {
   padding: 40px 0;
   text-align: center;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 </style>
