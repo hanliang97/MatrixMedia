@@ -23,7 +23,7 @@ import {
 import { parseLoginArgs, loginHelpText } from "./parseLoginArgs";
 import { parseAccountsArgs, accountsHelpText } from "./parseAccountsArgs";
 import { parseHistoryArgs, historyHelpText } from "./parseHistoryArgs";
-import { parseStatsArgs, statsHelpText } from "./parseStatsArgs";
+import { STATS_CMDS, parseStatsArgs, statsHelpText } from "./parseStatsArgs";
 import {
   parseCommentsArgs,
   commentsHelpText,
@@ -1137,8 +1137,7 @@ export async function runCliMain(argv = process.argv) {
   }
 
   // 数据统计：stats 读本地快照 / stats-sync 主动采集 / stats-work 查单视频
-  const STATS_CMDS = { stats: "get", "stats-sync": "sync", "stats-work": "work" };
-  if (STATS_CMDS[cmd]) {
+  if (Object.hasOwn(STATS_CMDS, cmd)) {
     const parsed = parseStatsArgs(sub.slice(1), STATS_CMDS[cmd]);
     if (!parsed.ok) {
       console.error(parsed.error);

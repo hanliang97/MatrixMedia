@@ -80,23 +80,63 @@ export default {
           .map((c) => (c.meta && c.meta.pt) || c.path)
           .filter((pt) => pt && !EXCLUDED.has(pt));
         if (pts.length) {
-          groups.push({ phone, groupOrder: orderOf(phone), pts });
+          groups.push({ phone, groupOrder: orderOf(phone), pts: [...new Set(pts)] });
         }
       }
       groups.sort((a, b) => compareGroups(a.phone, a.groupOrder, b.phone, b.groupOrder));
 
-      const latestOf = new Map(
-        this.accounts.map((a) => [`${a.group}/${a.platform}`, a.latest])
-      );
+      const sums = new Map();
+      for (const account of this.accounts) {
+        if (account.identityStatus === "legacy-pending") continue;
+        const groupNames = account.groupNames && account.groupNames.length
+          ? account.groupNames
+          : [account.group];
+        for (const group of groupNames) {
+          const key = `${group}/${account.platform}`;
+          const entry = sums.get(key) || {
+            count: 0,
+            known: { fans: 0, likes: 0, comments: 0, favorites: 0 },
+            values: { fans: 0, likes: 0, comments: 0, favorites: 0 },
+            hasData: false,
+          };
+          entry.count += 1;
+          if (account.latest) {
+            entry.hasData = true;
+            for (const metric of Object.keys(entry.values)) {
+              const value = account.latest[metric];
+              if (value == null || value === "" || !Number.isFinite(Number(value))) continue;
+              entry.values[metric] += Number(value);
+              entry.known[metric] += 1;
+            }
+          }
+          sums.set(key, entry);
+        }
+      }
+      const latestOf = new Map();
+      for (const [key, entry] of sums) {
+        const latest = {};
+        for (const metric of Object.keys(entry.values)) {
+          latest[metric] = entry.known[metric] === entry.count ? entry.values[metric] : null;
+        }
+        latestOf.set(key, entry.hasData ? latest : null);
+      }
       const rows = [];
       for (const g of groups) {
         const total = { fans: 0, likes: 0, comments: 0, favorites: 0 };
+        const totalKnown = { fans: true, likes: true, comments: true, favorites: true };
         let hasData = false;
         g.pts.forEach((pt, idx) => {
           const snap = latestOf.get(`${g.phone}/${pt}`);
           if (snap) {
             hasData = true;
-            for (const k of Object.keys(total)) total[k] += Number(snap[k]) || 0;
+            for (const k of Object.keys(total)) {
+              const value = snap[k];
+              if (value == null || value === "" || !Number.isFinite(Number(value))) {
+                totalKnown[k] = false;
+              } else {
+                total[k] += Number(value);
+              }
+            }
           }
           rows.push({
             key: `${g.phone}/${pt}`,
@@ -113,7 +153,11 @@ export default {
           platform: "",
           isGroupTotal: true,
           groupRowspan: 0,
-          ...(hasData ? total : {}),
+          ...(hasData
+            ? Object.fromEntries(
+                Object.keys(total).map((key) => [key, totalKnown[key] ? total[key] : null])
+              )
+            : {}),
         });
       }
       return rows;

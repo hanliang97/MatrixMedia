@@ -357,25 +357,39 @@ matrixmedia cli history --kind video --days 30 --export-csv videos.csv
 
 ## 数据统计命令（stats / stats-sync / stats-work）
 
-基于平台页面登录态采集账号数据（粉丝/播放/点赞/评论/收藏 + 单作品明细），支持平台：抖音、视频号、哔哩哔哩、百家号、头条、快手、小红书（番茄视频、掘金无数据接口）。
+GUI 和 CLI 共用系统文档下的 `MatrixMedia/data/account` 账号清单和原有登录分区。统计支持抖音、视频号、哔哩哔哩、百家号、头条、快手、小红书。
 
 | 命令 | 说明 |
 | --- | --- |
-| `cli stats -p <平台> --phone <分组>` | 读取本地快照中的账号粉丝数据 |
-| `cli stats-sync -p <平台> --phone <分组>` | 主动采集该账号最新数据并写入本地快照 |
-| `cli stats-work -p <平台> --phone <分组> --title <标题>` | 按标题查询某个视频的发布数据（含发布时间；抖音兼容「标题 简介 #话题」拼接时的边界前缀匹配） |
+| `cli stats -p <平台> <账号参数>` | 读取本地快照中的账号数据 |
+| `cli stats-sync -p <平台> <账号参数>` | 采集该账号最新数据并写入本地快照，需要已在同一实例登录 |
+| `cli stats-work -p <平台> <账号参数> --title <标题>` | 按完整标题查本地作品数据，兼容抖音标题与简介、话题拼接的情况 |
+
+三条命令都需要平台和一个账号参数。若传多个，按下表从上至下优先匹配。指定的 ID 或键无效时直接报错，避免误选其他账号。
+
+| 账号参数 | MCP 对应字段 | 用法 |
+| --- | --- | --- |
+| `--account-id <ID>` | `account_id` | 统计账号的稳定 ID。在「账号台账 → 明细」选中并复制统计账号 ID，也可从统计回执的 `accountId` 读取 |
+| `--account-key <键>` | `account_key` | 已知 MatrixMedia 登录账号键 `accountKey` 时使用。沿用账号清单去空白和连接号的规则，同一平台下跨组共享同一身份 |
+| `--phone <名称>` | `phone` | 兼容原分组名或完整账号名。若匹配多个账号，改用 ID 或键 |
 
 - 平台参数支持短码：`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs` 或中文名
-- `--phone` 为分组名（与 GUI「媒体平台管理」中的分组一致）
-- 输出 JSON（含 `success` 字段）；`stats-sync` 需该分组此平台已在 GUI 登录
-- 数据存于 `<userData>/data-stats/<分组>/<平台>/`，与 GUI「账号数据」页共享
+- 三条命令都只接受当前平台下已启用且归属明确的账号。参数缺值退出码为 `2`，歧义、停用、归属冲突或查询失败为 `1`，成功为 `0`。
+- 桌面端可在「账号台账」同步全部、筛选结果或单个账号。同步按账号串行执行，点击停止后会完成当前账号。刷新本地数据只读取已保存的快照。
+- 趋势和分组汇总只计入当前启用且归属明确的账号。停用保留历史快照，重新启用同一账号后可继续查看。
+- 快照保存成功后，采集日志写入失败只产生警告，不改变同步状态或退出码。此时「拉取记录」可能缺少本次记录。
+- `stats-sync` 与 `stats` 返回 `overview`、`metricMeta` 和 `collection`。`stats` 保留历史字段 `latest`（当日合并快照）。核对上次成功采集的指标请用 `overview`。台账界面和汇总 CSV 同时标明播放、评论的口径与来源（平台看板或作品合计）。
+- `success` 表示本次命令是否成功，`status` 对应台账中的账号状态。读取旧快照可能返回 `success=true`、`status=失败` 和 `lastAttemptFailed=true`。用 `lastAttemptAt`、`lastSuccessAt` 核对最近尝试和成功时间，单作品另看 `work.updatedAt`。时间戳单位为毫秒。
+- 汇总只使用 `scope=lifetime` 且 `complete=true` 的指标。优先采用平台看板值，作品求和还要求 `collection.paginationComplete=true`。未知值保留为 `null`，采集失败时上一份成功快照仍可查询。
+- 首次使用台账时，新快照保存在 `<userData>/data-stats-ledger/accounts/<accountId>/`，与 GUI「账号台账」页共享。旧版的 `<userData>/data-stats/<分组>/<平台>/` 和采集日志独立保留。普通启动和查询均不自动迁移旧统计。首次进入台账若显示「待采集」，请在台账内同步。
+- 早期台账已在 `data-stats` 创建账号注册表的，继续使用原位置。若两个目录都存在 `account-registry.json`，统计操作会停止，避免误用另一份账号映射。请保留两份数据，先核对归属。
 
-示例（三条用同一分组、同一平台，可按顺序执行：先采集，再读快照，最后查单视频）：
+以下示例中的账号键、ID、分组名和标题均为占位值，使用时替换为当前账号的实际值。
 
 ```bash
-matrixmedia cli stats-sync -p sph --phone 123
-matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-work -p sph --phone 123 --title "你家猫也这样睡？倒挂笼子都不醒"
+matrixmedia cli stats-sync -p sph --account-key A1
+matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
+matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "完整视频标题"
 ```
 
 ## 评论互动命令（comments / comments-reply / comments-probe）

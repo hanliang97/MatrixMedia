@@ -8,7 +8,7 @@ import {
 } from "../../shared/accountIdentity.js";
 
 /** 不参与统计的平台（无数据接口） */
-const STATS_EXCLUDED = new Set(["番茄视频", "掘金"]);
+const STATS_EXCLUDED = new Set(["番茄视频", "掘金", "知乎", "公众号", "微信公众号"]);
 
 /**
  * 从 localStorage 账号树组装可采集账号列表。
@@ -23,7 +23,7 @@ export function buildCollectAccounts(filter) {
     return [];
   }
   const accounts = [];
-  const seenPartitions = new Set();
+  const byPartition = new Map();
   for (const [group, node] of Object.entries(tree)) {
     const children = (node && node.children) || [];
     for (const child of children) {
@@ -35,14 +35,23 @@ export function buildCollectAccounts(filter) {
       // 登录态，partition 去重后只采一次
       const meta = child.meta || {};
       const partition = buildAccountPartitionOf(meta, pt);
-      if (seenPartitions.has(partition)) continue;
-      seenPartitions.add(partition);
-      accounts.push({
+      const existing = byPartition.get(partition);
+      if (existing) {
+        if (!existing.groupNames.includes(group)) existing.groupNames.push(group);
+        if (meta.phone && !existing.legacyGroups.includes(meta.phone)) existing.legacyGroups.push(meta.phone);
+        continue;
+      }
+      const account = {
         group,
+        groupNames: [group],
         platform: pt,
         partition,
         accountKey: recordAccountKeyOf(meta),
-      });
+        accountName: meta.accountName || "",
+        legacyGroups: [meta.phone].filter(Boolean),
+      };
+      byPartition.set(partition, account);
+      accounts.push(account);
     }
   }
   return accounts;
@@ -52,16 +61,20 @@ export function collectAccounts(accounts) {
   return ipcRenderer.invoke("stats:collect", { accounts });
 }
 
+export function syncLedgerAccounts(accountIds) {
+  return ipcRenderer.invoke("stats:collect", { accountIds });
+}
+
 export function cancelCollect() {
   return ipcRenderer.invoke("stats:cancel");
 }
 
 export function getAccountStats(group, platform) {
-  return ipcRenderer.invoke("stats:get-data", { group, platform });
+  return ipcRenderer.invoke("stats:get-data", { group, platform, aggregate: true });
 }
 
 export function getOverviewStats() {
-  return ipcRenderer.invoke("stats:get-overview");
+  return ipcRenderer.invoke("stats:get-overview", {});
 }
 
 export function getCollectLogs() {
@@ -73,4 +86,22 @@ export function onStatsProgress(handler) {
   const listener = (_event, data) => handler(data);
   ipcRenderer.on("stats:progress", listener);
   return () => ipcRenderer.removeListener("stats:progress", listener);
+}
+
+// 只读本地统计。不存在 accountId 时由主进程报错，不回退分组路径。
+export function getLedgerAccounts() {
+  return ipcRenderer.invoke("stats:ledger");
+}
+
+export function getLedgerWorks(accountId) {
+  if (!accountId) throw new Error("缺少账号 ID");
+  return ipcRenderer.invoke("stats:ledger", { accountId });
+}
+
+export function exportLedger(csv, works) {
+  return ipcRenderer.invoke("stats:export-ledger", { csv, works });
+}
+
+export function openLedgerLink(url) {
+  return ipcRenderer.invoke("stats:open-link", url);
 }

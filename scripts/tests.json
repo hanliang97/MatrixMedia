@@ -12,6 +12,26 @@
       "description": "六平台作品链接提取、历史补齐、自动重查与账号隔离"
     },
     {
+      "name": "ledger-snapshot",
+      "file": "scripts/test-ledger-snapshot.js",
+      "description": "采集写入故障、进程中断恢复、粉丝缺值及作品链接去重"
+    },
+    {
+      "name": "ledger-sync",
+      "file": "scripts/test-ledger-sync.js",
+      "description": "七平台采集脚本、账号队列、分页完整性和失败保留"
+    },
+    {
+      "name": "ledger-mvp",
+      "file": "scripts/test-ledger-mvp.js",
+      "description": "逐账号台账的 IPC、指标口径、明细与 CSV"
+    },
+    {
+      "name": "ledger-http",
+      "file": "scripts/test-ledger-http.js",
+      "description": "内置 HTTP 身份校验、账号目录兼容和定时发布参数"
+    },
+    {
       "name": "route-module-key",
       "file": "scripts/test-route-module-key.js",
       "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"
@@ -122,6 +142,21 @@
       "name": "data-stats-overview",
       "file": "scripts/test-data-stats-overview.js",
       "description": "总览聚合：#111 同步失败账号按最近快照补位不掉粉、口径与平台分布一致、空账号兜底"
+    },
+    {
+      "name": "account-ledger",
+      "file": "scripts/test-account-ledger.js",
+      "description": "统计账号身份隔离、跨分组复用和显示名稳定性"
+    },
+    {
+      "name": "stats-migration-recovery",
+      "file": "scripts/test-stats-migration-recovery.js",
+      "description": "主进程清单校验、迁移硬退出和跨进程重启恢复"
+    },
+    {
+      "name": "account-ledger-phase11",
+      "file": "scripts/test-account-ledger-phase11.js",
+      "description": "Phase 1.1 账号身份、迁移安全、IPC 歧义和并发注册回归"
     },
     {
       "name": "dev-download-server",

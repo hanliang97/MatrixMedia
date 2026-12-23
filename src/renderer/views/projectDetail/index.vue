@@ -58,7 +58,7 @@
           <li>CLI 与 GUI 共用同一 session partition，登录态可复用</li>
           <li>CLI 会临时启动不显示 GUI 的 Electron 进程，任务结束后自动退出</li>
           <li>
-            HTTP API 需 GUI 主进程已启动（默认端口 <code>{{ httpPort }}</code
+            HTTP API 需启动 GUI 并携带当前实例的 X-Matrix-Token（端口 <code>{{ httpPort }}</code
             >）
           </li>
           <li>MCP Server 通过 stdio 调用 CLI 子进程，不直接请求 HTTP</li>
@@ -148,8 +148,9 @@
           <el-table-column prop="cli" label="底层 CLI" width="200" />
         </el-table>
         <p class="section-note">
-          登录说明：所有平台需在 GUI 中完成登录后再通过 MCP 发布；MCP 运行在无头
-          stdio 环境，无法弹出扫码窗口。
+          请先在桌面端登录，再通过 MCP 发布或同步。统计工具按
+          <code>account_id</code>、<code>account_key</code>、<code>phone</code>
+          的优先级选择账号。统计账号 ID 可在「账号台账 → 明细」中复制。
         </p>
       </el-card>
 
@@ -158,13 +159,14 @@
           <span>CLI 调用方式</span>
         </div>
         <p class="section-tip">
-          argv 含子串 <code>cli</code> 即进入无 GUI 流程。
+          统计命令可用 <code>--account-id</code>、<code>--account-key</code> 或
+          <code>--phone</code> 指定账号。同组有多个同平台账号时，建议使用统计账号 ID。
         </p>
         <div class="code-block">
           <div class="code-label">入口</div>
           <pre class="code-pre">
 matrixmedia cli &lt;子命令&gt; [选项]
-electron . cli &lt;子命令&gt; [选项]   # 开发环境</pre
+yarn electron . cli &lt;子命令&gt; [选项]   # 开发环境</pre
           >
         </div>
         <el-table :data="cliCommands" border size="small" class="doc-table">
@@ -346,6 +348,7 @@ export default {
 </template>
 
 <script>
+const { HTTP_PORT, HTTP_ORIGIN } = require("../../../shared/serverConfig.cjs");
 import packageInfo from "../../../../package.json";
 import { ipcRenderer } from "electron";
 import { VIDEO_PUBLISH_PLATFORM_DOCS } from "../../../shared/publishPlatforms.js";
@@ -363,7 +366,7 @@ export default {
     }));
     return {
       appVersion: packageInfo.version,
-      httpPort: 30088,
+      httpPort: HTTP_PORT,
       activeTab: ["docs", "dev", "ai"].includes(this.$route && this.$route.query.tab)
         ? this.$route.query.tab
         : "docs",
@@ -530,15 +533,15 @@ export default {
         { cmd: "history", desc: "查看发布历史，--json 输出稳定 JSON" },
         {
           cmd: "stats",
-          desc: "读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）：-p <平台> --phone <分组>",
+          desc: "读取本地账号快照，示例参数为 -p <平台> --account-id <统计账号 ID>",
         },
         {
           cmd: "stats-sync",
-          desc: "主动采集该账号最新数据并写入快照（需 GUI 已登录）：-p <平台> --phone <分组>",
+          desc: "同步已登录账号并保存快照，示例参数为 -p <平台> --account-key <账号键>",
         },
         {
           cmd: "stats-work",
-          desc: "按完整标题查某个视频的发布数据（含发布时间）：-p <平台> --phone <分组> --title <标题>",
+          desc: "按作品标题查本地数据，示例参数为 -p <平台> --phone <唯一分组名> --title <完整标题>",
         },
       ],
       exitCodes: [
@@ -548,7 +551,8 @@ export default {
         { code: "3", desc: "业务失败（未登录、上传失败等）" },
         { code: "4", desc: "视频号链接失败，已转存草稿，需人工检查" },
       ],
-      curlPublishExample: `curl -X POST http://127.0.0.1:30088/publish \\
+      curlPublishExample: `curl -X POST ${HTTP_ORIGIN}/publish \\
+  -H "X-Matrix-Token: <当前实例令牌>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "platform": "dy",
@@ -557,7 +561,8 @@ export default {
     "title": "我的视频标题",
     "tags": "减脂 健身"
   }'`,
-      curlMultiPublishExample: `curl -X POST http://127.0.0.1:30088/publish \\
+      curlMultiPublishExample: `curl -X POST ${HTTP_ORIGIN}/publish \\
+  -H "X-Matrix-Token: <当前实例令牌>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "phone": "13800138000",
@@ -568,7 +573,8 @@ export default {
     "tags": "跑步 新手",
     "platforms": ["dy", "sph", "blbl", "bjh", "tt", "ks", "xhs"]
   }'`,
-      curlMultiPublishObjectExample: `curl -X POST http://127.0.0.1:30088/publish \\
+      curlMultiPublishObjectExample: `curl -X POST ${HTTP_ORIGIN}/publish \\
+  -H "X-Matrix-Token: <当前实例令牌>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "file": "/path/to/video.mp4",

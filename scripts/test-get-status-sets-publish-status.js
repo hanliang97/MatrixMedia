@@ -110,6 +110,8 @@ async function main() {
         textType: "local",
         pt: "哔哩哔哩",
         title: "视频A",
+        phone: "A-B",
+        partition: "persist:B哔哩哔哩",
         selectedFile: "a.mp4",
         publishStatus: "publishing",
         publishSuccessCount: 0,
@@ -136,6 +138,9 @@ async function main() {
   assert.equal(invokeCalls.length, 1, "只调一次 match-works");
   assert.equal(invokeCalls[0].args.tasks.length, 1, "已成功及原生排期记录不参与普通标题核对");
   assert.equal(invokeCalls[0].args.tasks[0].title, "视频A");
+  assert.equal(invokeCalls[0].args.tasks[0].partition, "persist:B哔哩哔哩");
+  assert.equal(invokeCalls[0].args.tasks[0].accountKey, undefined, "不能将 phone 前缀当成显式账号键");
+  assert.equal(invokeCalls[0].args.tasks[0].legacyPhone, "A-B");
   assert.equal(updates.length, 1, "命中记录回写一次");
   assert.equal(updates[0].publishStatus, "success", "命中必须回写 publishStatus");
   assert.equal(updates[0].publishSuccessCount, 1, "成功数递增");

@@ -26,6 +26,7 @@
  */
 
 import { accountSessionKey } from "./accountPartition.js";
+import { sanitizeAccountKey as canonicalSanitizeAccountKey } from "./accountIdentityCore.cjs";
 
 /**
  * 历史 phone 规则的登录主键（"-" 前缀）。
@@ -44,9 +45,7 @@ export function legacyPhoneGroup(phoneOrKey) {
  * @returns {string}
  */
 export function sanitizeAccountKey(name) {
-  return String(name || "")
-    .replace(/[\s\-－—–]+/g, "")
-    .trim();
+  return canonicalSanitizeAccountKey(name);
 }
 
 /** 由账号显示名派生新账号的登录主键。派生失败（空）返回空串。 */

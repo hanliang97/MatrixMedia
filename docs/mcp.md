@@ -62,6 +62,9 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金、百家号、头条、知乎或公众号文章（后台任务，支持平台对应的 Word 导入） |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
+| `get_account_stats` | `cli stats ...`         | 读取台账账号的本地快照 |
+| `sync_account_stats` | `cli stats-sync ...`   | 同步一个启用账号 |
+| `get_work_stats` | `cli stats-work ...`       | 按标题查该账号的作品 |
 
 ### 长任务与 get_publish_status
 
@@ -240,13 +243,22 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | 工具 | 说明 |
 | --- | --- |
-| `get_account_stats` | 读账号粉丝数据（本地快照）：`{phone, platform}` |
-| `sync_account_stats` | 主动采集该账号最新数据：`{phone, platform}` |
-| `get_work_stats` | 按完整标题查视频发布数据（含发布时间、互动数据）：`{phone, platform, title}` |
+| `get_account_stats` | 读取本地最近的账号快照 |
+| `sync_account_stats` | 同步已登录账号并保存数据 |
+| `get_work_stats` | 按标题查单个作品的发布时间与互动数据，另需 `title` |
 
-- `platform` 取值：`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`
-- `phone` 为分组名（GUI「媒体平台管理」中的分组）
-- 数据来自本地快照；没有数据时先调 `sync_account_stats`
+- 三个工具都需要 `platform`，支持 `dy`、`sph`、`blbl`、`bjh`、`tt`、`ks` 和 `xhs`。
+- 三个工具的账号参数按 `account_id`、`account_key`、`phone` 的优先级选择一项。ID 可从「账号台账 → 明细」或回执的 `accountId` 取得。`account_key` 是 MatrixMedia 登录账号键。原有 `phone` 仍可传唯一分组名或完整账号名。多个账号匹配、停用、指定身份不存在、平台不符或归属冲突时返回 `isError=true`，不会改用其他账号。
+- 账号查询与同步返回 `overview`、`metricMeta` 和 `collection`。未知值为 `null`。仅汇总 `scope=lifetime` 且 `complete=true` 的指标，作品合计还需 `collection.paginationComplete=true`。
+- `status` 与台账的账号状态一致。查询成功时，若 `lastAttemptFailed=true`，读到的是上次成功的快照。对照 `lastAttemptAt`、`lastSuccessAt` 和单作品的 `work.updatedAt` 判断时效，单位为毫秒。
+
+```json
+{"name":"get_account_stats","arguments":{"platform":"xhs","account_id":"ledger_01234567-89ab-cdef-0123-456789abcdef"}}
+```
+
+```json
+{"name":"get_work_stats","arguments":{"platform":"xhs","account_key":"A1","title":"完整作品标题"}}
+```
 
 ## 评论互动工具（Comment Tools）
 

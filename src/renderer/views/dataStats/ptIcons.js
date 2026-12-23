@@ -1,4 +1,6 @@
 /** 平台图标映射（复用侧边栏 ptcion 资源） */
+const gzhIcon = require("@/layout/components/Sidebar/ptcion/gzh.svg");
+
 export const PT_ICONS = {
   抖音: require("@/layout/components/Sidebar/ptcion/dy.png"),
   视频号: require("@/layout/components/Sidebar/ptcion/sph.png"),
@@ -9,4 +11,7 @@ export const PT_ICONS = {
   小红书: require("@/layout/components/Sidebar/ptcion/xhs.png"),
   番茄视频: require("@/layout/components/Sidebar/ptcion/fq.svg"),
   掘金: require("@/layout/components/Sidebar/ptcion/juejin.svg"),
+  知乎: require("@/layout/components/Sidebar/ptcion/zhihu.svg"),
+  公众号: gzhIcon,
+  微信公众号: gzhIcon,
 };

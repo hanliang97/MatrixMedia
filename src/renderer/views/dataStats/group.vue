@@ -15,12 +15,14 @@
           size="small"
           icon="el-icon-refresh"
           :loading="syncing"
+          :disabled="syncing"
           @click="syncThis"
         >
           {{ syncing ? "同步中…" : "同步数据" }}
         </el-button>
       </div>
     </div>
+    <stats-sync-progress />
     <collect-log-dialog :visible.sync="logVisible" :logs="logs" />
     <el-tabs v-model="activeTab" class="group-tabs">
       <el-tab-pane label="数据" name="stats">
@@ -40,6 +42,7 @@
 </template>
 
 <script>
+import statsSyncPage from "./statsSyncPage";
 import StatsOverview from "./components/StatsOverview.vue";
 import PublishGrowth from "./components/PublishGrowth.vue";
 import CollectLogDialog from "./components/CollectLogDialog.vue";
@@ -47,12 +50,12 @@ import { PT_ICONS } from "./ptIcons";
 import { dailyToRows } from "./statsUtils";
 import {
   buildCollectAccounts,
-  collectAccounts,
   getAccountStats,
   getCollectLogs,
 } from "@/utils/statsApi";
 
 export default {
+  mixins: [statsSyncPage],
   name: "DataStatsGroup",
   components: { StatsOverview, PublishGrowth, CollectLogDialog },
   data() {
@@ -61,7 +64,6 @@ export default {
       daily: {},
       works: [],
       meta: {},
-      syncing: false,
       logVisible: false,
       logs: [],
     };
@@ -88,9 +90,6 @@ export default {
       )}:${p(d.getMinutes())}`;
     },
   },
-  created() {
-    this.refresh();
-  },
   methods: {
     async refresh() {
       const data = await getAccountStats(this.groupName, this.platform);
@@ -111,7 +110,7 @@ export default {
         .filter((log) => log.results.length > 0);
       this.logVisible = true;
     },
-    async syncThis() {
+    syncThis() {
       if (this.syncing) return;
       const accounts = buildCollectAccounts(
         (g, p) => g === this.groupName && p === this.platform
@@ -120,19 +119,7 @@ export default {
         this.$message.warning("该账号不存在或不参与统计");
         return;
       }
-      this.syncing = true;
-      try {
-        const res = await collectAccounts(accounts);
-        const first = (res.results || [])[0];
-        if (first && first.success) {
-          this.$message.success("数据已同步");
-        } else {
-          this.$message.warning((first && first.error) || res.error || "同步失败");
-        }
-      } finally {
-        this.syncing = false;
-        await this.refresh();
-      }
+      return this.syncTask.start({ accounts });
     },
   },
 };

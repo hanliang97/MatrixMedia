@@ -41,7 +41,7 @@ function ensureGetCookieDoneListener() {
 /**
  * 拉取账号数据，失败自动重试。
  *
- * 窗口刚启动时内置服务（30088）可能尚未就绪，首次请求会失败；
+ * 内置服务暂时不可用时，首次请求会失败；
  * 不重试会导致读到空列表、整个会话都无法进入媒体平台管理。
  * 统一走 dataRequest（自动附内置服务令牌），重试只是包在它外面。
  */
@@ -171,7 +171,7 @@ function addFetchRoute(routes) {
               };
             })
             .filter(Boolean)
-            // 同分组同平台多账号共享一份（分组 × 平台）统计数据，路由去重
+            // 仅分组分析路由去重，账号台账按 accountId 展示
             .filter(
               (child, idx, arr) =>
                 arr.findIndex((c) => c.path === child.path) === idx

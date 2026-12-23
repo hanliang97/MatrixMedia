@@ -273,11 +273,10 @@ matrixmedia cli publish-article -p gzh --phone 账号名 --file ./article.docx -
 matrixmedia cli accounts --json
 matrixmedia cli history --json --days 7
 
-# 数据统计：先采集，再读快照 / 查单个视频
-# 三条示例用同一分组、同一平台，可按顺序直接执行
-matrixmedia cli stats-sync -p sph --phone 123
-matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-work -p sph --phone 123 --title "视频完整标题"
+# 数据统计按账号保存，请替换示例中的账号键、统计账号 ID 或唯一账号名
+matrixmedia cli stats-sync -p sph --account-key A1
+matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
+matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "视频完整标题"
 
 # 评论互动：拉评论 → dry-run 校验 → 人工核准后真发
 matrixmedia cli comments -p ks --phone 123
@@ -348,7 +347,7 @@ xattr -dr com.apple.quarantine /Applications/matrixmedia.app
 
 ## 内置 HTTP API（需 GUI 已启动）
 
-应用图形界面启动后，会自动在本机 **30088** 端口（`BuiltInServerPort`，见 `env/.env`）监听内置 Express 服务。完整路由与参数说明见 **[docs/http-api.md](./docs/http-api.md)**（应用内「项目详情」页亦有摘要）。
+发布、账号和统计请求需携带当前 GUI 签发的 `X-Matrix-Token`。应用图形界面启动后，会自动在本机 **30088** 端口（`BuiltInServerPort`，见 `env/.env`）监听内置 Express 服务。完整路由与参数说明见 **[docs/http-api.md](./docs/http-api.md)**（应用内「项目详情」页亦有摘要）。
 
 > **与 CLI 的区别**：HTTP API 依赖 GUI 主进程已运行（托盘/窗口在即可）；CLI 可独立启动。单平台请求会等待上传完成或超时；多平台请求与 GUI 批量发布一致，提交到发布队列后立即返回。
 
@@ -405,6 +404,7 @@ xattr -dr com.apple.quarantine /Applications/matrixmedia.app
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -419,6 +419,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -432,6 +433,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",

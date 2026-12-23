@@ -565,7 +565,10 @@ export default {
           key: String(idx),
           group: recordGroupOf(item),
           platform: item.pt,
-          partition: item.partition ? canonicalAccountPartition(item.partition, item.pt) : buildAccountPartitionOf(item, item.pt),
+          // 保留原始身份证据，旧发布记录的 phone 前缀可能只是分组名。
+          partition: item.partition || "",
+          accountKey: item.accountKey || undefined,
+          legacyPhone: item.phone || "",
           title: item.title || item.bt || item.textOtherName || "",
           article: item.textType === "article",
           lastPublishAt: item.lastPublishAt || item.createTime,

@@ -23,6 +23,7 @@ if (typeof electron !== "object" || !electron.app) {
 const app = electron.app;
 const { Tray, nativeImage, Menu, dialog, screen, shell } = electron;
 
+import Server from "./server/index";
 import initWindow from "./services/windowManager";
 import DisableButton from "./config/DisableButton";
 import fs from "fs";
@@ -67,12 +68,8 @@ if (process.platform === "win32") {
   app.setAppUserModelId("com.matrix.video");
 }
 
-if (!cliMode) {
-  const gotTheLock = app.requestSingleInstanceLock();
-  if (!gotTheLock) {
-    app.quit();
-  }
-}
+const canStart = cliMode || app.requestSingleInstanceLock();
+if (!canStart) app.quit();
 
 app.commandLine.appendSwitch("disable-features", "OutOfBlinkCors");
 
@@ -234,6 +231,12 @@ async function startApplication() {
     await initializeElectronRuntime({ app, pie });
     // 账号记录「分组新模型」一次性迁移（幂等，失败自动回退历史规则）
     ensureAccountRecordsMigrated();
+    // 仅恢复未完成的统计事务，普通启动不迁移旧快照。
+    try {
+      require("./services/dataStats/store.js").recoverPendingMigration();
+    } catch (error) {
+      console.error("[dataStats] 历史统计恢复失败，暂停统计写入", error.message);
+    }
     // 匿名使用统计（best-effort，不阻塞启动）
     reportUsageTelemetry(app, cliMode ? "cli" : "gui").catch(() => {});
     if (cliMode) {
@@ -244,6 +247,8 @@ async function startApplication() {
       app.exit(exitCode);
       return;
     }
+    // 在渲染进程读取账号前确保内置服务已就绪。
+    await Server.StatrServer();
     onAppReady();
   } catch (err) {
     const message = err && err.stack ? err.stack : String(err);
@@ -252,7 +257,7 @@ async function startApplication() {
   }
 }
 
-startApplication();
+if (canStart) startApplication();
 
 function onAppReady() {
   registerWorkLinks({ ipcMain: electron.ipcMain, shell, mainWindow: () => mainWin });
