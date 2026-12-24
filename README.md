@@ -20,6 +20,10 @@
 
 [GitHub Pages · 矩媒官网](https://hanliang97.github.io/MatrixMedia/)
 
+## 赞助商
+
+[Token 赞助](https://lovetokenai.xyz/)：[lovetokenai.xyz](https://lovetokenai.xyz/)
+
 ## 软件下载地址
 
 - 国内 Gitee：[gitee.com/gzlingyi_0/pubtw/releases](https://gitee.com/gzlingyi_0/pubtw/releases/)
@@ -67,7 +71,7 @@
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | 进入 CLI 模式 | argv 含子串 `cli` 即进入无 GUI 流程（如 `matrixmedia cli publish ...`）                                |
 | 子命令        | `cli login \| publish \| publish-article \| accounts \| history`，每个均支持 `--help`                  |
-| 退出码        | `0` 成功 / `1` 异常 / `2` 参数错误 / `3` 业务失败 / `4` 已转存草稿待检查 / `5` 登录失效 / `6` 用户关窗跳过 |
+| 退出码        | `0` 成功 / `1` 异常 / `2` 参数错误 / `3` 业务失败 / `4` 结果待核对（可能是已转存草稿，也可能是原生排期回执不明或超时，**先到平台核对再决定是否重传**）/ `5` 登录失效 / `6` 用户关窗跳过 |
 | 机器可读输出  | `cli accounts --json` 与 `cli history --json` 产出稳定 JSON，便于上游消费                              |
 | 登录态共享    | CLI 与 GUI 共用 `persist:<phone><平台>` session partition，互不侵扰                                    |
 | HTTP API      | GUI 启动后 `POST http://127.0.0.1:30088/publish` 发布视频（见 [docs/http-api.md](./docs/http-api.md)） |
@@ -125,21 +129,24 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 }
 ```
 
-重启 AI 工具后，以下 9 个 tool 即可在对话中直接调用（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
+重启 AI 工具后，以下 10 个 tool 即可在对话中直接调用（完整说明见 [docs/mcp.md](./docs/mcp.md)）：
 
 | Tool                 | 说明                                                        |
 | -------------------- | ----------------------------------------------------------- |
 | `list_accounts`      | 列出本机已登录账号，支持按平台过滤                          |
 | `list_history`       | 查询本机发布记录，支持按平台 / 状态 / 天数过滤              |
 | `publish_video`      | 发布视频到指定平台（最长 35 分钟，支持定时发布）            |
-| `publish_article`    | 发布掘金、头条号、百家号或知乎文章（需已登录对应账号）                            |
+| `publish_article`    | 发布掘金、头条号、百家号、知乎或公众号文章（需已登录对应账号）                  |
+| `get_publish_status` | 发布返回 `running` + `jobId` 后，用本工具查询该任务最终结果  |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
 | `get_work_stats`     | 按完整标题查某个视频的发布数据（含发布时间、互动数据）      |
 | `list_comments`      | 拉取账号已发布作品的评论列表（抖音/快手/视频号，只读）      |
 | `reply_comment`      | 回复评论/发顶层评论（默认 dry-run，`confirm=true` 才真发）  |
 
-> **登录说明**：所有平台均需在 GUI 中完成登录后再通过 MCP 发布。MCP 运行在无头 stdio 环境，无法弹出扫码窗口。
+> **发布是异步的**：`publish_video` / `publish_article` 返回 `running` 和 `jobId` 时，任务还没结束，需再调 `get_publish_status`（传 `jobId`）拿最终结果，不要直接判定成功。
+
+> **登录说明**　请先登录对应平台。MCP 复用桌面端的登录状态。在有图形桌面的电脑上，公众号公开发表可传 `show: true` 显示微信验证窗口。
 
 **DeepSeek Harness（DSH）**：[`dsh-plugin/`](./dsh-plugin) 目录是现成的 DSH 插件（范式同 [dsh-plugin-kuaizi-atom](https://github.com/hanliang97/dsh-plugin-kuaizi-atom)），在 DSH Web UI → 插件 → 添加插件 → Git 仓库中填入插件仓库地址即可一键接入上述 MCP 工具，详见 [dsh-plugin/README.md](./dsh-plugin/README.md)。
 
@@ -168,6 +175,8 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 6. 视频号
 7. 小红书
 8. 番茄视频
+
+**作品链接和导出**　在「视频管理」或「文章管理」的本地发布记录中，可以逐条复制、打开作品页，或用「批量获取链接」补查当前类型的全部历史。文章支持知乎、头条、百家号和掘金。视频支持抖音、快手、哔哩哔哩、头条、百家号和小红书，视频号和番茄视频保留后台入口。桌面端会自动补查新发布的作品，缺少唯一匹配时显示「待核对」。点击「导出当前记录」可保存包含作品链接、审核状态的 CSV。详见 [CLI 作品链接与 CSV 导出](./docs/cli.md#作品链接与-csv-导出)。
 
 小红书平台对 Electron 内置窗口的自动化检测日趋严格，可能出现「AI 托管」警告。为此新增**真实浏览器发布模式**，使用本机已安装的 Google Chrome / Chromium 代替内置窗口进行发布，从根源上规避检测。
 
@@ -225,7 +234,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | --------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `cli login`           | **抖音**（`-p dy`）、**视频号**（`-p sph`）                                   | 终端二维码扫码登录                                             |
 | `cli publish`         | **8 个已自动化平台**（`dy \| tt \| ks \| blbl \| bjh \| sph \| xhs \| fqsp`） | 发布视频（本地路径或 http(s) URL，与 GUI「本地视频发布」等价） |
-| `cli publish-article` | **掘金、头条、百家号、知乎**（`juejin` / `tt` / `bjh` / `zhihu`） | 发布掘金文章、头条/百家号 Word 文章或导入知乎 DOCX 并设置可选封面 |
+| `cli publish-article` | **掘金、头条、百家号、知乎、公众号**（`juejin` / `tt` / `bjh` / `zhihu` / `gzh`） | 发布掘金文章、头条/百家号 Word 文章、知乎 DOCX（支持封面和创作声明）或公众号 Word 文章 |
 | `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出所有账号并实时检测 cookie 登录态                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
 | `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
@@ -254,17 +263,20 @@ matrixmedia cli publish-article -p juejin --phone 13800138000 -t "文章标题" 
 # 导入并发布头条文章（Word 标题最多 30 字；中文及中文标点按 1 字、英文和数字按 0.5 字计）
 matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 
-# 导入知乎 DOCX 并立即公开发布（封面可选）
-matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png
+# 导入知乎 DOCX 并立即公开发布（封面可选，创作声明默认「无声明」）
+matrixmedia cli publish-article -p zhihu --phone 账号名 --file ./article.docx --cover ./cover.png --zhihu-statement "虚构创作"
+
+# 导入公众号 Word 并保存草稿（封面必填，创作来源默认「含AI生成内容」，可用 --gzh-statement 改选）
+matrixmedia cli publish-article -p gzh --phone 账号名 --file ./article.docx --cover ./cover.png --draft
 
 # 查看账号 / 历史（JSON）
 matrixmedia cli accounts --json
 matrixmedia cli history --json --days 7
 
-# 数据统计：先采集，再读快照 / 查单个视频
-matrixmedia cli stats-sync -p sph --phone 123
-matrixmedia cli stats -p sph --phone 123
-matrixmedia cli stats-work -p ks --phone 123 --title "视频完整标题"
+# 数据统计按账号保存，请替换示例中的账号键、统计账号 ID 或唯一账号名
+matrixmedia cli stats-sync -p sph --account-key A1
+matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
+matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "视频完整标题"
 
 # 评论互动：拉评论 → dry-run 校验 → 人工核准后真发
 matrixmedia cli comments -p ks --phone 123
@@ -335,7 +347,7 @@ xattr -dr com.apple.quarantine /Applications/matrixmedia.app
 
 ## 内置 HTTP API（需 GUI 已启动）
 
-应用图形界面启动后，会自动在本机 **30088** 端口（`BuiltInServerPort`，见 `env/.env`）监听内置 Express 服务。完整路由与参数说明见 **[docs/http-api.md](./docs/http-api.md)**（应用内「项目详情」页亦有摘要）。
+发布、账号和统计请求需携带当前 GUI 签发的 `X-Matrix-Token`。应用图形界面启动后，会自动在本机 **30088** 端口（`BuiltInServerPort`，见 `env/.env`）监听内置 Express 服务。完整路由与参数说明见 **[docs/http-api.md](./docs/http-api.md)**（应用内「项目详情」页亦有摘要）。
 
 > **与 CLI 的区别**：HTTP API 依赖 GUI 主进程已运行（托盘/窗口在即可）；CLI 可独立启动。单平台请求会等待上传完成或超时；多平台请求与 GUI 批量发布一致，提交到发布队列后立即返回。
 
@@ -392,6 +404,7 @@ xattr -dr com.apple.quarantine /Applications/matrixmedia.app
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -406,6 +419,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -419,6 +433,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",
@@ -514,6 +529,16 @@ yarn dev
 ##### build 命令在不同系统环境中，需要的的不一样，需要自己根据自身环境进行配置
 
 yarn build
+
+## 赞助商
+
+感谢以下赞助商对本项目的支持。
+
+| 赞助商 | 说明 |
+| :---: | --- |
+| [![lovetokenai](./lib/sponsor/lovetokenai.png)](https://lovetokenai.xyz/) | **Token 赞助 · [lovetokenai](https://lovetokenai.xyz/)**（[lovetokenai.xyz](https://lovetokenai.xyz/)）<br><br>lovetokenai 面向开发者与团队提供稳定、开放、高性价比的多模型 API 聚合服务，可供企业使用，蒸馏特用，个人稳定使用，日常低价模型消耗，主流模型的低价渠道均可放心选择。 |
+
+---
 
 ## Star History
 

@@ -29,7 +29,8 @@ module.exports = async function runZhihuArticle(flags, buildCommand) {
   if (!flags.confirmPublic) return report("PREFLIGHT_ONLY", "知乎已登录，未指定 --confirm-public，未提交文章。", 0);
   if (matches.length !== 1) return report("FAIL", "未能唯一确定知乎账号，未提交文章。", 1);
   const pub = buildCommand(["publish-article", "-p", "zhihu", "--phone", flags.phone, "--file", path.resolve(flags.article),
-    ...(flags.cover ? ["--cover", path.resolve(flags.cover)] : [])]);
+    ...(flags.cover ? ["--cover", path.resolve(flags.cover)] : []),
+    ...(flags.zhihuStatement ? ["--zhihu-statement", flags.zhihuStatement] : [])]);
   const run = await runCli(pub.cmd, pub.args, { cwd: pub.cwd, timeoutMs: flags.timeout * 1000 });
   const receipt = parseReceipt(run.stdout);
   if (run.code === 0 && receipt && receipt.status === true) {

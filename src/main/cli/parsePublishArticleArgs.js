@@ -6,8 +6,12 @@ import {
   isSupportedArticleFileExt,
   isSupportedArticlePlatform,
   validateBjhTitle,
+  gzhArticleError,
+  normalizeGzhSummary,
   zhihuTitleError,
 } from "../../shared/articleContent.js";
+import { ZHIHU_DEFAULT_STATEMENT, ZHIHU_STATEMENTS, zhihuStatementError } from "../../shared/zhihuStatement.js";
+import { GZH_DEFAULT_STATEMENT, GZH_MEDIA_STATEMENT, GZH_STATEMENTS } from "../../shared/gzhStatement.js";
 
 const PLATFORM_ALIASES = {
   juejin: "掘金",
@@ -16,6 +20,8 @@ const PLATFORM_ALIASES = {
   bjh: "百家号",
   baijiahao: "百家号",
   百家号: "百家号",
+  gzh: "公众号",
+  微信公众号: "公众号",
   zhihu: "知乎",
   知乎: "知乎",
   tt: "头条",
@@ -106,6 +112,20 @@ export function parsePublishArticleArgs(subArgv) {
       i = read.nextIndex;
     } else if (a === "--no-cover") {
       noCover = true;
+    } else if (a === "--gzh-mass-notify") {
+      out.gzhMassNotify = true;
+    } else if (a === "--gzh-statement") {
+      if (out.gzhStatement !== undefined) return { ok: false, error: "公众号创作来源最多指定一次" };
+      const read = readOptionValue(args, i, a);
+      if (!read.ok) return read;
+      out.gzhStatement = read.value.trim();
+      i = read.nextIndex;
+    } else if (a === "--zhihu-statement") {
+      if (out.zhihuStatement !== undefined) return { ok: false, error: "知乎创作声明最多指定一次" };
+      const read = readOptionValue(args, i, a);
+      if (!read.ok) return read;
+      out.zhihuStatement = read.value.trim();
+      i = read.nextIndex;
     } else if (a === "--tt-statement") {
       const read = readOptionValue(args, i, a);
       if (!read.ok) return read;
@@ -164,7 +184,7 @@ export function parsePublishArticleArgs(subArgv) {
     return {
       ok: false,
       error:
-        "缺少 --platform（或 -p），文章发布支持掘金、百家号、头条和知乎",
+        "缺少 --platform（或 -p），文章发布支持掘金、百家号、头条、知乎和公众号",
     };
   }
 
@@ -188,9 +208,33 @@ export function parsePublishArticleArgs(subArgv) {
 
   if (pt !== "头条" && (noCover || Object.keys(ttOptions).length)) return { ok: false, error: "仅头条支持无封面及头条专属参数" };
   if (pt !== "百家号" && Object.keys(bjhOptions).length) return { ok: false, error: "仅百家号支持播客与百家号 AI 声明" };
+  if (pt !== "知乎" && out.zhihuStatement !== undefined) return { ok: false, error: "仅知乎支持 --zhihu-statement" };
+  if (pt !== "公众号" && out.gzhStatement !== undefined) return { ok: false, error: "仅公众号支持 --gzh-statement" };
+  if (pt !== "公众号" && out.gzhMassNotify) return { ok: false, error: "仅公众号支持 --gzh-mass-notify" };
   if (pt === "掘金" && covers.length > 1) return { ok: false, error: "掘金仅支持单图封面" };
-  if (pt !== "掘金" && pt !== "知乎" && !hasNonBlank(out.title) && /\.docx$/i.test(out.file)) out.title = wordTitle(out.file);
+  if (pt === "公众号") {
+    if (out.gzhMassNotify && out.draft) return { ok: false, error: "--gzh-mass-notify 仅用于立即发表，不能与 --draft 同用" };
+    out.gzhMassNotify = out.gzhMassNotify === true;
+    const unsupported = args.find(a => ["--content", "--publish-at", "--category", "--tags"].includes(a));
+    if (unsupported) return { ok: false, error: "公众号 Word 导入不支持 " + unsupported };
+    if (covers.length !== 1) return { ok: false, error: "公众号文章必须用 --cover 指定一张封面图片" };
+    if (out.title == null) out.title = wordTitle(out.file);
+    if (out.gzhStatement === undefined) out.gzhStatement = GZH_DEFAULT_STATEMENT;
+    if (out.gzhStatement === GZH_MEDIA_STATEMENT && !out.show) {
+      return { ok: false, error: "该公众号创作来源需加 --show，在微信窗口补充来源、事件时间和地点" };
+    }
+    const error = gzhArticleError({
+      articleFilePath: out.file, title: out.title, coverPath: out.cover, summary: out.summary, gzhStatement: out.gzhStatement,
+    });
+    if (error) return { ok: false, error };
+    out.summary = normalizeGzhSummary(out.summary);
+    out.tags = out.category = "";
+  }
+  if (["头条", "百家号"].includes(pt) && !hasNonBlank(out.title) && /\.docx$/i.test(out.file)) out.title = wordTitle(out.file);
   if (pt === "知乎") {
+    if (out.zhihuStatement === undefined) out.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
+    const statementError = zhihuStatementError(out.zhihuStatement);
+    if (statementError) return { ok: false, error: statementError };
     if (!hasNonBlank(out.file) || !isSupportedArticleFileExt(pt, out.file)) return { ok: false, error: "知乎文章必须通过 --file 提供 .docx 文档" };
     const unsupported = args.find(a => ["--content", "--draft", "--publish-at", "--category", "--tags", "--summary", "--no-cover", "--tt-first", "--tt-sync-micro", "--tt-statement", "--bjh-ai", "--bjh-podcast", "--no-bjh-podcast"].includes(a));
     if (unsupported) return { ok: false, error: "知乎文章不支持 " + unsupported };
@@ -224,7 +268,7 @@ export function parsePublishArticleArgs(subArgv) {
     if (args.some(a => ["--category", "--tags", "--summary"].includes(a))) return { ok: false, error: "头条文章不支持掘金元数据参数" };
     out.tags = out.category = "";
   }
-  if (pt !== "掘金" && pt !== "知乎") {
+  if (["头条", "百家号"].includes(pt)) {
     if (noCover && covers.length) return { ok: false, error: "--no-cover 与 --cover 不能同时使用" };
     if (![0, 1, 3].includes(covers.length)) return { ok: false, error: "请选择 1 或 3 张封面" };
     const coverMode = noCover ? "none" : covers.length === 3 ? "triple" : covers.length ? "single" : "auto";
@@ -255,11 +299,13 @@ export function parsePublishArticleArgs(subArgv) {
     const allowedText =
       out.platform === "掘金"
         ? "掘金文章文件仅支持 .md 或 .txt"
+        : out.platform === "公众号"
+        ? "公众号文章文件仅支持 .doc 或 .docx"
         : "百家号文章文件仅支持 .md、.txt、.docx 或 .pdf";
     return { ok: false, error: allowedText };
   }
 
-  if (out.show) {
+  if (out.show && pt !== "公众号") {
     console.warn("MatrixMedia: CLI publish-article 不显示浏览器窗口，已忽略 --show。");
     out.show = false;
   }
@@ -272,12 +318,17 @@ export function publishArticleHelpText() {
 用法: <应用> cli publish-article [选项]
 
 选项:
-  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条 | zhihu | 知乎（头条和知乎默认公开发布）
-  -t, --title <text>    文章标题（头条/百家号 DOCX 默认用不含扩展名的文件名；知乎默认识别 Word 标题，可用 -t 覆盖，最多 100 字）
+  -p, --platform <id>   平台：juejin | jj | 掘金 | bjh | baijiahao | 百家号 | tt | toutiao | 头条 | zhihu | 知乎 | gzh | 公众号（默认公开发布）
+  -t, --title <text>    文章标题（头条/百家号 DOCX 默认用不含扩展名的文件名；知乎默认识别 Word 标题，可用 -t 覆盖，最多 100 字；公众号默认取文件名，最多 64 字）
       --content <text>  文章正文（百家号仅按段落与本地插图 ![alt](path) 解析，不渲染 Markdown 语法）；与 --file 至少提供一个
-  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；知乎 .docx 最大 30 MB；百家号 .md 不渲染 Markdown 语法）
-      --cover <path>    封面图片路径，三图按顺序重复传三次（百家号必填；知乎可选单张 JPG/PNG）
+  -f, --file <path>     正文文件路径（掘金 .md/.txt，百家号 .md/.txt/.docx/.pdf；头条 .docx/.pdf/.txt，最大 15 MB；知乎 .docx 最大 30 MB；公众号 .doc/.docx 最大 15 MB；百家号 .md 不渲染 Markdown 语法）
+      --cover <path>    封面图片路径，三图按顺序重复传三次（百家号必填；知乎可选、公众号必选单张 JPG/PNG）
       --no-cover        头条无封面，不与 --cover 同用
+      --gzh-statement <文案>  公众号创作来源，单选，默认「${GZH_DEFAULT_STATEMENT}」
+                          ${GZH_STATEMENTS.join("、")}
+      --gzh-mass-notify  公众号立即发表时群发通知，默认关闭。次数用完时跳过通知并继续发表
+      --zhihu-statement <文案>  知乎创作声明，单选，默认「${ZHIHU_DEFAULT_STATEMENT}」
+                          ${ZHIHU_STATEMENTS.join("、")}
       --tt-statement <文案>  头条作品声明，如 引用AI，最多指定一次
       --tt-first        声明头条首发，须符合 72 小时独家要求
       --tt-sync-micro   同步发布微头条
@@ -287,10 +338,10 @@ export function publishArticleHelpText() {
       --partition <p>   完整 session partition，如 persist:13800138000掘金
       --category <name> 分类，默认 "前端"（仅掘金）
       --tags <text>     标签，默认 "前端 Electron"，多个标签用空格分隔（仅掘金）
-      --summary <text>  文章摘要（仅掘金）
+      --summary <text>  文章摘要（掘金、公众号可选，公众号最多 120 字，留空由微信截取正文开头）
       --publish-at <t>  一次性定时发布，格式 "YYYY-MM-DD HH:mm:ss"
-      --draft           仅保存草稿，不公开发布（头条和百家号；知乎不支持）
-      --show            （已忽略）CLI 不显示浏览器窗口
+      --draft           仅保存草稿，不公开发布（头条、百家号和公众号；知乎不支持）
+      --show            公众号显示微信窗口，便于补充媒体来源或扫码。其他文章平台忽略
       --no-close-window 发布后不自动关窗（仅 GUI 显示窗口时有效）
   -h, --help            显示帮助
 
@@ -299,7 +350,8 @@ export function publishArticleHelpText() {
   matrixmedia cli publish-article -p jj --phone 13800138000 -t "标题" -f ./article.md --tags "前端 Electron"
   matrixmedia cli publish-article -p bjh --phone 13800138000 -t "文章标题" -f ./article.docx --cover ./cover.png --draft
   matrixmedia cli publish-article -p 掘金 --partition persist:13800138000掘金 -t "标题" --content "正文" --publish-at "2026-05-13 10:00:00"
-  matrixmedia cli publish-article -p zhihu --phone 13800138000 --file ./article.docx --cover ./cover.png
+  matrixmedia cli publish-article -p zhihu --phone 13800138000 --file ./article.docx --cover ./cover.png --zhihu-statement "包含 AI 辅助创作 作者对内容负责"
+  matrixmedia cli publish-article -p gzh --phone 账号名 -f ./article.docx --cover ./cover.png --draft
   matrixmedia cli publish-article -p tt --phone 13800138000 --file ./article.docx
 `.trim();
 }

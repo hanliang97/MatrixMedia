@@ -6,7 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const AdmZip = require("adm-zip");
 const { inspectZhihuFile, validateZhihuArticle, withZhihuDocument } = require("../src/main/services/zhihuArticleFile");
-const { parsePublishArticleArgs } = require("../src/main/cli/parsePublishArticleArgs");
+const { parsePublishArticleArgs, publishArticleHelpText } = require("../src/main/cli/parsePublishArticleArgs");
+const { ZHIHU_STATEMENTS } = require("../src/shared/zhihuStatement");
 
 const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const paragraph = (text, style = "Normal") => `<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
@@ -48,15 +49,34 @@ async function run() {
     writeDocx(file, paragraph("标题", "Title") + paragraph("正文"));
     const args = ["-p", "zhihu", "--phone", "账号", "--file", file];
     assert.equal(parsePublishArticleArgs(args).value.platform, "知乎");
+    assert.equal(parsePublishArticleArgs(args).value.zhihuStatement, "无声明");
+    assert.match(publishArticleHelpText(), /--zhihu-statement/);
+    for (const value of ZHIHU_STATEMENTS) {
+      const parsed = parsePublishArticleArgs([...args, "--zhihu-statement", value]);
+      assert.equal(parsed.value.zhihuStatement, value);
+      assert.equal(validateZhihuArticle({ ...opts, zhihuStatement: value }).title, "标题");
+    }
+    for (const value of ["", "引用AI", "包含剧透、虚构创作"]) {
+      assert.match(parsePublishArticleArgs([...args, "--zhihu-statement", value]).error, /知乎创作声明/);
+    }
+    assert.match(parsePublishArticleArgs([...args, "--zhihu-statement"]).error, /缺少/);
+    assert.match(parsePublishArticleArgs([...args, "--zhihu-statement", "无声明", "--zhihu-statement", "包含剧透"]).error, /最多指定一次/);
+    for (const platform of ["tt", "bjh", "juejin"]) {
+      assert.match(parsePublishArticleArgs(["-p", platform, "--phone", "账号", "--zhihu-statement", "无声明"]).error, /仅知乎/);
+    }
+    for (const value of ["未知", null, ["包含剧透"]]) {
+      await assert.rejects(withZhihuDocument({ ...opts, zhihuStatement: value }, () => assert.fail("不应导入")), /知乎创作声明/);
+    }
     assert.equal(parsePublishArticleArgs([...args, "--title", "新标题", "--cover", "cover.jpg"]).ok, true);
     for (const extra of [["--draft"], ["--content", "正文"], ["--file", "文章.md"], ["--title", "文".repeat(101)]]) {
       assert.equal(parsePublishArticleArgs([...args, ...extra]).ok, false);
     }
     assert.throws(() => validateZhihuArticle({...opts, title: "文".repeat(101)}), /100 字/);
-    console.log("PASS 知乎 DOCX 标题识别、上传副本去重、原稿保护与 CLI 参数校验");
+    console.log("PASS 知乎 DOCX 标题识别、上传副本去重、原稿保护、创作声明与 CLI 参数校验");
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
 }
 
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { writeDocx, paragraph };

@@ -6,6 +6,8 @@
 
 **基础地址**：`http://127.0.0.1:30088`
 
+访问 `/changeData`、`/publish` 和统计接口时须携带当前 GUI 签发的 `X-Matrix-Token`，仅有本机来源会被拒绝。示例中的 `$MATRIX_TOKEN` 为本次启动的令牌占位符。独立脚本可通过 CLI 或 MCP 调用。
+
 ## 路由一览
 
 | 方法 | 路径                   | 说明                                              |
@@ -112,6 +114,8 @@
 
 ## POST /publish
 
+单平台发布成功且已经取得作品链接时，响应包含 `publishWorkUrl` 和字符串 `publishWorkId`。多平台异步提交后，可通过 `POST /changeData` 读取 `pushData`，以返回的记录 ID 定位各账号的发布记录。桌面端自动查询缺失链接，成功后记录的 `videoLinkStatus` 为 `ready`。公开作品页请使用 `publishWorkUrl`，记录中的 `url` 指向创作者后台。链接待查不会改变发布结果或触发重发。
+
 发布视频到单平台或多平台（本地路径或 `http(s)` 远程 URL）。参数解析与 `cli publish` 共用 `parseMultiPublishRequest`。
 
 视频元数据字段与 GUI / CLI 一致：`title` 为标题，`description` 为简介，`shortTitle` 仅视频号短标题，`tags` 为标签。抖音 / 快手 / 视频号会把简介与标签拼进正文；小红书正文写简介、标签走话题控件；哔哩哔哩简介和标签各自独立填写；头条 / 百家号只写标题。旧字段 `bt2` 仍兼容：视频号当短标题，其他平台当简介。
@@ -184,6 +188,7 @@
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -198,6 +203,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "sph",
@@ -244,6 +250,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -257,6 +264,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",
@@ -275,6 +283,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",
@@ -291,6 +300,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "file": "/Users/me/video.mp4",
@@ -345,18 +355,18 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/stats?phone=<分组>&pt=<平台>` | 读本地快照中的账号粉丝数据 |
-| POST | `/stats/sync` | 主动采集：`{"phone":"123","pt":"blbl"}` |
-| GET | `/stats/work?phone=<分组>&pt=<平台>&title=<标题>` | 按完整标题查视频发布数据 |
+| GET | `/stats?phone=<分组或账号名>&pt=<平台>[&accountKey=<账号键>]` | 读本地快照中的账号数据 |
+| POST | `/stats/sync` | 主动采集：`{"phone":"123","pt":"blbl","accountKey":"账号键"}`（`accountKey` 可选） |
+| GET | `/stats/work?phone=<分组或账号名>&pt=<平台>&title=<标题>[&accountKey=<账号键>]` | 按完整标题查视频发布数据 |
+
+三个接口均从当前平台的启用账号中匹配，停用账号不参与判断。`phone` 必填，可用唯一分组名或完整账号名。同组有多个同平台账号时，可附上 `accountKey` 指定登录身份。提供 `accountKey` 后优先按该键匹配，空值或匹配失败时不会回退到 `phone`。接口按稳定账号 ID 读取台账快照，未迁移的旧分组数据不会自动计入。
 
 - 平台支持短码（`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`）或中文名
-- 与 `/changeData` 相同守卫：需 `X-Matrix-Token` 头或 localhost/file Origin
-- `POST /stats/sync` 复用 GUI 登录态采集，返回 `overview`（fans/plays/likes/comments/shares/favorites）与 `workCount`
-
-示例：
+- 必须提供当前 GUI 的 `X-Matrix-Token`。以下示例从本机环境变量读取，勿将其写入脚本或提交到版本库。
+- `POST /stats/sync` 和 `GET /stats` 都返回 `overview`、`workCount`、`lastSuccessAt`、`metricMeta` 和 `collection`。各项指标应结合来源、范围和完整性使用，部分作品合计不计入累计。
 
 ```bash
-curl -H "Origin: http://localhost:30088" "http://localhost:30088/stats?phone=123&pt=blbl"
-curl -X POST -H "Content-Type: application/json" -H "Origin: http://localhost:30088" \
-  -d '{"phone":"123","pt":"sph"}' http://localhost:30088/stats/sync
+curl -H "X-Matrix-Token: $MATRIX_TOKEN" "http://127.0.0.1:30088/stats?phone=123&pt=blbl"
+curl -X POST -H "Content-Type: application/json" -H "X-Matrix-Token: $MATRIX_TOKEN" \
+  -d '{"phone":"123","pt":"sph"}' http://127.0.0.1:30088/stats/sync
 ```

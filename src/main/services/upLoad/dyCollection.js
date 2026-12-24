@@ -148,14 +148,34 @@ async function waitForDropdownOpen(page, timeoutMs = 4000) {
 }
 
 async function collectAllDropdownOptions(page, initialDump) {
-  const seen = new Set();
   const collected = [];
+  // 区分两种「同名」（#119/#169）：
+  //   a) 同一行因滚动加载在不同屏重复出现 → 同一个合集，只算一条
+  //   b) 同一屏里并排两条同名 → 两个不同合集，都要保留，交给 matchCollectionOption 判歧义
+  // 所以不能按名称全局去重（会把 b 抹成一条 → 误选第一条），
+  // 也不能按名称累加（会把 a 当成两条同名 → 误报歧义）。
+  // 做法：每屏内单独统计该文本出现次数；同屏第 2 次及以后视为真同名照收，
+  //       本屏第 1 次且历史已收过则视为滚动重见，跳过。
+  const collectedTimes = new Map(); // 规范化文本 → 已收集的条数
+
   const pushDump = (dump) => {
     if (!dump || !Array.isArray(dump.items)) return;
+    const seenInThisScreen = new Map(); // 本屏内每个文本出现次数
     for (const item of dump.items) {
-      const key = normalizeCollectionName(item.text);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
+      const norm = normalizeCollectionName(item.text);
+      if (!norm) continue;
+      const timesHere = (seenInThisScreen.get(norm) || 0) + 1;
+      seenInThisScreen.set(norm, timesHere);
+
+      if (timesHere > 1) {
+        // 同一屏内第 2 次出现 → 真的是另一个同名合集，照收
+        collectedTimes.set(norm, (collectedTimes.get(norm) || 0) + 1);
+        collected.push({ index: collected.length, text: item.text });
+        continue;
+      }
+      // 本屏第 1 次出现：历史已收过 → 滚动重见，跳过
+      if (collectedTimes.has(norm)) continue;
+      collectedTimes.set(norm, 1);
       collected.push({ index: collected.length, text: item.text });
     }
   };

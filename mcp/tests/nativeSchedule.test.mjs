@@ -1,10 +1,12 @@
+import { register } from 'node:module';
+register('./mockRuntime.mjs', import.meta.url);
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { handlePublishVideo, publishVideoTool } from '../dist/tools/publish.js';
-import { listHistoryTool } from '../dist/tools/history.js';
+const { handlePublishVideo, publishVideoTool } = await import('../dist/tools/publish.js');
+const { listHistoryTool } = await import('../dist/tools/history.js');
 
 // 只测试 MCP -> CLI 参数/回执契约；不把这个替身当成真实平台排期证据。
 async function withCliReceipt(receipt, exitCode, run) {

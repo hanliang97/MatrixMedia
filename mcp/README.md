@@ -1,6 +1,6 @@
 # matrixmedia-mcp
 
-[矩媒 MatrixMedia](https://github.com/hanliang97/MatrixMedia) 的 MCP Server。让 Claude Desktop、Cursor、Cline、WorkBuddy 等 MCP 客户端直接把视频发布到抖音、快手、视频号、小红书、哔哩哔哩、百家号、头条、番茄视频，以及发布掘金、百家号、头条和知乎文章、查询账号与发布记录。
+[矩媒 MatrixMedia](https://github.com/hanliang97/MatrixMedia) 的 MCP Server。让 Claude Desktop、Cursor、Cline、WorkBuddy 等 MCP 客户端直接把视频发布到抖音、快手、视频号、小红书、哔哩哔哩、百家号、头条、番茄视频，以及发布掘金、百家号、头条、知乎和公众号文章、查询账号与发布记录。
 
 > 需要先安装 MatrixMedia 桌面端：[GitHub Releases](https://github.com/hanliang97/MatrixMedia/releases) ·
 > [Gitee Releases](https://gitee.com/gzlingyi_0/pubtw/releases)。非抖音/视频号平台需先在桌面端登录一次。
@@ -27,9 +27,14 @@
 
 ## 工具
 
-`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats`
+共 10 个：
 
-详见 [docs/mcp.md](https://github.com/hanliang97/MatrixMedia/blob/main/docs/mcp.md)。
+`list_accounts` · `list_history` · `publish_video` · `publish_article` · `get_publish_status` · `get_account_stats` · `sync_account_stats` · `get_work_stats` · `list_comments` · `reply_comment`
+
+> 评论相关（`list_comments` / `reply_comment`）需要对应平台的账号已在 GUI 中登录；
+> `reply_comment` 默认 dry-run，传 `confirm=true` 才真正发送。
+
+三个统计工具都需要 `platform`。优先使用台账明细中的 `account_id`，也可以传 `account_key` 或唯一的 `phone`。详见 [统计工具说明](../docs/mcp.md#数据统计工具stats-tools)。
 
 ## 长任务
 

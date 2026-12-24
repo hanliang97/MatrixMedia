@@ -3,6 +3,11 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
+const { initialWorkLink, linkNextAt, canVerifyGzhSubmission, retryDelays } = require("../../shared/publishedWorkLink.js");
+const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
+const { recordGzhStatement, recordGzhMassNotify } = require("../../shared/gzhStatement.js");
+const { hasPublishedGzhArticle } = require("../../shared/gzhPublishHint.js");
+const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
   reconcileStalePushData,
@@ -42,25 +47,17 @@ function migrateLegacyDataIfNeeded(legacyDir, dataDir) {
  * 数据目录：打包后 __dirname 在 app.asar 内，无法写入。
  * 使用用户「文档」下的目录，卸载应用后一般仍会保留；并兼容从 userData/data 迁移。
  */
-function getDataDir() {
-  try {
-    const { app } = require("electron");
-    if (app && typeof app.getPath === "function") {
-      const documents = app.getPath("documents");
-      const dataDir = path.join(documents, PERSISTENT_DATA_ROOT, "data");
-      const legacyDir = path.join(app.getPath("userData"), "data");
-      migrateLegacyDataIfNeeded(legacyDir, dataDir);
-      if (!fs.existsSync(dataDir)) {
-        fs.mkdirSync(dataDir, { recursive: true });
-      }
-      return dataDir;
-    }
-  } catch (_) {
-    /* 非 Electron 主进程环境 */
+function getDataDir({ prepare = true } = {}) {
+  const { app } = require("electron");
+  // 非 Electron 脚本使用本地样本。桌面端目录异常时不能写到另一套目录。
+  if (!app && !process.versions.electron) return path.resolve(__dirname, "data");
+  const dataDir = path.join(app.getPath("documents"), PERSISTENT_DATA_ROOT, "data");
+  if (prepare) {
+    migrateLegacyDataIfNeeded(path.join(app.getPath("userData"), "data"), dataDir);
+    fs.mkdirSync(dataDir, { recursive: true });
   }
-  return path.resolve(__dirname, "data");
+  return dataDir;
 }
-
 
 // 工具：读取 JSON
 function readJsonFile(filePath) {
@@ -116,13 +113,19 @@ function isSamePushDataRecord(existingItem, newItem) {
       recordValue(existingItem.articleFilePath) === recordValue(newItem.articleFilePath) &&
       recordValue(existingItem.content) === recordValue(newItem.content) &&
       recordValue(existingItem.coverPath) === recordValue(newItem.coverPath) &&
+      recordZhihuStatement(existingItem) === recordZhihuStatement(newItem) &&
+      recordGzhStatement(existingItem) === recordGzhStatement(newItem) &&
+      recordGzhMassNotify(existingItem) === recordGzhMassNotify(newItem) &&
       recordValue(existingItem.category) === recordValue(newItem.category) &&
       articleTagsValue(existingItem) === articleTagsValue(newItem) &&
       recordValue(existingItem.summary) === recordValue(newItem.summary)
     );
   }
 
-  return existingItem.selectedFile === newItem.selectedFile;
+  // 视频重发只合并同一账号的同一素材，分组中可以有多个同平台账号。
+  const account = item => item.partition || item.accountKey || item.phone || "";
+  return existingItem.selectedFile === newItem.selectedFile &&
+    account(existingItem) === account(newItem);
 }
 
 // 核心 CRUD
@@ -222,6 +225,44 @@ function changeData(payload) {
   }
 }
 
+/**
+ * 主进程直接读取全部账号记录，供统计迁移做归属判断。
+ * 返回完整性证明前逐个验证日期文件结构，避免分页上限或损坏文件被当成空列表。
+ */
+function readCompleteAccountInventory() {
+  // 只读当前主进程使用的账号目录，不在清单缺失时创建目录。
+  const dataDir = getDataDir({ prepare: false });
+  const folderPath = path.join(dataDir, "account");
+  if (!isInsideDir(dataDir, folderPath)) throw new Error("账号数据目录不可用");
+  const listFiles = () => fs.readdirSync(folderPath).filter(name => DATA_DAY_FILE_RE.test(name)).sort();
+  const files = listFiles();
+  const snapshots = new Map();
+  const rows = [];
+  for (const name of files) {
+    const fullPath = path.join(folderPath, name);
+    if (!isInsideDir(folderPath, fullPath)) throw new Error(`账号记录路径无效：${name}`);
+    const content = fs.readFileSync(fullPath, "utf8");
+    snapshots.set(fullPath, content);
+    const parsed = JSON.parse(content);
+    if (!Array.isArray(parsed)) throw new Error(`账号记录结构无效：${name}`);
+    for (const row of parsed) {
+      if (!row || typeof row.phone !== "string" || !row.phone.trim() ||
+          typeof row.pt !== "string" || !row.pt.trim() ||
+          (row.accountKey != null && typeof row.accountKey !== "string") ||
+          (row.group != null && typeof row.group !== "string")) {
+        throw new Error(`账号记录字段无效：${name}`);
+      }
+      rows.push(row);
+    }
+  }
+  // 跨日期文件读取期间若账号有变更，放弃本轮判断。
+  if ([...snapshots].some(([file, content]) => fs.readFileSync(file, "utf8") !== content) ||
+      JSON.stringify(listFiles()) !== JSON.stringify(files)) {
+    throw new Error("读取期间账号清单发生变化");
+  }
+  return { success: true, rows, complete: rows.length > 0, totalDays: files.length };
+}
+
 function changeDataUnsafe({ item, fileName, type } = {}) {
   const folder = resolveDataFolder(fileName);
   if (!folder.ok) {
@@ -314,6 +355,9 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
             // 能覆盖旧值（含显式空值），与文档「重跑干跑即可刷新登记」一致。
             ...oldItem,
             ...newItem,
+            // 重发复用同一行时，保留这次登记前已经成功发表的事实。
+            ...(hasPublishedGzhArticle(oldItem) ? { gzhPublishedOnce: true } : {}),
+            ...(oldItem.gzhReceipt ? { gzhReceipt: null, workLinkNextAt: null } : {}),
             id: oldItem.id || newItem.id,
             createTime: oldItem.createTime || newItem.createTime,
             publishAttemptCount: attemptCount,
@@ -346,8 +390,27 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       if (index === -1) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
-      list[index] = { ...list[index], ...item };
+      const previous = list[index];
+      list[index] = { ...previous, ...item };
+      if (folder.name === "pushData" && hasPublishedGzhArticle(previous)) {
+        list[index].gzhPublishedOnce = true;
+      }
+      if (folder.name === "pushData" && list[index].pt === "公众号") {
+        if (item.publishStatus === "publishing" && previous.gzhReceipt) {
+          Object.assign(list[index], { gzhReceipt: null, workLinkNextAt: null });
+        } else if (item.publishStatus === "abnormal" && canVerifyGzhSubmission(list[index])) {
+          // 不触发重发。使用和作品链接相同的定时队列，待后台记录出现后只补查回执。
+          list[index].workLinkNextAt = Number(list[index].lastPublishAt) + retryDelays(list[index])[0];
+        }
+      }
+      if (folder.name === "pushData" && item.publishStatus === "success" &&
+          previous.publishStatus !== "success") {
+        Object.assign(list[index], initialWorkLink(list[index], item, previous));
+      }
       writeDayData(filePath, list);
+      if (folder.name === "pushData" && linkNextAt(list[index])) {
+        workLinkEvents.emit("pending", linkNextAt(list[index]));
+      }
       return { success: true, data: list };
     }
 
@@ -359,6 +422,13 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
       const newList = list.filter(obj => obj.id != item.id);
       if (newList.length === list.length) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
+      }
+      // 记录被删掉后，内存里的定时器还在跑，到点会对已删除的任务发起发布（#146）
+      try {
+        const { cancelScheduledRecord } = require("../services/scheduledPublish.js");
+        cancelScheduledRecord(item.date, item.id);
+      } catch (e) {
+        // 定时模块不可用时不影响删除本身
       }
       writeDayData(filePath, newList);
       return { success: true, data: newList };
@@ -444,6 +514,28 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
 }
 
 
+// 只读作品链接任务。无需触发「获取历史」附带的失联发布任务清理。
+function readWorkRecords(dates) {
+  const { folderPath } = resolveDataFolder("pushData");
+  if (!isInsideDir(getDataDir(), folderPath)) return [];
+  const files = dates ? Array.from(dates, date => date + ".json") : fs.readdirSync(folderPath);
+  const records = [];
+  for (const file of files) {
+    if (!DATA_DAY_FILE_RE.test(file)) continue;
+    const filePath = path.join(folderPath, file);
+    if (!isInsideDir(folderPath, filePath)) continue;
+    const list = readJsonFile(filePath);
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (row && row.id && ["local", "article"].includes(row.textType)) records.push({ ...row, date: file.slice(0, 10) });
+    }
+  }
+  return records;
+}
+
 module.exports = {
   changeData,
+  readWorkRecords,
+  workLinkEvents,
+  readCompleteAccountInventory,
 };

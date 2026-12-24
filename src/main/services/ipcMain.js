@@ -1,5 +1,8 @@
+import { validateGzhArticle, validateGzhCover, validateGzhDocument } from "./gzhArticleFile.js";
+import { publishedGzhPartitions } from "./gzhPublishHint.js";
 import { inspectZhihuFile, checkZhihuCover } from "./zhihuArticleFile.js";
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
+import { checkArticleAsset, checkWordFiles } from "./articleFileCheck.js";
 import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
 import {
   ipcMain,
@@ -10,7 +13,6 @@ import {
   safeStorage,
 } from "electron";
 import { spawn } from "child_process";
-import Server from "../server/index";
 
 import { winURL } from "../config/StaticPath";
 import downloadFile from "./downloadFile";
@@ -29,6 +31,8 @@ import { registerTelemetryPreferenceIpc } from "./telemetryPreferenceIpc.js";
 import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
+import { resolveBatchFilesSync } from "./batchFileResolve.js";
+import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
 import {
@@ -104,6 +108,23 @@ export default {
     ipcMain.handle("publish:export-history", createPublishHistoryExportHandler({
       dialog, BrowserWindow, app: electronApp,
     }));
+
+    const ledgerExport = ["账号台账", "作品明细"].map(label =>
+      createPublishHistoryExportHandler({ dialog, BrowserWindow, app: electronApp, label })
+    );
+    const isLedgerPage = event => isInternalAppUrl(event.senderFrame?.url, {
+      appRoot: electronApp.getAppPath(),
+      devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+    });
+    ipcMain.handle("stats:export-ledger", (event, args = {}) => {
+      if (!isLedgerPage(event)) return { ok: false, message: "请从台账页面导出" };
+      return ledgerExport[args.works === true ? 1 : 0](event, args);
+    });
+    ipcMain.handle("stats:open-link", async (event, value) => {
+      const url = require("../../shared/ledgerLink.cjs").webLink(value);
+      if (!isLedgerPage(event) || !url) throw new Error("无效的外部链接");
+      await shell.openExternal(url);
+    });
 
     // puppeteerFile 上传文件发布，获取登录状态
     registerPuppeteerIpc();
@@ -331,13 +352,9 @@ export default {
       return result.filePaths[0]; // 返回选中的目录路径
     });
 
-    ipcMain.handle("fs:existsSync", async (_event, filePath) => {
-      try {
-        return fs.existsSync(filePath);
-      } catch (_) {
-        return false;
-      }
-    });
+    ipcMain.handle("publish:resolveRepublishVideo", (_event, paths) =>
+      resolveRepublishVideo(Array.isArray(paths) ? paths : [])
+    );
 
     // 发布失败截图：读取为 data URL 展示，或直接打到系统看图程序里打开。
     // 打包后页面是 file://，<img src="C:\..."> 在 Windows 上有盘符/中文转义坑，
@@ -561,23 +578,54 @@ export default {
       return result.filePaths[0];
     });
 
-    ipcMain.handle("dialog:openZhihuFile", async (event, kind) => {
+    ipcMain.handle("article:gzhPublishedPartitions", event => {
+      if (!isInternalAppUrl(event.senderFrame?.url, {
+        appRoot: electronApp.getAppPath(),
+        devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+      })) return [];
+      return Array.from(publishedGzhPartitions());
+    });
+
+    ipcMain.handle("article:checkDocument", (_event, file) =>
+      checkArticleAsset(file, "文章文档")
+    );
+
+    ipcMain.handle("article:checkGzhFiles", async (_event, article) => {
+      try {
+        const issue = await checkArticleAsset(article.articleFilePath, "公众号文档") ||
+          await checkArticleAsset(article.coverPath, "公众号封面");
+        if (issue) return issue;
+        validateGzhArticle(article);
+        return "";
+      } catch (error) {
+        return error.message;
+      }
+    });
+
+    ipcMain.handle("dialog:openZhihuFile", async (event, kind) => openWordFile(event, kind, "知乎"));
+    ipcMain.handle("dialog:openGzhFile", async (event, kind) => openWordFile(event, kind, "公众号"));
+    async function openWordFile(event, kind, platform) {
       const cover = kind === "cover";
       const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
         properties: ["openFile"],
-        filters: [cover ? { name: "知乎封面", extensions: ["jpg", "jpeg", "png"] }
-          : { name: "知乎 Word 文档", extensions: ["docx"] }],
+        filters: [cover ? { name: platform + "封面", extensions: ["jpg", "jpeg", "png"] }
+          : { name: platform + " Word 文档", extensions: platform === "公众号" ? ["doc", "docx"] : ["docx"] }],
       });
       if (result.canceled || !result.filePaths.length) return undefined;
       const filePath = result.filePaths[0];
       try {
+        if (platform === "公众号") {
+          if (cover) validateGzhCover(filePath);
+          else validateGzhDocument(filePath);
+          return { filePath };
+        }
         if (!cover) return inspectZhihuFile(filePath);
         checkZhihuCover(filePath);
         return { filePath };
       } catch (error) {
         return { error: error.message };
       }
-    });
+    }
 
     ipcMain.handle("dialog:openToutiaoArticleFile", async (event) => {
       const result = await dialog.showOpenDialog(
@@ -597,24 +645,9 @@ export default {
     });
 
     // 先检查本批所有账号用到的文件，避免一个平台已提交后才发现另一个平台缺素材。
-    ipcMain.handle("article:checkWordFiles", (_event, file, targets) => {
-      if (!/\.docx$/i.test(file)) return "请选择 .docx 文档";
-      const valid = (name) => {
-        const stat = fs.statSync(name, { throwIfNoEntry: false });
-        return stat && stat.isFile() && stat.size > 0;
-      };
-      if (!valid(file)) return "文章文档不存在或为空，请重新选择";
-      for (const target of targets) {
-        if (target.pt === "头条") {
-          const doc = validateToutiaoArticleFile(file);
-          if (!doc.ok) return doc.message;
-        }
-        for (const image of target.covers) {
-          if (!valid(image)) return `${target.pt}封面不存在或为空，请重新选择`;
-        }
-      }
-      return "";
-    });
+    ipcMain.handle("article:checkWordFiles", (_event, file, targets) =>
+      checkWordFiles(file, targets)
+    );
 
     ipcMain.handle("dialog:openArticleFile", async (event, kind) => {
       const result = await dialog.showOpenDialog(
@@ -767,56 +800,9 @@ export default {
       try {
         const dirPath = payload && payload.dirPath;
         const fileNames = (payload && payload.fileNames) || [];
-        if (!dirPath) return { error: "缺少目录路径" };
-        if (!fs.existsSync(dirPath)) return { error: "目录不存在: " + dirPath };
-        const dirEntries = fs.readdirSync(dirPath);
-        // 建立 normalize 后的索引：忽略大小写 + 去不可见字符 -> 实际文件名
-        const norm = (s) =>
-          String(s || "")
-            .replace(/[﻿​‌‍ ]/g, "")
-            .replace(/[\r\n\t]/g, "")
-            .trim()
-            .toLowerCase();
-        const indexByName = new Map(); // 全名（含扩展名）
-        const indexByStem = new Map(); // 仅文件名主干（不含扩展名）
-        dirEntries.forEach((entry) => {
-          indexByName.set(norm(entry), entry);
-          const stem = entry.replace(/\.[^/.]+$/, "");
-          if (!indexByStem.has(norm(stem))) {
-            indexByStem.set(norm(stem), entry);
-          }
-        });
-        const results = fileNames.map((rawName) => {
-          const fileName = norm(rawName);
-          let matched = null;
-          if (indexByName.has(fileName)) {
-            matched = indexByName.get(fileName);
-          } else if (indexByStem.has(fileName)) {
-            // 用户在 xlsx 里只写了文件名主干，自动补磁盘上的真实后缀
-            matched = indexByStem.get(fileName);
-          } else {
-            // 退一步：xlsx 里写了 stem.mp4 但磁盘是 stem.MP4 / stem.mov 之类
-            const stem = norm(String(rawName).replace(/\.[^/.]+$/, ""));
-            if (indexByStem.has(stem)) {
-              matched = indexByStem.get(stem);
-            }
-          }
-          if (matched) {
-            return {
-              fileName: rawName,
-              matchedFileName: matched,
-              resolvedPath: path.join(dirPath, matched),
-              exists: true,
-            };
-          }
-          return {
-            fileName: rawName,
-            matchedFileName: "",
-            resolvedPath: path.join(dirPath, rawName),
-            exists: false,
-          };
-        });
-        return { ok: true, results };
+        // 解析逻辑下沉到 batchFileResolve.js（#188）：主干索引只收视频文件、
+        // 跳过子目录与封面图，同名多视频按字典序确定性选取
+        return resolveBatchFilesSync(dirPath, fileNames);
       } catch (e) {
         return { error: e && e.message ? e.message : String(e) };
       }
@@ -856,24 +842,6 @@ export default {
       }
     });
 
-    ipcMain.handle("statr-server", async () => {
-      try {
-        const serveStatus = await Server.StatrServer();
-        return serveStatus;
-      } catch (error) {
-        const message = error && error.message ? error.message : String(error);
-        dialog.showErrorBox("错误", message);
-        return false;
-      }
-    });
-    ipcMain.handle("stop-server", async (event, arg) => {
-      try {
-        const serveStatus = await Server.StopServer();
-        return serveStatus;
-      } catch (error) {
-        // dialog.showErrorBox("错误", error);
-      }
-    });
     let childWin = null;
     let cidArray = [];
     ipcMain.handle("open-win", (event, arg) => {

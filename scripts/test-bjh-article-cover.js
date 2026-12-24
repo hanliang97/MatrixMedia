@@ -5,13 +5,68 @@ require("@babel/register")({
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const puppeteer = require("puppeteer-core");
-const { uploadArticleCover } = require("../src/main/services/upLoad/bjhArticle");
+const { uploadArticleCover, importDocumentToBody } = require("../src/main/services/upLoad/bjhArticle");
+
+async function checkImport(browser) {
+  for (const scenario of ["restored", "fallback", "late"]) {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <div data-testid="news-title-input"><div contenteditable="true">上篇标题</div></div>
+      <iframe id="ueditor_0"></iframe>
+      <button class="edui-for-bjhInsertionDrawer" id="insert">插入</button>
+      <div class="cheetah-popover" id="menu" hidden><button id="openDoc">导入文档</button></div>
+      <div class="import-doc-modal" id="dialogBox" hidden><input id="docFile" type="file"></div>
+      <script>
+        const scenario = ${JSON.stringify(scenario)};
+        const body = document.querySelector("iframe").contentDocument.body;
+        body.innerHTML = "<p>上篇正文</p><img>";
+        window.events = [];
+        if (scenario === "fallback") {
+          body.addEventListener("input", () => events.push("input"));
+        } else {
+          window.$EDITORUI_V2 = { main: { editor: { body, setContent(value) {
+            events.push("clear");
+            body.innerHTML = value;
+            if (events.length === 1) setTimeout(() => { body.innerHTML = "<img>"; }, 280);
+          } } } };
+        }
+        insert.onclick = () => {
+          events.push(body.querySelector("img") || body.textContent.trim() ||
+            document.querySelector("[contenteditable]").textContent.trim() ? "dirty" : "empty");
+          menu.hidden = false;
+        };
+        openDoc.onclick = () => {
+          dialogBox.hidden = false;
+          if (scenario === "late") body.textContent = "又恢复了旧正文";
+        };
+        docFile.onchange = () => {
+          events.push("upload");
+          dialogBox.hidden = true;
+          setTimeout(() => { body.textContent += "新文档正文"; }, 150);
+        };
+      </script>`);
+    // 本地页面只模拟文件选择后的回调，不解析或上传文件。
+    const task = importDocumentToBody(page, __filename);
+    if (scenario === "late") {
+      await assert.rejects(task, /正文未清空/);
+      assert.deepEqual(await page.evaluate(() => window.events), ["clear", "clear", "empty"]);
+    } else {
+      await task;
+      assert.deepEqual(await page.evaluate(() => window.events), scenario === "fallback"
+        ? ["input", "empty", "upload"] : ["clear", "clear", "empty", "upload"]);
+      assert.equal(await page.$eval("iframe", el => el.contentDocument.body.textContent), "新文档正文");
+    }
+    await page.close();
+    console.log("PASS: import " + scenario);
+  }
+}
 
 async function run() {
   const browser = await puppeteer.launch({ executablePath: process.env.BJH_TEST_CHROME, headless: "new" });
   const file = path.resolve(__dirname, "../src/renderer/layout/components/Sidebar/ptcion/bjh.png");
   try {
-    for (const scenario of ["empty", "preselected", "manual", "cropping", "rejected", "closed"]) {
+    await checkImport(browser);
+    for (const scenario of ["replace", "empty", "preselected", "manual", "cropping", "rejected", "closed"]) {
       const page = await browser.newPage();
       await page.setContent(`
         <div class="cheetah-ui-pro-image-modal"><input type="file"></div>
@@ -33,7 +88,17 @@ async function run() {
           const preview = new Image();
           preview.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
           document.body.append(preview);
-          choose.onclick = () => { modal.hidden = false; };
+          if (scenario === 'replace') {
+            choose.className = 'test-coverWrapper';
+            choose.innerHTML = '<img class="test-coverImg" width="198" height="148">' +
+              '<div hidden><button>编辑</button><button aria-label="更换封面">更换</button></div>';
+            choose.querySelector('img').src = preview.src;
+            choose.querySelector('img').onmouseenter = () => { choose.lastElementChild.hidden = false; };
+            choose.querySelector('button').onclick = () => actions.push('wrong');
+            choose.querySelector('[aria-label]').onclick = () => { modal.hidden = false; };
+          } else {
+            choose.onclick = () => { modal.hidden = false; };
+          }
           function addImage(img) {
             const item = document.createElement('div');
             item.className = 'test-imgItem';

@@ -31,6 +31,7 @@ function harness(autoReply) {
   const tasks = [], records = [], updates = [], timers = new Map();
   let downloads = 0, cleanups = 0, timerSeq = 0;
   const context = {
+    resolvedLink: require("../src/shared/publishedVideoLink.js").resolvedLink,
     fs, path, resolveVideoSchedule, resolvePublishCompletion, normalizeCreativeStatement,
     normalizeVideoMetadata, findExistingScheduled,
     emitActivityEvent: () => {},
@@ -64,6 +65,14 @@ function harness(autoReply) {
 }
 
 (async () => {
+  {
+    const publishWorkUrl = "https://www.douyin.com/video/7612345678901234018";
+    const h = harness({ status: true, publishVerified: true, publishWorkUrl });
+    const result = await h.api.runSingleFilePublish({ ...request, publishAt: null, preferNativeSchedule: false });
+    assert.equal(result.publishWorkUrl, publishWorkUrl);
+    assert.equal(result.publishWorkId, "7612345678901234018");
+    assert.equal(h.updates[0].publishWorkUrl, publishWorkUrl);
+  }
   for (const draft of [false, true]) {
     const h = harness({ status: true, publishMode: draft ? "draft" : "publish" });
     const r = await h.api.runSingleFilePublish({

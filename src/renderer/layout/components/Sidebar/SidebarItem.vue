@@ -85,6 +85,8 @@ const PT_ICON_STEM = {
   小红书: "xhs",
   番茄视频: "fq",
   掘金: "juejin",
+  公众号: "gzh",
+  微信公众号: "gzh",
   知乎: "zhihu",
 };
 
@@ -154,21 +156,19 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .menu-wrapper {
   ::v-deep .el-submenu__title {
     height: 40px;
     line-height: 40px;
     background-color: transparent;
-    color: $menuText;
+    color: var(--text);
     font-weight: 600;
     display: flex;
     align-items: center;
     padding-right: 12px !important;
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
   }
 
@@ -180,15 +180,15 @@ export default {
 
   ::v-deep .el-menu-item {
     padding: 0 16px 0 28px !important;
-    color: $menuText;
+    color: var(--text);
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
 
     &.is-active {
-      background-color: $menuActiveBg;
-      color: $primaryColor;
+      background-color: var(--acc-soft);
+      color: var(--acc);
     }
   }
 }
@@ -199,7 +199,7 @@ export default {
   justify-content: center;
   width: 18px;
   margin-right: 6px;
-  color: $menuMuted;
+  color: var(--text-2);
   cursor: grab;
   font-size: 12px;
   letter-spacing: -2px;
@@ -227,18 +227,18 @@ export default {
     height: 40px;
     line-height: 40px;
     padding: 0 16px !important;
-    color: $menuText;
+    color: var(--text);
     font-weight: 600;
     display: flex;
     align-items: center;
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
 
     &.is-active {
-      background-color: $menuActiveBg;
-      color: $primaryColor;
+      background-color: var(--acc-soft);
+      color: var(--acc);
     }
   }
 }

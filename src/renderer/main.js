@@ -32,12 +32,6 @@ if (!process.env.IS_WEB) {
   });
 }
 
-ipcRenderer.invoke("statr-server").then((res) => {
-  if (!res) {
-    console.log("重启服务器");
-  }
-});
-
 Vue.use(PiniaVuePlugin); // 确保pinia在最先挂载
 Vue.use(Router);
 

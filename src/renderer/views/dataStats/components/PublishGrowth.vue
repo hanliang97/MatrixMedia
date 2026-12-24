@@ -1,16 +1,7 @@
 <template>
   <div class="publish-growth">
     <div class="growth-toolbar">
-      <el-button
-        type="primary"
-        size="medium"
-        icon="el-icon-refresh"
-        class="sync-btn"
-        :loading="syncing"
-        @click="$emit('sync')"
-      >
-        {{ syncing ? "同步中…" : "同步当前页发布数据" }}
-      </el-button>
+      <stats-sync-button class="sync-btn" label="同步当前页发布数据" @sync="$emit('sync')" />
       <span v-if="lastSyncText" class="last-sync">上次同步：{{ lastSyncText }}</span>
     </div>
     <div class="growth-tip">
@@ -80,13 +71,15 @@
 </template>
 
 <script>
+import StatsSyncButton from "./StatsSyncButton.vue";
+
 const PAGE_SIZE = 10;
 
 export default {
   name: "PublishGrowth",
+  components: { StatsSyncButton },
   props: {
     works: { type: Array, default: () => [] },
-    syncing: { type: Boolean, default: false },
     lastCollectAt: { type: Number, default: 0 },
   },
   data() {
@@ -133,8 +126,6 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .publish-growth {
   display: flex;
   flex-direction: column;
@@ -153,14 +144,14 @@ export default {
 
 .last-sync {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .growth-tip {
   font-size: 12px;
   line-height: 1.7;
-  color: #606266;
-  background: #f4f4f5;
+  color: var(--text-2);
+  background: var(--bg-soft);
   border-radius: 4px;
   padding: 8px 12px;
 }
@@ -182,11 +173,11 @@ export default {
   font-variant-numeric: tabular-nums;
 
   &.down {
-    color: #f56c6c;
+    color: var(--err);
   }
 
   &.muted {
-    color: #c0c4cc;
+    color: var(--text-2);
   }
 }
 
@@ -197,6 +188,6 @@ export default {
 
 .empty-text {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 </style>
