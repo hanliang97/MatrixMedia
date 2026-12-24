@@ -333,6 +333,7 @@
 import { ipcRenderer } from "electron";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
+import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import { articleAssetPath, buildArticleRepublishState } from "@/utils/articleRepublish";
@@ -1187,6 +1188,7 @@ export default {
         ? moment(scheduledAtText, "YYYY-MM-DD HH:mm:ss", true).valueOf()
         : null;
       const scheduledWritePromises = [];
+      let submitted = 0;
 
       for (let p of platforms) {
         const article = this.buildArticlePayload(p.pt);
@@ -1215,8 +1217,7 @@ export default {
           continue;
         }
 
-        // JSON 兜底序列化，避免 Vue 响应式代理 / 不可克隆对象触发 IPC 错误
-        ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify({
+        const publishPayload = {
           ...p,
           taskId,
           ...article,
@@ -1227,18 +1228,18 @@ export default {
           useragent: this.ptConfig[p.pt].useragent,
           partition,
           date: currentDate,
-        })));
+        };
 
         const republishRecord = this.findRepublishRecord(p.pt, p);
+        let recordWrite;
         if (republishRecord && republishRecord.id && republishRecord.date) {
           const oldAttempt = Number(republishRecord.publishAttemptCount) || 1;
           let oldRepublish = Number(republishRecord.republishCount);
           if (!Number.isFinite(oldRepublish) || oldRepublish < 0) {
             oldRepublish = Math.max(0, oldAttempt - 1);
           }
-          dataRequest({
+          recordWrite = {
             type: "update",
-            fileName: "pushData",
             item: {
               id: republishRecord.id,
               date: republishRecord.date,
@@ -1266,14 +1267,15 @@ export default {
                 publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         } else {
-          dataRequest({
+          recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: this.buildPushRecord(article, p, partition, currentDate),
-          });
+          };
         }
+        if (await submitPublishTask(publishPayload, recordWrite)) submitted++;
+        else this.$message.error(`${p.pt} 发布历史写入失败，已跳过本次文章发布`);
       }
 
       if (this.scheduledPublish) {
@@ -1282,11 +1284,12 @@ export default {
         const failed = results.filter(r => !r || !r.success).length;
         if (failed) throw new Error(`有 ${failed} 个定时任务写入失败，请先核对发布历史`);
       }
+      if (!this.scheduledPublish && !submitted) return;
       const successMessage = this.scheduledPublish
         ? `已创建 ${platforms.length} 个账号定时文章任务`
         : this.saveAsDraft
-        ? `已提交 ${platforms.length} 个账号保存文章草稿`
-        : `已提交 ${platforms.length} 个账号文章发布`;
+        ? `已提交 ${submitted} 个账号保存文章草稿`
+        : `已提交 ${submitted} 个账号文章发布`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();

@@ -52,7 +52,13 @@ function harness(autoReply) {
     },
     runPuppeteerTask: (data, transport) => {
       tasks.push({ data, transport });
+      if (autoReply) transport.onStart();
       if (autoReply) queueMicrotask(() => transport.reply("puppeteerFile-done", { taskId: data.taskId, ...autoReply }));
+    },
+    cancelPuppeteerTaskById: taskId => {
+      const task = tasks.find(t => t.data.taskId === taskId);
+      task.cancelled = true;
+      task.transport.reply("puppeteerFile-done", { taskId, status: false, interrupted: true });
     },
     setTimeout: (fn, ms) => {
       if (ms === 4000) { queueMicrotask(fn); return 0; }
@@ -130,8 +136,11 @@ function harness(autoReply) {
     const pending = h.api.runSingleFilePublish({ ...request });
     for (let i = 0; i < 8 && !h.tasks.length; i++) await Promise.resolve();
     assert.equal(h.tasks.length, 1);
+    assert.equal(h.timers.size, 0, "上一个视频仍在执行时不应开始计算超时");
+    h.tasks[0].transport.onStart();
     [...h.timers.values()][0]();
     const r = await pending;
+    assert.equal(h.tasks[0].cancelled, true);
     assert.equal(r.exitCode, 4, "超时结果不明，应人工核对而非普通失败重试");
     const count = h.updates.length;
     h.tasks[0].transport.reply("puppeteerFile-done", { status: true, nativeScheduleVerified: true });

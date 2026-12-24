@@ -41,7 +41,7 @@ async function main() {
       }
       async loadURL(url) {
         if (url === ttUrl || url === gzhUrl) articleSteps.push("load");
-        harness.currentUrl = url;
+        this.currentUrl = url;
       }
       on(name, handler) { this.handlers.set(name, handler); }
       isDestroyed() { return this.destroyed; }
@@ -60,13 +60,13 @@ async function main() {
         async goto(url, options) {
           assert.strictEqual(options.waitUntil, "domcontentloaded");
           assert.ok(options.timeout > 0 && options.timeout <= 60000);
-          harness.currentUrl = url;
+          win.currentUrl = url;
           harness.biliNavigations++;
         },
         evaluateOnNewDocument: async () => { if (allowBlank === false) articleSteps.push("inject"); },
         setUserAgent: async () => articleSteps.push("override-ua"),
         allowBlank,
-        url: () => harness.currentUrl || "https://member.bilibili.com/platform/upload/video/frame/",
+        url: () => win.currentUrl,
         screenshot: async () => { screenshots++; return Buffer.alloc(0); },
       }),
     },
@@ -78,6 +78,18 @@ async function main() {
     },
     async fail(page, data, window, event) {
       attempts.push(data.taskId);
+      if (data.taskId === "silent") return;
+      if (["abnormal", "disconnected", "next"].includes(data.taskId)) {
+        event.reply("puppeteerFile-done", { ...data, status: true,
+          publishAbnormal: data.taskId === "abnormal" });
+        // 即使上个窗口仍保留，晚到的回执也不得释放或污染下一个任务。
+        if (data.taskId === "abnormal") harness.late = () => {
+          event.reply("puppeteerFile-done", { ...data, status: false });
+          window.close();
+        };
+        else window.close();
+        return;
+      }
       // 与平台 handler 的 catch 分支一样，通过统一失败回执通知队列。
       await harness.replyPublishFailure({
         page, data, window, event, message: "模拟上传失败", closeWindow: true,
@@ -181,6 +193,37 @@ async function main() {
     assert.strictEqual(noRetryFailure.payload.noRetry, undefined, "内部重试标记不得进入发布回执");
     assert.strictEqual(screenshots, 14, "失败截图应覆盖普通重试与不可重试失败");
     assert.ok(disconnects >= 11, "失败重试应释放浏览器连接");
+    assert.ok(completions.indexOf(noRetryFailure) < completions.findIndex(item => item.payload.taskId === "first"),
+      "文章应在第一个视频重试期间独立完成");
+    const results = [];
+    const starts = [];
+    attempts.length = 0;
+    for (const taskId of ["abnormal", "silent", "disconnected", "next"]) {
+      runPuppeteerTask({
+        taskId, pt: "哔哩哔哩", partition: "persist:test",
+        url: "https://member.bilibili.com/platform/upload/video/frame/",
+        textType: "local", data: {}, closeWindowAfterPublish: taskId !== "abnormal",
+      }, {
+        onStart: () => starts.push(taskId),
+        reply(channel, payload) {
+          if (taskId === "disconnected") throw new Error("模拟回执接收端已关闭");
+          results.push(payload);
+        },
+      });
+    }
+    assert.deepStrictEqual(starts, ["abnormal"], "等待中的任务不提前启动计时");
+    for (let i = 0; i < 10; i++) {
+      const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
+      if (index < 0) break;
+      await timers.splice(index, 1)[0].fn();
+      await new Promise(resolve => setImmediate(resolve));
+      if (harness.late) { harness.late(); harness.late = null; }
+    }
+    assert.deepStrictEqual(attempts, ["abnormal", "silent", "disconnected", "next"]);
+    assert.deepStrictEqual(starts, attempts);
+    assert.deepStrictEqual(results.map(r => [r.taskId, r.status, r.publishAbnormal]), [
+      ["abnormal", true, true], ["silent", true, true], ["next", true, false],
+    ]);
     for (const [pt, url, useragent] of [["头条", ttUrl, "tt-test"], ["公众号", gzhUrl, "gzh-test"]]) {
       articleSteps.length = 0;
       const target = finished + 1;

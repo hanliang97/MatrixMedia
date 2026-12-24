@@ -192,12 +192,13 @@ function finishScheduledRecord(record, payload) {
   }
   const ok = payload && payload.status === true;
   const abnormal = ok && payload.publishAbnormal === true;
+  const unverifiedDraft = ok && payload.draftUnverified === true;
   // 失败/异常时主进程已在发布页截了图，落库后视频管理里可点开回看
   const failScreenshot =
     (payload && payload.failScreenshot) || record.failScreenshot;
   updateRecord(record, {
-    publishStatus: abnormal ? "abnormal" : ok ? "success" : "failed",
-    publishSuccessCount: ok && !abnormal ? 1 : 0,
+    publishStatus: abnormal ? "abnormal" : unverifiedDraft ? "draft_unverified" : ok ? "success" : "failed",
+    publishSuccessCount: ok && !abnormal && !unverifiedDraft ? 1 : 0,
     publishFailCount: ok ? 0 : 1,
     publishAbnormalCount: abnormal ? 1 : 0,
     ...(ok && !abnormal ? {} : { failScreenshot }),
@@ -284,6 +285,8 @@ async function executeScheduledRecordAsync(record) {
       ...record,
       filePath: publishFilePath,
     });
+    taskPayload.recordId = record.id;
+    taskPayload.recordDate = record.date;
     const taskId = taskPayload.taskId;
     updateRecord(record, {
       publishStatus: "publishing",
@@ -300,6 +303,7 @@ async function executeScheduledRecordAsync(record) {
       };
       const transport = {
         reply(channel, payload) {
+          if (publishSettled) return;
           if (payload && payload.taskId != null && payload.taskId !== taskId)
             return;
           if (channel === "puppeteerFile-done") {
