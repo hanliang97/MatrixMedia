@@ -53,6 +53,7 @@ async function testPublishVideoSkippedAndTimeout() {
     },
     runPuppeteerTask(payload, transport) {
       harness.lastTask = { payload, transport };
+      transport.onStart();
     },
     cancelPuppeteerTaskById(taskId, reason) {
       cancelCalls.push({ taskId, reason });

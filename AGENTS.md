@@ -57,6 +57,12 @@ MatrixMedia（matrix-video）是一个基于 Electron 的**自媒体矩阵发布
 
 完整契约表见 `README.md` 的「AI 工具 / 智能体联动」章节。
 
+### 账号台账与统计命令
+
+- GUI、CLI 和 MCP 使用同一份账号清单与登录分区。开发模式会操作原账号和定时任务。自动化回归使用工作树内的模拟目录，界面验证运行 `node scripts/test-ledger-ui.js`，空账号和 CLI 分别加 `--empty` 和 `--cli`。
+- `stats`、`stats-sync`、`stats-work` 按 `--account-id`、`--account-key`、`--phone` 的优先级选择一个账号。MCP 对应 `account_id`、`account_key`、`phone`。匹配失败或歧义时停止，可从台账明细取得 ID。
+- 检查 `status`、`lastSuccessAt`、`metricMeta` 和 `collection`，保留未知值与真实零的区别。统计回归应运行 `node scripts/run-tests.js account-ledger ledger-mvp ledger-sync`，构建 MCP 后运行 `node --test mcp/tests/stats.test.mjs mcp/tests/ledgerStats.test.mjs`。
+
 ## 开发环境
 
 - **Node**：20.x（不要用 18 / 22）

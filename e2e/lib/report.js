@@ -45,13 +45,13 @@ function consoleTable(results) {
   }
 }
 
-function markdownReport({ runId, appBin, appVersion, video, results }) {
+function markdownReport({ runId, appBin, appVersion, video, article, results }) {
   const lines = [];
   lines.push(`# 草稿模式 e2e 报告 ${runId}`);
   lines.push("");
   lines.push(`- App: \`${appBin}\``);
   lines.push(`- App 版本: \`${appVersion || "未知"}\``);
-  lines.push(`- 测试视频: \`${video}\``);
+  lines.push(article ? `- 测试文档: \`${article}\`` : `- 测试视频: \`${video}\``);
   lines.push(`- 时间: ${new Date().toLocaleString()}`);
   lines.push("");
   lines.push(

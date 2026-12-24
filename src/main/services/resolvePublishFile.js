@@ -26,6 +26,7 @@ import os from "os";
 import path from "path";
 import { Transform } from "stream";
 import axios from "axios";
+import { VIDEO_EXTENSIONS } from "../../shared/videoExtensions.js";
 
 const REMOTE_FILE_RE = /^https?:\/\//i;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
@@ -41,18 +42,6 @@ const TEMP_FILE_NAME_RE = /^\d{13,}-/;
 
 /** 落盘文件名（含扩展名）的字节上限：ext4 单名 255 字节，前面还有时间戳前缀 */
 const MAX_TEMP_NAME_BYTES = 120;
-
-/** 允许落盘的视频扩展名；URL 后缀不在其中时按视频容器归一为 .mp4 */
-const VIDEO_EXTENSIONS = new Set([
-  ".mp4",
-  ".mov",
-  ".mkv",
-  ".avi",
-  ".webm",
-  ".m4v",
-  ".flv",
-  ".wmv",
-]);
 
 /**
  * 接受下载的 Content-Type：视频流本身，以及对象存储/下载站常用的

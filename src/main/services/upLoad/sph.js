@@ -389,11 +389,27 @@ const SPH_PUBLISH_VERIFY_SINCE_MARGIN_MS = 5 * 60 * 1000;
 
 export async function verifySphPublishLanded(
   page,
-  expectedTitle,
+  expectedText,
   { sinceMs = Date.now(), timeoutMs = SPH_PUBLISH_VERIFY_TIMEOUT_MS, intervalMs = SPH_PUBLISH_VERIFY_INTERVAL_MS } = {}
 ) {
-  const expected = normalizeForCompare(expectedTitle || "").replace(/#/g, "");
-  if (!expected) return { verified: false, evidence: "标题为空，无法核验" };
+  // 视频号表单实际提交的是「描述 + 短标题」。任务层的 title 可能只是素材标题，
+  // 平台作品列表不会把它作为视频标题返回，因此不能只拿 title 做核验。
+  const expected =
+    expectedText && typeof expectedText === "object"
+      ? {
+          shortTitle: normalizeForCompare(expectedText.shortTitle || "").replace(/#/g, ""),
+          description: normalizeForCompare(expectedText.description || "").replace(/#/g, ""),
+          legacyText: "",
+        }
+      : {
+          // 保留字符串参数兼容已有调用方和旧测试。
+          shortTitle: "",
+          description: "",
+          legacyText: normalizeForCompare(expectedText || "").replace(/#/g, ""),
+        };
+  if (!expected.shortTitle && !expected.description && !expected.legacyText) {
+    return { verified: false, evidence: "标题和描述为空，无法核验" };
+  }
   const sinceFloor = sinceMs - SPH_PUBLISH_VERIFY_SINCE_MARGIN_MS;
   const deadline = Date.now() + Math.max(timeoutMs, 0);
   let lastNote = "作品列表查询未返回";
@@ -424,7 +440,8 @@ export async function verifySphPublishLanded(
               const d = v.desc || {};
               return {
                 id: String(v.objectId || v.exportId || ""),
-                title: String((d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || d.description || ""),
+                shortTitle: String((d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || ""),
+                description: String(d.description || ""),
                 createTime: Number(v.createTime) * 1000,
               };
             }),
@@ -436,19 +453,28 @@ export async function verifySphPublishLanded(
       .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
     if (r.ok) {
       const hit = (r.items || []).find(
-        (w) =>
-          w.createTime >= sinceFloor &&
-          normalizeForCompare(w.title).replace(/#/g, "").includes(expected)
+        (w) => {
+          if (w.createTime < sinceFloor) return false;
+          const shortTitle = normalizeForCompare(w.shortTitle).replace(/#/g, "");
+          const description = normalizeForCompare(w.description).replace(/#/g, "");
+          const displayTitle = shortTitle || description;
+          return (
+            (expected.shortTitle && shortTitle.includes(expected.shortTitle)) ||
+            (expected.description && description.includes(expected.description)) ||
+            (expected.legacyText && displayTitle.includes(expected.legacyText))
+          );
+        }
       );
       if (hit) {
+        const displayTitle = hit.shortTitle || hit.description;
         return {
           verified: true,
           workId: hit.id,
-          evidence: `作品列表已出现新作品「${hit.title.slice(0, 30)}」（id ${hit.id}）`,
+          evidence: `作品列表已出现新作品「${displayTitle.slice(0, 30)}」（id ${hit.id}）`,
         };
       }
       lastNote = r.items && r.items[0]
-        ? `列表最新作品为「${r.items[0].title.slice(0, 20)}」，非本次发布`
+        ? `列表最新作品为「${(r.items[0].shortTitle || r.items[0].description).slice(0, 20)}」，非本次发布`
         : "列表为空";
     } else {
       lastNote = "作品列表查询失败：" + r.error;
@@ -866,7 +892,7 @@ async function publishSphVideo(page, data, window, event, native = null) {
       // 直接发布：与抖音同策略，成功信号命中后必须经作品列表核验
       verifyPublishOutcome: isDraftMode
         ? undefined
-        : () => verifySphPublishLanded(page, text.title, { sinceMs: publishClickedAt }),
+        : () => verifySphPublishLanded(page, text, { sinceMs: publishClickedAt }),
     });
   } catch (err) {
     const detail =

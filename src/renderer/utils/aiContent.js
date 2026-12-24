@@ -16,6 +16,8 @@ export const saveAiProvider = (input) => invoke("ai:save-provider", input);
 export const deleteAiProvider = (id) => invoke("ai:delete-provider", id);
 export const setDefaultAiProvider = (id) => invoke("ai:set-default-provider", id);
 export const testAiProvider = (input) => invoke("ai:test-provider", input);
+/** 拉取接口的可用模型列表；input: { id?, baseURL?, apiKey? } */
+export const listAiModels = (input) => invoke("ai:list-models", input);
 /** options: { providerId?: 指定配置，留空用默认；requestId?: 用于 cancelAiGenerate 中止 } */
 export const generateAiContent = (kind, context, { providerId, requestId } = {}) =>
   invoke("ai:generate", { kind, context, providerId: providerId || undefined, requestId: requestId || undefined });

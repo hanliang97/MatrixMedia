@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const serverEntry = path.resolve(fileURLToPath(import.meta.url), '..', '..', 'dist', 'index.js');
+const serverEntry = path.resolve(fileURLToPath(import.meta.url), '..', 'mockServer.mjs');
 
 /** Minimal MCP stdio client. */
 function startServer(env) {

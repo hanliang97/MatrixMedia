@@ -411,6 +411,11 @@ export async function handlePublishVideo(
       id: (lastJson as any)?.id ?? null,
       message: (lastJson as any)?.message ?? "上传成功",
     };
+    if ('publishWorkUrl' in lastJson && typeof lastJson.publishWorkUrl === 'string') {
+      out.publishVerified = (lastJson as any).publishVerified;
+      out.publishWorkUrl = lastJson.publishWorkUrl;
+      out.publishWorkId = (lastJson as any).publishWorkId;
+    }
     if ((lastJson as any)?.effectiveTitle) {
       out.effectiveTitle = (lastJson as any).effectiveTitle;
     }

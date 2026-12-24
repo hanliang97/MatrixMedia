@@ -28,22 +28,14 @@ html[data-theme="dark"] .el-button--primary:hover {
   opacity: 0.85;
 }
 
-html[data-theme="dark"] .el-button--primary.is-disabled,
-html[data-theme="dark"] .el-button--primary.is-disabled:hover {
-  background-color: var(--acc-soft);
-  border-color: transparent;
-  color: var(--text-2);
-  opacity: 1;
-}
-
-html[data-theme="dark"] .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--text) {
+html[data-theme="dark"] .el-button:is(.el-button--default, .el-button--info) {
   background-color: var(--card);
   border-color: var(--line);
   color: var(--text);
 }
 
-html[data-theme="dark"] .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--text):hover,
-html[data-theme="dark"] .el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--text):focus {
+html[data-theme="dark"] .el-button:is(.el-button--default, .el-button--info):hover,
+html[data-theme="dark"] .el-button:is(.el-button--default, .el-button--info):focus {
   background-color: var(--acc-soft);
   border-color: var(--acc);
   color: var(--acc);
@@ -739,4 +731,78 @@ html[data-theme="light"] .el-tabs__active-bar {
 
 html[data-theme="light"] .el-pagination .el-pager li.active {
   color: var(--acc);
+}
+
+/* 普通禁用控件、执行中的按钮和表单提示在两种主题下都需要可辨识。 */
+html[data-theme] .el-button.el-button--default.is-disabled,
+html[data-theme] .el-button.el-button--primary.is-disabled:not(.is-loading):not([aria-busy="true"]) {
+  background-color: var(--bg-soft);
+  border-color: var(--line);
+  color: var(--text-2);
+  opacity: 1;
+}
+
+html[data-theme] .el-button.el-button--primary:is(.is-loading, [aria-busy="true"]),
+html[data-theme] .el-button.el-button--primary:is(.is-loading, [aria-busy="true"]):hover {
+  background-color: var(--acc-soft);
+  border-color: var(--acc);
+  color: var(--text);
+  opacity: 1;
+  cursor: progress;
+}
+
+html[data-theme] .el-button--primary.is-loading::before {
+  background: transparent;
+}
+
+html[data-theme] .el-progress:not(.is-success):not(.is-warning):not(.is-exception) .el-progress-bar__inner {
+  background-color: var(--acc);
+}
+
+html[data-theme] .el-radio-button__inner {
+  background-color: var(--card);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+
+html[data-theme] .el-radio-button__inner:hover {
+  color: var(--acc);
+}
+
+html[data-theme] .el-radio-button.is-active .el-radio-button__inner {
+  background-color: var(--acc-soft);
+  border-color: var(--acc);
+  color: var(--text);
+  box-shadow: -1px 0 0 var(--acc);
+}
+
+html[data-theme] .el-switch__label {
+  color: var(--text-2);
+}
+
+html[data-theme] .el-switch__label.is-active {
+  color: var(--acc);
+}
+
+html[data-theme="dark"] .el-button--danger.is-plain {
+  --plain-color: var(--err);
+}
+html[data-theme="dark"] .el-button--success.is-plain {
+  --plain-color: var(--ok);
+}
+html[data-theme="dark"] .el-button--warning.is-plain {
+  --plain-color: var(--warn);
+}
+html[data-theme="dark"] .el-button.is-plain:is(.el-button--danger, .el-button--success, .el-button--warning) {
+  color: var(--plain-color);
+  background-color: color-mix(in srgb, var(--plain-color) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--plain-color) 35%, var(--line));
+}
+html[data-theme="dark"] .el-button.is-plain:is(.el-button--danger, .el-button--success, .el-button--warning):enabled:hover {
+  border-color: var(--plain-color);
+}
+
+html[data-theme="dark"] .el-alert--warning.is-light {
+  background-color: color-mix(in srgb, var(--warn) 10%, var(--card));
+  color: var(--warn);
 }

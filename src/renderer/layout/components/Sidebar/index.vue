@@ -357,8 +357,6 @@ async function onGroupSortEnd() {
 </script>
 
 <style rel="stylesheet/scss" lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .sidebar-panel {
   display: flex;
   flex-direction: column;
@@ -372,20 +370,20 @@ async function onGroupSortEnd() {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px 8px;
-  border-bottom: 1px solid $borderColor;
-  background-color: $menuBg;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--bg-soft);
   flex-shrink: 0;
 }
 
 .sidebar-head-title {
   font-size: 13px;
   font-weight: 600;
-  color: $menuText;
+  color: var(--text);
 }
 
 .sidebar-head-tip {
   font-size: 12px;
-  color: $menuMuted;
+  color: var(--text-2);
 }
 
 .sidebar-rename-btn {
@@ -396,7 +394,7 @@ async function onGroupSortEnd() {
 .rename-tip {
   margin: 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   line-height: 1.6;
 }
 
@@ -405,7 +403,7 @@ async function onGroupSortEnd() {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: scroll;
-  background-color: $menuBg;
+  background-color: var(--bg-soft);
 }
 
 .sidebar-groups {
@@ -413,12 +411,12 @@ async function onGroupSortEnd() {
 }
 
 .sidebar-group-row {
-  border-bottom: 1px solid $borderColor;
+  border-bottom: 1px solid var(--line);
 }
 
 .sidebar-group-ghost {
   opacity: 0.6;
-  background-color: $menuHover;
+  background-color: var(--acc-soft);
 }
 
 .group-menu {

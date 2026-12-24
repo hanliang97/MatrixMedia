@@ -13,11 +13,42 @@
 const { ipcMain } = require("electron");
 const { collectAccount } = require("./collector");
 const store = require("./store");
+const { readLedger } = require("./ledger");
+const { findVideoWork } = require("../publishedWorkLinks.js");
+const { supportsVideoLink } = require("../../../shared/publishedVideoLink.js");
+const accountRegistry = require("./accountRegistry");
+const { buildAccountPartition, canonicalAccountPartition } = require("../../../shared/accountPartition.js");
+const { ADAPTERS } = require("./adapters");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let collecting = false;
 let cancelled = false;
+
+// 台账只传 accountId。旧趋势页按平台和账号键匹配，同样由主进程从启用清单确定分区。
+function collectionQueue(args, active) {
+  const byId = new Map(active.map(account => [account.accountId, account]));
+  const conflicts = store.ledgerConflictIds();
+  const queue = new Map();
+  const add = (account, group) => {
+    if (!account || conflicts.has(account.accountId) || !Object.hasOwn(ADAPTERS, account.platform)) return;
+    const { accountId, accountKey, platform, groupNames } = account;
+    queue.set(accountId, {
+      account,
+      accountId, platform, group: groupNames.includes(group) ? group : groupNames[0] || "",
+      partition: buildAccountPartition(accountKey, platform),
+    });
+  };
+  if (Array.isArray(args?.accountIds)) {
+    for (const id of args.accountIds) add(byId.get(id));
+  } else if (Array.isArray(args?.accounts)) {
+    const byKey = new Map(active.map(a => [accountRegistry.identityKey(a.platform, a.accountKey), a]));
+    for (const acc of args.accounts) {
+      if (acc) add(byKey.get(accountRegistry.identityKey(acc.platform, acc.accountKey)), acc.group);
+    }
+  }
+  return Array.from(queue.values());
+}
 
 async function collectAccounts(accounts, sender) {
   const results = [];
@@ -27,12 +58,24 @@ async function collectAccounts(accounts, sender) {
     if (cancelled) break;
     const acc = accounts[i];
     const progress = (status, extra = {}) => {
+      // 队列结束时统一刷新。中途只读取刚落盘的账号，不把分区或作品列表传给页面。
+      let row;
+      if (status !== "running" && i + 1 < total) {
+        try {
+          [row] = readLedger(store, [acc.account]);
+        } catch (_) {
+          // 预览读取失败不改变采集结果，队列结束时重试。
+        }
+      }
       try {
         sender.send("stats:progress", {
           index: i,
           total,
           group: acc.group,
           platform: acc.platform,
+          accountId: acc.accountId,
+          accountName: acc.account.accountName,
+          row,
           status,
           ...extra,
         });
@@ -42,42 +85,41 @@ async function collectAccounts(accounts, sender) {
     };
     progress("running");
     try {
+      // 本地文件损坏时保留现场，不能用一次新的采集覆盖。
+      store.readLedgerSnapshot(acc.accountId);
       const data = await collectAccount({
         partition: acc.partition,
         platform: acc.platform,
       });
-      store.mergeDaily(acc.group, acc.platform, data.overview, data.fansHistory);
-      store.mergeWorks(acc.group, acc.platform, data.works);
-      store.writeMeta(acc.group, acc.platform, {
-        lastCollectAt: Date.now(),
-        lastError: "",
-        workCount: data.works.length,
-      });
+      store.saveCollection(acc.accountId, data);
       results.push({
         group: acc.group,
         platform: acc.platform,
+        accountId: acc.accountId,
         success: true,
         workCount: data.works.length,
       });
       progress("success");
     } catch (err) {
-      const message = (err && err.message) || String(err);
-      store.writeMeta(acc.group, acc.platform, {
-        lastCollectAt: Date.now(),
-        lastError: message,
-      });
+      let message = err?.code === "NOT_LOGGED_IN" ? "请在媒体平台管理重新登录" : "同步失败，请检查登录状态和网络后重试";
+      try {
+        store.recordCollectionFailure(acc.accountId, err);
+      } catch (_) {
+        message = "本地统计写入失败，请检查数据目录";
+      }
       results.push({
         group: acc.group,
         platform: acc.platform,
+        accountId: acc.accountId,
         success: false,
         error: message,
       });
       progress("failed", { error: message });
     }
-    if (i < total - 1) await sleep(2000); // 账号间间隔
+    if (!cancelled && i < total - 1) await sleep(2000); // 账号间间隔
   }
   // 任务日志落盘（拉取记录弹窗用）
-  store.appendCollectLog({
+  store.tryAppendCollectLog({
     startedAt,
     finishedAt: Date.now(),
     cancelled,
@@ -87,15 +129,21 @@ async function collectAccounts(accounts, sender) {
 }
 
 function registerDataStatsIpc() {
+  ipcMain.handle("stats:ledger", async (_event, args = {}) => {
+    const { activeStatsAccounts } = await import("../accountLookup.js");
+    return readLedger(store, activeStatsAccounts(store), args.accountId);
+  });
+
   ipcMain.handle("stats:collect", async (event, args) => {
     if (collecting) {
       return { results: [], error: "已有采集任务进行中" };
     }
-    const accounts = Array.isArray(args && args.accounts) ? args.accounts : [];
-    if (!accounts.length) return { results: [], error: "没有可采集的账号" };
     collecting = true;
     cancelled = false;
     try {
+      const { activeStatsAccounts } = await import("../accountLookup.js");
+      const accounts = collectionQueue(args, activeStatsAccounts(store));
+      if (!accounts.length) return { results: [], error: "没有可同步的账号，请刷新台账并检查账号状态" };
       return await collectAccounts(accounts, event.sender);
     } finally {
       collecting = false;
@@ -108,12 +156,39 @@ function registerDataStatsIpc() {
   });
 
   ipcMain.handle("stats:get-data", async (_event, args) => {
-    const { group, platform } = args || {};
-    return store.readAccount(group, platform);
+    const { group, platform, accountId, accountKey, aggregate } = args || {};
+    const { activeStatsAccounts, matchStatsAccounts } = await import("../accountLookup.js");
+    const active = activeStatsAccounts(store);
+    const pt = accountRegistry.normalizePlatform(platform);
+    const read = account => {
+      if (store.ledgerConflictIds().has(account.accountId)) throw new Error("账号历史归属待确认");
+      return store.readAccountById(account.accountId);
+    };
+    if (accountId) {
+      const account = active.find(a => a.accountId === accountId);
+      if (!account) throw new Error("accountId 不存在");
+      if (platform && account.platform !== pt) {
+        throw new Error("accountId 与平台不匹配");
+      }
+      return read(account);
+    }
+    if (accountKey) {
+      const [account] = matchStatsAccounts(active, { platform: pt, accountKey });
+      if (!account) throw new Error("指定 accountKey 不存在");
+      return read(account);
+    }
+    if (aggregate !== true) {
+      const accounts = active.filter(a => a.platform === pt && a.groupNames.includes(group));
+      if (accounts.length > 1) throw new Error("同一分组同一平台存在多个账号，请使用 accountId");
+      if (accounts.length === 1) return read(accounts[0]);
+    }
+    return store.readGroupStats(group, platform, active);
   });
 
   ipcMain.handle("stats:get-overview", async () => {
-    return store.readOverview();
+    const { activeStatsAccounts } = await import("../accountLookup.js");
+    const activeAccounts = activeStatsAccounts(store, { strict: false });
+    return store.readOverview({ excludeUnassigned: true, activeAccounts });
   });
 
   ipcMain.handle("stats:get-logs", async () => {
@@ -122,7 +197,7 @@ function registerDataStatsIpc() {
 
   /**
    * 发布状态匹配（视频管理「获取状态」）：
-   * 输入若干条发布记录，按「分组 × 平台」聚合后各跑一次采集，
+   * 输入若干条发布记录，按已核实的统计账号聚合后各跑一次采集，
    * 在作品列表里按标题匹配——命中即说明发布成功，返回作品链接。
    *
    * @param {Array<{key, group, platform, partition, title}>} args.tasks
@@ -132,42 +207,55 @@ function registerDataStatsIpc() {
     const tasks = Array.isArray(args && args.tasks) ? args.tasks : [];
     const matches = {};
     const errors = [];
-    // 按平台聚合，每平台只采集一次（顺带写入本地快照，数据页同步受益）
+    const { activeStatsAccounts, matchStatsAccounts } = await import("../accountLookup.js");
+    const active = activeStatsAccounts(store);
+    const conflicts = store.ledgerConflictIds();
     const groupsMap = new Map();
     for (const t of tasks) {
-      if (!t || !t.partition || !t.platform || !t.key) continue;
-      const gk = `${t.partition}`;
-      if (!groupsMap.has(gk)) {
-        groupsMap.set(gk, {
-          partition: t.partition,
-          platform: t.platform,
-          group: t.group || "",
-          tasks: [],
+      if (!t || !t.platform || !t.key) continue;
+      const platform = accountRegistry.normalizePlatform(t.platform);
+      const group = t.group || "";
+      // CLI 旧记录可能只有 phone 和实际分区。分区和显式账号键必须指向同一启用账号。
+      const partition = canonicalAccountPartition(t.partition, platform);
+      const candidates = partition
+        ? active.filter(a => a.platform === platform && buildAccountPartition(a.accountKey, platform) === partition)
+        : matchStatsAccounts(active, { platform, accountKey: t.accountKey, phone: t.legacyPhone });
+      const [account] = candidates;
+      if (candidates.length !== 1 || conflicts.has(account.accountId) ||
+          (t.accountKey != null && accountRegistry.sanitizeAccountKey(t.accountKey) !== account.accountKey)) {
+        const error = "无法确认发布记录对应的启用账号，已跳过核对";
+        errors.push({ group, platform, error });
+        matches[t.key] = { found: false, error };
+        continue;
+      }
+      if (!groupsMap.has(account.accountId)) {
+        groupsMap.set(account.accountId, {
+          partition: buildAccountPartition(account.accountKey, platform), platform, group, tasks: [],
         });
       }
-      groupsMap.get(gk).tasks.push(t);
+      groupsMap.get(account.accountId).tasks.push(t);
     }
 
     const normalizeTitle = (s) =>
       String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 
-    for (const { partition, platform, group, tasks: groupTasks } of groupsMap.values()) {
+    for (const [accountId, { partition, platform, group, tasks: groupTasks }] of groupsMap) {
       try {
         const data = await collectAccount({ partition, platform });
-        // 顺带落库（与「同步数据」同效果）
-        store.mergeDaily(group, platform, data.overview, data.fansHistory);
-        store.mergeWorks(group, platform, data.works);
-        store.writeMeta(group, platform, {
-          lastCollectAt: Date.now(),
-          lastError: "",
-          workCount: data.works.length,
-        });
+        store.saveCollection(accountId, data);
         const byTitle = new Map();
         for (const w of data.works || []) {
           const key = normalizeTitle(w.title);
           if (key && !byTitle.has(key)) byTitle.set(key, w);
         }
         for (const t of groupTasks) {
+          if (supportsVideoLink(platform) && t.lastPublishAt && !t.article) {
+            const { work } = findVideoWork({ ...t, pt: platform }, data.works);
+            matches[t.key] = work && !work.reviewing && !work.deleted && !work.rejected && !work.unavailable
+              ? { found: true, url: work.url || "", workId: work.workId }
+              : { found: false };
+            continue;
+          }
           const hit = byTitle.get(normalizeTitle(t.title));
           matches[t.key] = hit
             ? { found: true, url: hit.url || "", workId: hit.workId }

@@ -1,3 +1,4 @@
+const { HTTP_ORIGIN } = require("../../shared/serverConfig.cjs");
 import { getServerToken } from "./serverToken";
 
 export default function (data) {
@@ -11,7 +12,7 @@ export default function (data) {
         };
         // 有空令牌才附带：空自定义头同样会触发 CORS 预检，多此一举
         if (token) headers["X-Matrix-Token"] = token;
-        return fetch("http://localhost:30088/changeData", {
+        return fetch(HTTP_ORIGIN + "/changeData", {
           method: "POST",
           headers,
           body: JSON.stringify(data),

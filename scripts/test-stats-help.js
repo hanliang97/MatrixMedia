@@ -18,7 +18,7 @@ for (const [command, action, description] of [
   for (const flag of ["--help", "-h"]) {
     assert.deepEqual(parseStatsArgs([flag], action), { ok: true, value: { help: true } });
   }
-  const help = statsHelpText(command);
+  const help = statsHelpText(action);
   assert.ok(help.includes(`用法: <应用> cli ${command} -p`), `${command} 用法缺少命令名`);
   assert.ok(help.includes(description), `${command} --help 未显示对应功能说明`);
   assert.ok(!help.includes("undefined"), `${command} --help 不应显示 undefined`);

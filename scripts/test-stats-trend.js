@@ -112,25 +112,27 @@ const { dailyToRows, isCollected, pickDaily, pickWeekly, pickMonthly } = require
   console.log("✓ 起点前缺省日 __missing");
 }
 
-/* ---------- 5. 周/月视图优先真实采集日 ---------- */
+/* ---------- 5. 周/月视图优先真实采集日（横轴按真实时间铺满 #142） ---------- */
 {
   const rows = dailyToRows({
     "2026-11-02": { plays: 100, fans: 10 },
     "2026-11-06": { fans: 3 }, // 同周残缺日，不能顶掉 11-02 的整周取值
   });
   const week = pickWeekly(rows, 13);
-  assert.strictEqual(week.length, 1);
-  assert.strictEqual(week[0].plays, 100, "周视图取周内最后一个真实采集日");
-  assert.ok(week[0].label.endsWith("周"));
+  assert.strictEqual(week.length, 13, "周视图铺满 13 个自然周");
+  assert.strictEqual(week[12].plays, 100, "周视图取周内最后一个真实采集日");
+  assert.ok(week[12].label.endsWith("周"));
+  assert.strictEqual(week.filter((r) => r.__missing).length, 12, "窗口内其余周留空位");
 
   const month = pickMonthly(rows, 12);
-  assert.strictEqual(month.length, 1);
-  assert.strictEqual(month[0].plays, 100, "月视图同样优先真实采集日");
+  assert.strictEqual(month.length, 12, "月视图铺满 12 个自然月");
+  assert.strictEqual(month[11].plays, 100, "月视图同样优先真实采集日");
+  assert.strictEqual(month[11].label, "2026-11");
 
   // 整周都没有采集时，退回最后一条（不留空）
   const onlyPartial = pickWeekly(dailyToRows({ "2026-11-06": { fans: 3 } }), 13);
-  assert.strictEqual(onlyPartial.length, 1);
-  assert.strictEqual(onlyPartial[0].fans, 3, "整周无采集时保留原始行兜底");
+  assert.strictEqual(onlyPartial.length, 13);
+  assert.strictEqual(onlyPartial[12].fans, 3, "整周无采集时保留原始行兜底");
   console.log("✓ 周/月视图优先真实采集日");
 }
 

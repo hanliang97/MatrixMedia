@@ -7,6 +7,7 @@
  * 3. 同名旧作不得误命中
  * 4. 标题不匹配 / 超时未出现 → verified:false
  * 5. errCode 非 0 后重试命中 → 通过
+ * 6. 视频号发布使用短标题/描述核验，不使用素材标题误判
  */
 
 const assert = require("assert");
@@ -35,10 +36,10 @@ const workDesc = (id, desc, createTimeMs) => ({
   createTime: Math.floor(createTimeMs / 1000),
   desc: { description: desc },
 });
-const workShort = (id, st, createTimeMs) => ({
+const workShort = (id, st, createTimeMs, description = "") => ({
   objectId: id,
   createTime: Math.floor(createTimeMs / 1000),
-  desc: { shortTitle: [{ shortTitle: st }] },
+  desc: { shortTitle: [{ shortTitle: st }], description },
 });
 
 function createPage({ rounds }) {
@@ -96,6 +97,35 @@ function createPage({ rounds }) {
     });
     const r = await verifySphPublishLanded(page, "新作品标题", { sinceMs: NOW, timeoutMs: 5000, intervalMs: 1 });
     assert.strictEqual(r.verified, true);
+  }
+
+  // 6. 真实视频号字段：素材标题与短标题不同，必须按表单字段命中
+  {
+    const page = createPage({
+      rounds: [
+        {
+          items: [
+            workShort(
+              "o6",
+              "鲸鱼娘 开机动画",
+              NOW,
+              "鲸鱼娘开机动画，可用于dsh使用 #DeepSeek #dsh"
+            ),
+          ],
+        },
+      ],
+    });
+    const r = await verifySphPublishLanded(
+      page,
+      {
+        title: "DeepSeek开机动画",
+        shortTitle: "鲸鱼娘开机动画",
+        description: "鲸鱼娘开机动画，可用于dsh使用 #DeepSeek #dsh",
+      },
+      { sinceMs: NOW, timeoutMs: 100 }
+    );
+    assert.strictEqual(r.verified, true);
+    assert.strictEqual(r.workId, "o6");
   }
 
   console.log("test-sph-publish-verify passed");

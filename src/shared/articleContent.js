@@ -1,8 +1,12 @@
 "use strict";
 
-export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号", "头条"];
+import { GZH_DEFAULT_STATEMENT, GZH_STATEMENTS } from "./gzhStatement.js";
+
+export const SUPPORTED_ARTICLE_PLATFORMS = ["掘金", "百家号", "头条", "知乎", "公众号"];
 
 export const ARTICLE_FILE_EXTENSIONS = {
+  公众号: [".doc", ".docx"],
+  知乎: [".docx"],
   头条: [".docx", ".pdf", ".txt"],
   掘金: [".md", ".txt"],
   百家号: [".md", ".txt", ".docx", ".pdf"],
@@ -18,6 +22,46 @@ export const INLINE_IMAGE_EXTENSIONS = [
   ".webp",
   ".bmp",
 ];
+
+// 微信标题和摘要共用计数规则。按 Unicode 码点累加，U+0000～U+07FF
+// 计半字，其余计一字，最后统一向上取整。换行与浏览器 textarea 一致。
+export function gzhTextLength(value) {
+  let units = 0;
+  for (const ch of String(value ?? "").replace(/\r\n?/g, "\n")) {
+    units += ch.codePointAt(0) < 0x800 ? 1 : 2;
+  }
+  return Math.ceil(units / 2);
+}
+
+export const gzhTitleLength = gzhTextLength;
+export const GZH_TITLE_MAX_LEN = 64;
+export const GZH_SUMMARY_MAX_LEN = 120;
+
+export function normalizeGzhSummary(value) {
+  return String(value ?? "").replace(/\r\n?/g, "\n").trim();
+}
+
+export function gzhArticleError({ articleFilePath, title, coverPath, summary, gzhStatement = GZH_DEFAULT_STATEMENT } = {}) {
+  if (!isSupportedArticleFileExt("公众号", articleFilePath)) return "公众号文章请选择 .doc 或 .docx 文档";
+  if (!String(title || "").trim() || /[\r\n]/.test(title) || gzhTitleLength(title) > GZH_TITLE_MAX_LEN) {
+    return "公众号文章标题须为单行文本，不能为空，最多 64 字";
+  }
+  if (!String(coverPath || "").trim()) return "公众号文章必须选择一张封面图片";
+  if (!/\.(jpe?g|png)$/i.test(coverPath)) return "公众号封面仅支持 JPG、JPEG、PNG";
+  if (summary != null && typeof summary !== "string") return "公众号摘要必须为文本";
+  if (gzhTextLength(summary) > GZH_SUMMARY_MAX_LEN) return "公众号摘要最多 120 字";
+  if (!GZH_STATEMENTS.includes(gzhStatement)) return "公众号创作来源请选择以下一项：" + GZH_STATEMENTS.join("、");
+  return "";
+}
+
+export const ZHIHU_TITLE_MAX_LEN = 100;
+export function zhihuTitleError(value) {
+  const title = String(value || "").trim();
+  if (!title) return "无法识别知乎文章标题，请手动填写标题";
+  if (/[\r\n]/.test(title)) return "知乎文章标题不能包含换行";
+  if (Array.from(title).length > ZHIHU_TITLE_MAX_LEN) return "知乎文章标题最多 100 字，请修改后再发布";
+  return "";
+}
 
 export const BJH_TITLE_MIN_LEN = 2;
 export const BJH_TITLE_MAX_LEN = 64;
@@ -42,8 +86,9 @@ export function resolveArticleUploadUrl(platform, cfg) {
 }
 
 export function normalizeArticleMetadata(platform, metadata = {}) {
-  if (String(platform || "").trim() !== "掘金") {
-    return { category: "", tags: "", summary: "" };
+  const pt = String(platform || "").trim();
+  if (pt !== "掘金") {
+    return { category: "", tags: "", summary: pt === "公众号" ? normalizeGzhSummary(metadata?.summary) : "" };
   }
 
   const safeMetadata = metadata && typeof metadata === "object" ? metadata : {};
@@ -105,8 +150,16 @@ export function stripLeadingMarkdownH1(rawText) {
 export function parseArticleBlocks(rawText, resolvePathFn) {
   const text = String(rawText || "").replace(/\r\n/g, "\n");
   const blocks = [];
-  const imgRe =
-    /!\[([^\]\r\n]*)\]\(\s*(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\)/g;
+  // 路径分支：允许一层配对的圆括号，避免 `![示例](./图(1).png)` 被截成 `./图(1`
+  // 结构保持原样（alt / <...> 路径 / 裸路径 / 可选 title），捕获组索引不变。
+  // 收尾的 `)` 仍由外层 `\)` 匹配，title 语法不受影响。
+  const ATOM = "[^\\s()\\r\\n]|\\([^\\s()\\r\\n]*\\)";
+  const ATOM_IN_BRACKETS = "[^()\\r\\n]|\\([^()\\r\\n]*\\)";
+  const imgRe = new RegExp(
+    "!\\[([^\\]\\r\\n]*)\\]\\(\\s*(?:<((?:" + ATOM_IN_BRACKETS + ")+)>|((?:" + ATOM + ")+))" +
+    "(?:\\s+(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'))?\\s*\\)",
+    "g"
+  );
   let lastIndex = 0;
   let match;
 

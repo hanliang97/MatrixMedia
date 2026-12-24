@@ -19,6 +19,7 @@ export const AI_PROVIDER_PRESETS = [
 
 const MAX_NAME = 40;
 const MAX_MODEL = 100;
+const MAX_MODELS = 500;
 const MAX_URL = 300;
 const MAX_KEY = 500;
 const MAX_CONTEXT_FIELD = 2000;
@@ -82,6 +83,26 @@ export function normalizeProviderInput(input) {
       apiKey,
     },
   };
+}
+
+/**
+ * 从 GET /models 的响应体里取出模型 id 列表。
+ * 标准格式是 { data: [{ id }] }；部分中转站直接返回数组或 { models: [...] }，一并兼容。
+ * 结果去重、去空、长度受限；格式不对时返回空数组，由调用方决定是否退回手动填写。
+ */
+export function parseModelList(data) {
+  const raw = data && typeof data === "object" ? (Array.isArray(data) ? data : data.data || data.models) : null;
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const id = str(item && typeof item === "object" ? item.id : item).trim();
+    if (!id || id.length > MAX_MODEL || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MAX_MODELS) break;
+  }
+  return out;
 }
 
 /**

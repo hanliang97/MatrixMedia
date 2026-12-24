@@ -31,8 +31,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background-color: $menuBg;
-    border-right: 1px solid $borderColor;
+    background-color: var(--bg-soft);
+    border-right: 1px solid var(--line);
 
     a {
       display: inline-block;
