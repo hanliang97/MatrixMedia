@@ -1,8 +1,7 @@
-import { spawn, execSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
+import { resolveMatrixmediaCommand } from './resolveCommand.js';
+export { resolveMatrixmediaCommand, defaultInstallLocations } from './resolveCommand.js';
 
 export interface CliResult {
   exitCode: number;
@@ -40,108 +39,6 @@ export const NOT_INSTALLED_MESSAGE =
   'https://github.com/hanliang97/MatrixMedia/releases （国内：https://gitee.com/gzlingyi_0/pubtw/releases ）。' +
   '已安装但仍提示此错误时，可设置环境变量 MATRIXMEDIA_BIN 指向 matrixmedia 可执行文件。';
 
-interface ResolvedCommand {
-  command: string;
-  prefixArgs: string[];
-  cwd: string | undefined;
-  env: NodeJS.ProcessEnv;
-}
-
-function findOnPath(name: string): string | null {
-  const probe = process.platform === 'win32' ? `where ${name}` : `command -v ${name}`;
-  try {
-    const out = execSync(probe, { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
-    const first = out.split(/\r?\n/).map(s => s.trim()).find(Boolean);
-    return first ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function defaultInstallLocations(): string[] {
-  const home = os.homedir();
-  if (process.platform === 'darwin') {
-    return [
-      '/Applications/matrixmedia.app/Contents/MacOS/matrixmedia',
-      path.join(home, 'Applications/matrixmedia.app/Contents/MacOS/matrixmedia'),
-    ];
-  }
-  if (process.platform === 'win32') {
-    const local = process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    const pf = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(
-      (p): p is string => Boolean(p)
-    );
-    // 当前安装目录由 executableName 决定为 matrixmedia；其余为历史版本目录，保留兼容探测
-    const dirs = ['matrixmedia', '矩媒', 'MatrixMedia', 'matrix-video'];
-    return [
-      ...dirs.map(d => path.join(local, 'Programs', d, 'matrixmedia.exe')),
-      ...pf.flatMap(p => dirs.map(d => path.join(p, d, 'matrixmedia.exe'))),
-    ];
-  }
-  return [
-    '/opt/matrixmedia/matrixmedia',
-    '/opt/矩媒/matrixmedia',
-    '/opt/MatrixMedia/matrixmedia',
-    '/usr/bin/matrixmedia',
-  ];
-}
-
-/** When running from a source checkout (mcp/dist/runner.js), the repo root is two levels up. */
-function inferRepoRoot(): string | null {
-  const candidate = path.resolve(fileURLToPath(import.meta.url), '..', '..', '..');
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(candidate, 'package.json'), 'utf8'));
-    return pkg && pkg.name === 'matrix-video' ? candidate : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Resolution order:
- * 1. MATRIXMEDIA_BIN — explicit path to the installed executable
- * 2. `matrixmedia` on PATH (where / command -v)
- * 3. Default install locations per OS
- * 4. MATRIXMEDIA_DIR — source checkout, run via local electron (developer mode only)
- */
-export function resolveMatrixmediaCommand(): ResolvedCommand | null {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-
-  const explicit = process.env.MATRIXMEDIA_BIN;
-  if (explicit && fs.existsSync(explicit)) {
-    return { command: explicit, prefixArgs: ['cli'], cwd: undefined, env };
-  }
-
-  const onPath = findOnPath('matrixmedia');
-  if (onPath) {
-    return { command: onPath, prefixArgs: ['cli'], cwd: undefined, env };
-  }
-
-  const installed = defaultInstallLocations().find(p => fs.existsSync(p));
-  if (installed) {
-    return { command: installed, prefixArgs: ['cli'], cwd: undefined, env };
-  }
-
-  const dir = process.env.MATRIXMEDIA_DIR ?? inferRepoRoot();
-  if (dir) {
-    // Windows 直接调用 exe，避免 cmd 将带空格的发布时间/标题再次拆参。
-    const electronBin = process.platform === 'win32'
-      ? path.join(dir, 'node_modules', 'electron', 'dist', 'electron.exe')
-      : path.join(dir, 'node_modules', '.bin', 'electron');
-    if (fs.existsSync(electronBin)) {
-      delete env.ELECTRON_RUN_AS_NODE;
-      return {
-        command: electronBin,
-        prefixArgs: ['.', 'cli'],
-        cwd: dir,
-        env,
-      };
-    }
-  }
-
-  return null;
-}
-
 export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliResult> {
   const resolved = resolveMatrixmediaCommand();
   if (!resolved) {
@@ -155,7 +52,7 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
   return new Promise<CliResult>((resolve) => {
     const child = spawn(command, spawnArgs, {
       cwd,
-      shell: process.platform === 'win32' && command.toLowerCase().endsWith('.cmd'),
+      shell: false,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -228,8 +125,12 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
       }
     };
 
+    // 多字节字符（汉字、emoji）的 UTF-8 字节可能被分块边界切断。
+    // 直接 chunk.toString('utf8') 会把半个字符解成 U+FFFD 替换字符，
+    // 汉字/表情在历史标题里就变成乱码（#160）。StringDecoder 会缓存未完成的多字节序列。
+    const stdoutDecoder = new StringDecoder('utf8');
     child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
+      const text = stdoutDecoder.write(chunk);
       stdoutRaw += text;
       // Also do live per-line parsing for publish progress events
       stdoutBuf += text;
@@ -242,8 +143,9 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
       }
     });
 
+    const stderrDecoder = new StringDecoder('utf8');
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      stderr += stderrDecoder.write(chunk);
     });
 
     child.on('error', (err: Error) => {
@@ -264,11 +166,9 @@ export async function runCli(args: string[], opts?: RunCliOptions): Promise<CliR
       // This may add duplicate single-line entries -- reset and reparse cleanly
       jsonLines.length = 0;
       lastJson = null;
-      if (stdoutBuf.length > 0) {
-        stdoutRaw += stdoutBuf;
-        stdoutBuf = '';
-      }
-      processFullOutput(stdoutRaw);
+      // stdoutRaw 已包含末行。stdoutBuf 仅供实时进度解析，不能再追加一次。
+      processFullOutput(stdoutRaw + stdoutDecoder.end());
+      stderr += stderrDecoder.end();
       resolve({
         exitCode: typeof code === 'number' ? code : 1,
         jsonLines,

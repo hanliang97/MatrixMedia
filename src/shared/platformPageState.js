@@ -1,8 +1,31 @@
 "use strict";
 
+// 只能接管从首页打开的新建文章页。带已有草稿编号的链接不能作为新建入口。
+export function isNewGzhEditor(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.origin === "https://mp.weixin.qq.com" && url.pathname === "/cgi-bin/appmsg" &&
+      url.searchParams.get("action") === "edit" && !url.searchParams.get("appmsgid");
+  } catch (_) { return false; }
+}
+
 export function isPlatformLoginUrl(platform, currentUrl) {
   const pt = String(platform || "");
   const rawUrl = String(currentUrl || "");
+  if (pt === "公众号") {
+    try {
+      const url = new URL(rawUrl);
+      return url.origin === "https://mp.weixin.qq.com" &&
+        /^\/cgi-bin\/(?:login|loginpage|bizlogin)(?:\/|$)/.test(url.pathname);
+    } catch (_) { return false; }
+  }
+  if (pt === "知乎") {
+    try {
+      const url = new URL(rawUrl);
+      return ["www.zhihu.com", "zhihu.com", "zhuanlan.zhihu.com"].includes(url.hostname) &&
+        /^\/(signin|login)(\/|$)/.test(url.pathname);
+    } catch (_) { return false; }
+  }
   if (pt === "视频号") {
     try {
       const url = new URL(rawUrl);

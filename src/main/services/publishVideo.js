@@ -23,6 +23,7 @@ import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { emitActivityEvent } from "./activityEvents.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
+import { resolvedLink } from "../../shared/publishedVideoLink.js";
 
 /** 读取全部 pushData 记录（跨日期平铺），用于定时任务查重 */
 function listPushDataRecords() {
@@ -268,6 +269,7 @@ async function runSingleFilePublishInner(
   const recordItem = {
     // 同素材历史会合并旧记录；立即发布/草稿必须显式清掉上次原生排期字段。
     ...schedule.fields,
+    publishTaskId: taskId,
     bookName,
     textOtherName: stem,
     textType: "local",
@@ -396,15 +398,7 @@ async function runSingleFilePublishInner(
       item: recordItem,
     });
     if (addRes && addRes.success && Array.isArray(addRes.data)) {
-      const found = [...addRes.data]
-        .reverse()
-        .find(
-          (it) =>
-            it.textOtherName === recordItem.textOtherName &&
-            it.pt === recordItem.pt &&
-            it.selectedFile === recordItem.selectedFile &&
-            it.textType === recordItem.textType
-        );
+      const found = addRes.data.find(it => it.publishTaskId === taskId);
       if (found) recordId = found.id;
     }
   } catch (e) {
@@ -442,9 +436,10 @@ async function runSingleFilePublishInner(
     });
     if (!recordId) return;
     try {
-      changeData({
+      const saved = changeData({
         fileName: "pushData",
         type: "update",
+        expectedPublishTaskId: taskId,
         item: {
           id: recordId,
           date: recordDate,
@@ -462,6 +457,7 @@ async function runSingleFilePublishInner(
           ...extra,
         },
       });
+      return saved?.data?.find(item => item.id === recordId);
     } catch (e) {
       console.error("MatrixMedia: 更新 pushData 记录失败:", e && e.message);
     }
@@ -470,6 +466,7 @@ async function runSingleFilePublishInner(
   return await new Promise((resolve) => {
     const waitForResult = options.waitForResult !== false;
     let settled = false;
+    let timer = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
@@ -484,7 +481,8 @@ async function runSingleFilePublishInner(
       if (waitForResult) resolve(result);
     };
 
-    const timer = setTimeout(() => {
+    const onTimeout = () => {
+      if (settled) return;
       const min = Math.round(CLI_PUBLISH_TIMEOUT_MS / 60000);
       if (schedule.mode === "native") {
         const message = `原生排期超时（${min} 分钟），请到平台核对结果后再重试`;
@@ -493,16 +491,21 @@ async function runSingleFilePublishInner(
           needsAttention: true, nativeScheduled: false, nativeScheduleVerified: false,
           publishAt: schedule.fields.scheduledPublishAtText,
           scheduledPublishAt: schedule.fields.scheduledPublishAt });
+        cancelPuppeteerTaskById(taskId, message);
         return;
       }
       const message = `发布超时（${min} 分钟），请检查网络或登录态`;
       console.error(message);
-      cancelPuppeteerTaskById(taskId, message);
       updateRecord("failed", message);
       finish({ exitCode: 1, status: "failed", message, id: recordId });
-    }, CLI_PUBLISH_TIMEOUT_MS);
+      cancelPuppeteerTaskById(taskId, message);
+    };
 
     const transport = {
+      onStart() {
+        // 队首的上传与重试不能消耗后续每个视频的执行时限。
+        timer = setTimeout(onTimeout, CLI_PUBLISH_TIMEOUT_MS);
+      },
       reply(channel, payload) {
         if (settled) return;
         if (channel === "puppeteerFile-done") {
@@ -526,7 +529,13 @@ async function runSingleFilePublishInner(
             failScreenshot: payload && payload.failScreenshot,
             ...(schedule.mode === "native" ? { nativeScheduleAt: schedule.fields.nativeScheduleAt } : {}),
           });
-          updateRecord(completion.recordStatus, completion.message, {
+          const link = completion.recordStatus === "success" && payload?.publishVerified &&
+            payload.publishWorkUrl && resolvedLink(v.platform, payload.publishWorkUrl, "receipt");
+          const work = link ? { publishVerified: true, publishWorkUrl: link.publishWorkUrl,
+            publishWorkId: link.publishWorkId } : {};
+          const saved = updateRecord(completion.recordStatus, completion.message, {
+            ...work,
+            effectiveTitle: payload?.effectiveTitle || "",
             failScreenshot: payload && payload.failScreenshot,
             ...(schedule.mode === "native" ? {
               nativeScheduleVerified: completion.nativeScheduled === true,
@@ -534,6 +543,7 @@ async function runSingleFilePublishInner(
             } : {}),
           });
           finish({
+            ...(saved && saved.publishWorkUrl !== work.publishWorkUrl ? {} : work),
             exitCode: completion.exitCode,
             status: completion.status,
             message: completion.message,

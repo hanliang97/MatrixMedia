@@ -143,6 +143,8 @@ $MM cli stats -p dy --phone 13800138000       # 读取账号数据
 $MM cli stats-work -p dy --phone 13800138000 --title "完整视频标题"
 ```
 
+三条统计命令优先传 `--account-id`（台账明细或回执的 `accountId`），也支持 `--account-key` 或唯一的 `--phone`。遇到歧义时先确认目标身份。查询时核对 `status`、`lastSuccessAt` 与 `metricMeta`，未知值保留为 `null`。
+
 ## 退出码与处理
 
 | 退出码 | 含义                       | 处理                                                                |

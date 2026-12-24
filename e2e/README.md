@@ -101,7 +101,34 @@ e2e/artifacts/<runId>/
 - 番茄视频等非默认平台未纳入用例时需先在 `e2e/lib/platforms.js` 补 `CASES`；
 - e2e 不清理平台侧草稿，删除需人工进行（标题带 `MM-E2E` 标记便于筛选）。
 
-## 头条 Word：CLI / MCP 集成冒烟（不会公开发布）
+## 知乎 Word 文章验证
+
+本地校验和登录态检查不会公开发布。真实发布需提供已登录账号及允许公开的测试稿。
+
+```sh
+node scripts/test-zhihu-article.js
+node e2e/run.js -p zhihu --yes
+```
+
+设置环境变量 `ZHIHU_TEST_CHROME` 为 Chrome 或 Edge 可执行文件路径后，运行 `node scripts/test-zhihu-article-browser.js`，在本地模拟编辑器验证六项创作声明、选项缺失和提交前重置等场景。真实平台的 `--yes` 只检查登录态。
+
+真实发布会公开提交文章。结果报告保存在 `e2e/artifacts/zhihu-*/report.md`，结果不明时先核对知乎后台。
+
+```sh
+node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --zhihu-statement "虚构创作" --confirm-public
+```
+
+## 头条文章草稿验证
+
+用专门的测试文档和已登录的测试账号执行。此命令调用 `publish-article --draft`，保留账号的云端保存设置，不点击预览或发布。省略 `--article` 会走视频测试。
+
+```sh
+node e2e/run.js -p tt --yes --phone 账号名 --article ./test.docx
+```
+
+按报告中的 `MM-E2E-<runId>-tt` 标题核对草稿。开启云端保存的账号还应在重新打开的头条草稿箱中核对该标题。头条明确返回保存失败时，CLI 退出码为 3，未收到保存回执时为 4。
+
+## 头条与知乎 Word 的 CLI 和 MCP 集成冒烟（不会公开发布）
 
 在仓库根目录执行（Node 20，已安装根目录和 `mcp/` 的依赖）：
 
@@ -112,6 +139,21 @@ node --test mcp/tests/publishArticle.test.mjs
 node mcp/smoke/toutiaoArticle.mjs
 ```
 
-最后一条使用本仓库的 Electron 和 MCP stdio 服务，不使用已安装的旧版。对空文档和超过 15 MB 的文档，分别验证 CLI 退出码 `2`，以及 MCP `publish_article` → `get_publish_status` 返回失败并保留校验原因。要对照已有的成功记录，可将环境变量 `MM_TT_ARTICLE_RECORD_ID` 设为 `cli history --json -p tt` 中的文章记录 ID 再运行；仅比对 CLI/MCP 的历史结果，不重新发文。
+最后一条使用本仓库的 Electron 和 MCP stdio 服务，不使用已安装的旧版。对空文档和超过平台大小限制的文档（头条 15 MB、知乎 30 MB），分别验证 CLI 退出码 `2`，以及 MCP `publish_article` → `get_publish_status` 返回失败并保留校验原因。要对照已有的成功记录，可将环境变量 `MM_TT_ARTICLE_RECORD_ID` 设为 `cli history --json -p tt` 中的文章记录 ID 再运行；仅比对 CLI/MCP 的历史结果，不重新发文。
 
 冒烟通过不等于平台本次已发布。真实正向验证应使用允许公开的新稿，只提交一次；MCP 返回 `running` 时查询原 `jobId`，不要再次调用发布。视频草稿 e2e 也不覆盖 Word 文章。
+
+## 公众号 Word 文章验证
+
+默认只检查本地登录记录，不上传文档。后台会话是否有效以实际打开的页面为准。草稿验证使用自动生成的无个人信息 Word 文档和封面，只保存草稿，不发表文章。
+
+```sh
+node e2e/run.js -p gzh --yes
+node e2e/run.js -p gzh --phone 账号名 --confirm-draft --yes
+```
+
+完整验证结果保存在 `e2e/artifacts/gzh-*/report.md`。只有重新打开后草稿编号、标题、正文、媒体数量、封面预览、自定义摘要和默认创作来源「含AI生成内容」均通过核验，才会报告 `PASS_VERIFIED`。出现 `LOGIN_REQUIRED` 时需在账号管理中重新扫码。结果不明时先检查草稿箱，不要重复提交。
+
+如需离线验证创作来源提醒、群发通知开关及次数用完、继续发表、扫码、跳转首页、同名旧稿排除和审核中等分支，将环境变量 `GZH_TEST_CHROME` 设为本机 Chrome 或 Edge 可执行文件路径，运行 `node scripts/test-gzh-article-browser.js`。该测试拦截浏览器请求并返回模拟页面，不会向平台提交内容。
+
+仅在已获授权的公开发表测试中使用 `publish-article -p gzh --show`。公众号可能同时显示群发设置和「未开启群发通知」对话框。扫码后仍需手机确认，最终应核对「发表记录」中的新文章、公开链接及通知状态。不要为了重测回执再次发表同一篇文章。

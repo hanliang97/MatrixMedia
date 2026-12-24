@@ -60,11 +60,38 @@
           <el-input v-model="editing.name" maxlength="40" placeholder="例如：DeepSeek 主账号" />
         </el-form-item>
         <el-form-item label="接口地址">
-          <el-input v-model="editing.baseURL" placeholder="https://api.deepseek.com/v1" />
-          <p class="form-tip">填到 /v1 即可，程序会自动拼接 /chat/completions</p>
+          <el-input v-model="editing.baseURL" placeholder="https://api.deepseek.com/v1" @input="onBaseURLInput" />
+          <p class="form-tip">填到 /v1 即可，程序会自动拼接 /chat/completions 和 /models</p>
         </el-form-item>
         <el-form-item label="模型">
-          <el-input v-model="editing.model" placeholder="例如：deepseek-chat / qwen-plus" />
+          <div class="model-picker">
+            <el-select
+              v-if="!manualModel"
+              v-model="editing.model"
+              filterable
+              style="flex: 1"
+              :loading="modelLoading"
+              placeholder="填好接口地址和 Key 后点「获取模型」"
+              no-data-text="还没有模型列表，点右侧「获取模型」"
+            >
+              <el-option v-for="m in modelSelectOptions" :key="m.value" :label="m.label" :value="m.value" />
+            </el-select>
+            <el-input v-else v-model="editing.model" style="flex: 1" placeholder="例如：deepseek-chat / qwen-plus" />
+            <el-button size="small" icon="el-icon-refresh" :loading="modelLoading" @click="loadModels">获取模型</el-button>
+          </div>
+          <p class="form-tip">
+            <span v-if="modelError" class="form-tip-error">获取失败：{{ modelError }}</span>
+            <span v-else-if="modelOptions.length">已获取 {{ modelOptions.length }} 个可用模型</span>
+            <span v-else>从接口的 /models 拉取可用模型；拉不到时自动改为手动填写</span>
+            <el-button
+              v-if="modelOptions.length || !manualModel"
+              type="text"
+              class="model-toggle"
+              @click="manualModel = !manualModel"
+            >
+              {{ manualModel ? "从列表选择" : "手动填写模型" }}
+            </el-button>
+          </p>
         </el-form-item>
         <el-form-item label="API Key">
           <el-input
@@ -72,6 +99,7 @@
             show-password
             autocomplete="off"
             :placeholder="editing.id ? `已保存 ${editing.maskedKey || ''}，留空表示不修改` : 'sk-...'"
+            @blur="maybeLoadModels"
           />
         </el-form-item>
         <el-form-item label="">
@@ -88,9 +116,10 @@
 </template>
 
 <script>
-import { AI_PROVIDER_PRESETS } from "../../../shared/aiContent.js";
+import { AI_PROVIDER_PRESETS, validateBaseURL } from "../../../shared/aiContent.js";
 import {
   deleteAiProvider,
+  listAiModels,
   listAiProviders,
   saveAiProvider,
   setDefaultAiProvider,
@@ -125,7 +154,23 @@ export default {
       saving: false,
       testingDraft: false,
       testingId: "",
+      // 模型选择：优先从接口拉列表，拉不到再手填
+      modelOptions: [],
+      modelLoading: false,
+      modelError: "",
+      manualModel: false,
     };
+  },
+  computed: {
+    /** 已填的模型不在拉到的列表里时，单独列一项并标注，避免下拉显示成空 */
+    modelSelectOptions() {
+      const list = this.modelOptions.map((m) => ({ value: m, label: m }));
+      const current = (this.editing.model || "").trim();
+      if (current && !this.modelOptions.includes(current)) {
+        list.unshift({ value: current, label: `${current}（不在可用列表中）` });
+      }
+      return list;
+    },
   },
   mounted() {
     this.refresh();
@@ -158,13 +203,63 @@ export default {
       if (preset.key !== "custom") {
         this.editing.baseURL = preset.baseURL;
         this.editing.model = preset.model;
+        this.resetModelOptions();
       }
+    },
+    resetModelOptions() {
+      this.modelOptions = [];
+      this.modelError = "";
+    },
+    /** 改了接口地址后，之前拉到的模型列表就不可信了 */
+    onBaseURLInput() {
+      if (this.modelOptions.length || this.modelError) this.resetModelOptions();
+    },
+    async loadModels() {
+      if (this.modelLoading) return;
+      const urlError = validateBaseURL(this.editing.baseURL);
+      if (urlError) {
+        this.$message.warning(urlError);
+        return;
+      }
+      if (!this.editing.apiKey && !this.editing.id) {
+        this.$message.warning("请先填写 API Key");
+        return;
+      }
+      this.modelLoading = true;
+      try {
+        const res = await listAiModels({
+          id: this.editing.id,
+          baseURL: this.editing.baseURL,
+          apiKey: this.editing.apiKey,
+        });
+        this.modelOptions = res.models || [];
+        this.modelError = "";
+        this.manualModel = false;
+      } catch (e) {
+        // 拉不到就退回手填，保留用户已经填的模型名
+        this.resetModelOptions();
+        this.modelError = e.message;
+        this.manualModel = true;
+      } finally {
+        this.modelLoading = false;
+      }
+    },
+    /** 填完 Key 失焦时顺手拉一次，省得再点按钮 */
+    maybeLoadModels() {
+      if (this.manualModel || this.modelLoading || this.modelOptions.length) return;
+      if (!this.editing.apiKey && !this.editing.id) return;
+      if (validateBaseURL(this.editing.baseURL)) return;
+      this.loadModels();
     },
     openEditor(row) {
       this.editing = row
         ? { ...blankEditing(), ...row, apiKey: "", setDefault: row.isDefault }
         : { ...blankEditing(), setDefault: this.providers.length === 0 };
+      this.resetModelOptions();
+      this.manualModel = false;
       this.editorVisible = true;
+      // 已保存的配置直接用保存的 Key 拉一次；新配置等用户填完 Key 再拉
+      if (row && row.hasKey) this.loadModels();
     },
     async save() {
       this.saving = true;
@@ -244,16 +339,30 @@ export default {
   margin-left: 6px;
 }
 .ai-danger {
-  color: #f56c6c;
+  color: var(--err);
 }
 .ai-key-error {
-  color: #f56c6c;
+  color: var(--err);
   font-size: 12px;
 }
 .form-tip {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   line-height: 1.5;
+}
+.form-tip-error {
+  color: var(--err);
+}
+.model-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-toggle {
+  margin-left: 8px;
+  padding: 0;
+  height: auto;
+  font-size: 12px;
 }
 </style>

@@ -53,6 +53,24 @@ async function main() {
   assert.strictEqual(res.ok, true);
   assert.ok(typeof res.latencyMs === "number");
 
+  // 获取可用模型：未保存的表单 / 错 Key 打码 / 缺 Key / 缺地址
+  res = await callLogged("ai:list-models", { baseURL, apiKey: VALID_KEY });
+  assert.strictEqual(res.ok, true, res.message);
+  assert.deepStrictEqual(res.models, ["mock-model", "mock-model-2"]);
+  res = await callLogged("ai:list-models", { baseURL: baseURL + "/", apiKey: VALID_KEY });
+  assert.strictEqual(res.ok, true, res.message);
+  res = await callLogged("ai:list-models", { baseURL, apiKey: WRONG });
+  assert.strictEqual(res.ok, false);
+  assert.ok(/API Key 无效/.test(res.message));
+  assert.ok(!res.message.includes(WRONG), "错误提示不能回显完整 Key");
+  res = await callLogged("ai:list-models", { baseURL });
+  assert.strictEqual(res.ok, false);
+  assert.ok(/API Key/.test(res.message), res.message);
+  res = await callLogged("ai:list-models", {});
+  assert.strictEqual(res.ok, false);
+  assert.ok(/接口地址/.test(res.message), res.message);
+  assert.strictEqual((await callLogged("ai:list-models", { baseURL: "ftp://x.com", apiKey: VALID_KEY })).ok, false);
+
   // 保存配置
   res = await callLogged("ai:save-provider", { name: "Mock", preset: "custom", baseURL: baseURL + "/", model: "mock-model", apiKey: VALID_KEY });
   assert.strictEqual(res.ok, true);
@@ -65,6 +83,23 @@ async function main() {
   // 编辑表单测试：Key 留空沿用已保存 Key
   res = await callLogged("ai:test-provider", { id, name: "Mock", baseURL, model: "mock-model", apiKey: "" });
   assert.strictEqual(res.ok, true);
+
+  // 获取可用模型：已保存配置（只传 id，Key 不出主进程）；编辑表单改了地址、Key 留空沿用已保存 Key
+  res = await callLogged("ai:list-models", { id });
+  assert.strictEqual(res.ok, true, res.message);
+  assert.deepStrictEqual(res.models, ["mock-model", "mock-model-2"]);
+  res = await callLogged("ai:list-models", { id, baseURL: baseURL + "/", apiKey: "" });
+  assert.strictEqual(res.ok, true, res.message);
+  assert.deepStrictEqual(res.models, ["mock-model", "mock-model-2"]);
+  res = await callLogged("ai:list-models", { id, baseURL, apiKey: WRONG });
+  assert.strictEqual(res.ok, false);
+  assert.ok(/API Key 无效/.test(res.message));
+  // 接口没有 /models：明确提示退回手填
+  server.enableModels = false;
+  res = await callLogged("ai:list-models", { id });
+  assert.strictEqual(res.ok, false);
+  assert.ok(/手动填写/.test(res.message), res.message);
+  server.enableModels = true;
 
   // 生成三类内容
   const ctx = { contentType: "video", name: "周末爬山vlog", title: "", body: "", tags: ["户外"] };

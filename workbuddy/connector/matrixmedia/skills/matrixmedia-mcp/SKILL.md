@@ -24,11 +24,13 @@ author: MatrixMedia
 | `publish_video`      | 发布视频（**对外公开**）                | `platform` `phone` `file` `title` |
 | `publish_article`    | 发布掘金文章（**对外公开**）            | `platform=juejin` `phone` `title`，`content` 或 `file` |
 | `get_publish_status` | 查询发布任务进度与结果（只读）          | `jobId`；可选 `waitSeconds`（默认 20，最大 25） |
-| `get_account_stats`  | 读本地账号数据快照                      | `phone` `platform`                |
-| `sync_account_stats` | 采集最新账号数据                        | `phone` `platform`                |
-| `get_work_stats`     | 按完整标题查单个视频数据                | `phone` `platform` `title`        |
+| `get_account_stats`  | 读本地账号数据快照                      | `platform` 和账号参数              |
+| `sync_account_stats` | 采集最新账号数据                        | `platform` 和账号参数              |
+| `get_work_stats`     | 按完整标题查单个视频数据                | `platform`、账号参数和 `title`      |
 
 数据类工具支持 dy sph blbl bjh tt ks xhs（番茄视频、掘金没有数据接口）。
+
+统计工具支持 `account_id`、`account_key`、`phone`，按此顺序优先匹配。出现歧义时用台账明细中的统计账号 ID 确认身份。核对 `status`、`lastSuccessAt` 与 `metricMeta`，未完整翻页的作品合计不能当作累计。
 
 ## 发布流程
 

@@ -737,30 +737,75 @@ async function selectBlblCreativeStatement(page, data) {
   await page.waitForTimeout(300);
 }
 
+const BLBL_VIDEO_INPUT =
+  '.bcc-upload input[type="file"]:enabled:not([accept*="image" i])';
+const BLBL_TITLE_INPUT = '.input-instance input[placeholder="请输入稿件标题"]';
+const BLBL_UPLOAD_START_MS = 30000;
+
+// 每个窗口只选一次文件。首页未响应时交给发布队列重新开窗，避免在编辑页追加分 P。
+async function startBlblUpload(page, filePath) {
+  const upload = await page
+    .waitForFunction(
+      (selector) => {
+        const input = document.querySelector(selector);
+        if (!input) return false;
+        // 首屏初始化期间可能替换 input。等同一个可用节点稳定后再选文件。
+        return new Promise((resolve) => {
+          setTimeout(() => resolve(document.querySelector(selector) === input && input), 1000);
+        });
+      },
+      { polling: 250, timeout: BLBL_UPLOAD_START_MS },
+      BLBL_VIDEO_INPUT
+    )
+    .catch((err) => {
+      if (err.name !== "TimeoutError") throw err;
+      throw new Error("30 秒内未找到可用的视频上传入口");
+    });
+  try {
+    await upload.asElement().uploadFile(path.resolve(filePath));
+  } finally {
+    await upload.dispose().catch(() => {});
+  }
+
+  // uploadFile 返回只代表浏览器已选文件，页面重绘或事件未绑定时可能仍停在首页。
+  await pollPageUntil(
+    page,
+    (titleSelector) => {
+      const title = document.querySelector(titleSelector);
+      const status = document.querySelector(".file-item-content-status");
+      return Boolean(title?.getClientRects().length || status?.getClientRects().length);
+    },
+    BLBL_UPLOAD_START_MS,
+    500,
+    "选取视频后 30 秒内未出现上传进度或稿件编辑器",
+    { pageArgs: [BLBL_TITLE_INPUT] }
+  );
+  console.log("[blbl] 已检测到视频上传进度或稿件编辑器");
+}
+
 export default async function (page, data, window, event) {
   const isDraftMode =
     data.publishMode === "draft" || data.publishToDraft === true;
   const text = buildPlatformVideoText("哔哩哔哩", data.data);
 
-  console.log(data);
+  let stage = "启动视频上传";
   try {
-    let sel = '.bcc-upload input[type="file"]';
-    await page.waitForSelector(sel, { timeout: WAIT_SELECTOR_APPEAR_MS });
-    const uploadInputs = await page.$(sel);
-    await uploadInputs.uploadFile(path.resolve(data.filePath));
-  } catch (err) {
-    console.error("文件上传失败:", err);
-  }
-
-  try {
-    const selector = '.input-instance input[placeholder="请输入稿件标题"]';
-    await page.waitForSelector(selector, { timeout: WAIT_SELECTOR_APPEAR_MS });
-    const input = await page.$(selector);
+    await startBlblUpload(page, data.filePath);
+    stage = "填写稿件标题";
+    const input = await page.waitForSelector(BLBL_TITLE_INPUT, {
+      visible: true,
+      timeout: WAIT_SELECTOR_APPEAR_MS,
+    });
     await input.click({ clickCount: 3 }); // 三击全选
     await page.keyboard.press("Backspace"); // 删除内容
     await page.keyboard.type(text.title, { delay: 50 });
   } catch (e) {
-    console.error("❌ 输入标题失败", e);
+    if (isPageClosedError(e)) throw e;
+    const message = `哔哩哔哩${stage}失败：${e?.message || e}`;
+    console.warn("[blbl]", message);
+    return replyPublishFailure({
+      page, data, window, event, message: message.slice(0, 200),
+    });
   }
 
   // 标题输入完后立即选择创作声明（必须声明）
@@ -835,7 +880,10 @@ export default async function (page, data, window, event) {
     );
   } catch (e) {
     if (isPageClosedError(e)) throw e;
-    console.warn("哔哩哔哩视频上传未完成，跳过后续步骤:", e?.message || e);
+    return replyPublishFailure({
+      page, data, window, event,
+      message: `哔哩哔哩视频上传未完成：${e?.message || e}`,
+    });
   }
 
   try {

@@ -11,6 +11,18 @@ const DEFAULT_ORPHAN_MAX_AGE_MS = (4 * 60 + 10) * 60 * 1000;
 // 同日重发复用 id 时的防误覆盖窗口（新任务 lastPublishAt 晚于旧条目 startedAt + 15s）
 const RETRY_GRACE_MS = 15 * 1000;
 
+// 排队、准备开窗和重试间隔都可能没有窗口。用任务对象区分复用同一记录的重发。
+const pendingTasks = new Set();
+
+function trackPublishTask(task) {
+  if (task?.recordId) pendingTasks.add(task);
+  return () => pendingTasks.delete(task);
+}
+
+function pendingPublishRecordIds() {
+  return new Set(Array.from(pendingTasks, task => String(task.recordId)));
+}
+
 function isPidAlive(pid) {
   const num = Number(pid);
   if (!Number.isInteger(num) || num <= 0) return false;
@@ -114,6 +126,7 @@ function reconcileDeadEntriesToPushData({
 
   const aliveRecordIds = new Set(
     [
+      ...pendingPublishRecordIds(),
       ...(Array.isArray(aliveEntries)
         ? aliveEntries.map((e) => e && e.recordId)
         : []),
@@ -199,7 +212,7 @@ function reconcileStalePushData({
   userDataDir = "",
   documentsDir = "",
   pushDataDir = "",
-  activeLocalRecordIds = [],
+  activeLocalRecordIds = pendingPublishRecordIds(),
   nowMs = Date.now(),
   maxAgeMs = DEFAULT_ORPHAN_MAX_AGE_MS,
 } = {}) {
@@ -306,6 +319,8 @@ function reconcileStalePushData({
 }
 
 module.exports = {
+  trackPublishTask,
+  pendingPublishRecordIds,
   DEFAULT_ORPHAN_MAX_AGE_MS,
   writeJsonAtomic,
   isPidAlive,

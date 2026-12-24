@@ -6,12 +6,13 @@ export const TT_STATEMENTS = [
 ];
 
 export function wordTitle(path) {
-  return String(path || "").split(/[\\/]/).pop().replace(/\.docx$/i, "").trim();
+  return String(path || "").split(/[\\/]/).pop().replace(/\.docx?$/i, "").trim();
 }
 
 export function newWordSettings() {
   return {
-    covers: ["", "", ""], coverMode: "single", noTtCover: false,
+    covers: ["", "", ""], coverMode: "single",
+    ttCovers: ["", "", ""], ttCoverMode: "auto",
     statements: [], first: false, syncMicro: false, podcast: true, bjhAi: false,
   };
 }
@@ -19,8 +20,10 @@ export function newWordSettings() {
 // 历史记录和定时任务只存本平台用到的字段。封面按用户选择的顺序传递。
 export function platformOptions(pt, settings) {
   const tt = pt === "头条";
-  const mode = tt && settings.noTtCover ? "none" : settings.coverMode;
-  const covers = settings.covers.slice(0, mode === "none" ? 0 : mode === "triple" ? 3 : 1);
+  // 两个平台共用一次 Word 导入，但各自使用独立的封面设置。
+  const mode = tt ? (settings.ttCoverMode || "auto") : settings.coverMode;
+  const selectedCovers = tt ? settings.ttCovers : settings.covers;
+  const covers = mode === "auto" ? [] : selectedCovers.slice(0, mode === "triple" ? 3 : 1);
   return {
     coverMode: mode, covers,
     ...(tt ? { statements: [...settings.statements], first: settings.first, syncMicro: settings.syncMicro }
@@ -33,7 +36,11 @@ export function validateWordTarget(pt, title, options) {
   if (pt === "头条") {
     const length = countArticleTitleLength(title);
     if (length < 2 || length > 30) throw new Error("头条号标题须为 2～30 字，请修改发布页标题");
-    if ((options.statements || []).some(item => !TT_STATEMENTS.includes(item))) {
+    const statements = options.statements ?? [];
+    if (!Array.isArray(statements) || statements.length > 1) {
+      throw new Error("头条作品声明最多选择一项，请重新选择或不声明");
+    }
+    if (statements.some(item => !TT_STATEMENTS.includes(item))) {
       throw new Error("不支持的头条作品声明");
     }
   }

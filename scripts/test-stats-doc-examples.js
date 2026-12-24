@@ -12,9 +12,9 @@ for (const file of ["README.md", "docs/cli.md"]) {
   assert.ok(section, `${file}: 缺少数据统计示例`);
   const commands = section.split("\n").filter((line) => /^matrixmedia cli stats(?:-sync|-work)?\s/.test(line)).slice(0, 3);
   assert.deepEqual(commands.map((line) => line.split(" ")[2]), ["stats-sync", "stats", "stats-work"]);
-  const accounts = commands.map((line) => line.match(/-p (\S+) --phone (\S+)/)?.slice(1));
+  const accounts = commands.map((line) => line.match(/-p (\S+) --account-id (\S+)/)?.slice(1));
   assert.ok(accounts.every((account) => account && account[0] === accounts[0][0] && account[1] === accounts[0][1]),
-    `${file}: 数据统计示例使用了不同平台或分组`);
+    `${file}: 数据统计示例使用了不同平台或账号 ID`);
   assert.match(commands[2], /--title "刚采集的视频完整标题"/);
 }
 

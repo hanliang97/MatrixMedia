@@ -112,6 +112,54 @@ async function main() {
 
   assert.deepStrictEqual(started, ["active", "after-cancel"]);
 
+  const order = [];
+  const completed = [];
+  const handlers = new Map();
+  const failures = [];
+  const parallel = createPuppeteerTaskRuntime({
+    runTask(task, done) {
+      const id = task.data.taskId;
+      order.push(id);
+      handlers.set(id, done);
+      task.setCancelHandler(done);
+      if (id === "throw") throw new Error("启动失败");
+      if (id === "reject") return Promise.reject(new Error("异步失败"));
+    },
+  });
+  const add = (taskId, textType = "local") => parallel.enqueueTask({
+    taskId, textType, pt: "头条", partition: "persist:" + taskId + "头条",
+  }, { reply: (_, payload) => failures.push(payload.taskId) }, () => completed.push(taskId));
+  add("v1");
+  add("v2");
+  add("a1", "article");
+  add("a2", "article");
+  assert.deepStrictEqual(order, ["v1", "a1"]);
+  assert.equal(parallel.getQueueSize(), 2);
+  assert.ok(parallel.hasTaskForPartition("persist:a1头条"));
+  assert.ok(parallel.hasTaskForPartition("persist:a2头条"));
+  handlers.get("v1")();
+  handlers.get("v1")();
+  assert.deepStrictEqual(order, ["v1", "a1", "v2"]);
+  assert.equal(parallel.cancelPuppeteerTaskById("a1").scope, "active");
+  assert.deepStrictEqual(order, ["v1", "a1", "v2", "a2"]);
+  add("a3", "article");
+  assert.equal(parallel.cancelPuppeteerTaskById("a3").scope, "queued");
+  add("v3");
+  add("a4", "article");
+  assert.deepStrictEqual(parallel.cancelPuppeteerTasks(), { active: 2, queued: 2, total: 4 });
+  assert.equal(parallel.isBusy(), false);
+  assert.equal(parallel.getQueueSize(), 0);
+  assert.deepStrictEqual(completed.sort(), ["a1", "a2", "a3", "a4", "v1", "v2", "v3"]);
+  assert.deepStrictEqual(failures, ["a3", "v3", "a4"]);
+  add("throw");
+  add("reject");
+  add("healthy");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepStrictEqual(failures.slice(-2), ["throw", "reject"]);
+  assert.equal(order.at(-1), "healthy");
+  handlers.get("healthy")();
+  assert.equal(parallel.isBusy(), false);
+
   console.log("test-puppeteer-cancel passed");
 }
 

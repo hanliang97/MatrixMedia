@@ -119,7 +119,7 @@ export default {
     return {
       width: 720,
       padL: 56,
-      padR: 16,
+      padR: 28,
       padT: 16,
       padB: 32,
       hoverIndex: -1,
@@ -155,14 +155,12 @@ export default {
     visibleXLabels() {
       const n = this.labels.length;
       if (!n) return [];
-      const step = Math.max(1, Math.ceil(n / MAX_X_LABELS));
-      const out = [];
-      for (let i = 0; i < n; i += step) {
-        out.push({ index: i, text: this.labels[i] });
-      }
-      const last = n - 1;
-      if (last % step !== 0) out.push({ index: last, text: this.labels[last] });
-      return out;
+      // 两端均保留刻度，避免最后两个日期挤在一起。
+      const count = Math.min(n, MAX_X_LABELS, Math.max(2, Math.floor(this.innerW / 60) + 1));
+      return Array.from({ length: count }, (_, i) => {
+        const index = Math.round(i * (n - 1) / Math.max(1, count - 1));
+        return { index, text: this.labels[index] };
+      });
     },
     tooltipStyle() {
       const x = this.xPos(this.hoverIndex);
@@ -257,8 +255,6 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .stats-line-chart {
   width: 100%;
 }
@@ -275,7 +271,7 @@ export default {
   display: inline-flex;
   align-items: center;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-2);
   cursor: pointer;
 
   &.off {
@@ -299,19 +295,19 @@ export default {
 }
 
 ::v-deep .grid-line {
-  stroke: #ebeef5;
+  stroke: var(--line);
   stroke-width: 1;
 }
 
 ::v-deep .hover-line {
-  stroke: #c0c4cc;
+  stroke: var(--text-2);
   stroke-width: 1;
   stroke-dasharray: 4 3;
 }
 
 ::v-deep .axis-text {
   font-size: 11px;
-  fill: #909399;
+  fill: var(--text-2);
 }
 
 .chart-tooltip {
@@ -319,10 +315,10 @@ export default {
   top: 24px;
   min-width: 150px;
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.98);
-  border: 1px solid #ebeef5;
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-pop);
   font-size: 12px;
   pointer-events: none;
   z-index: 10;
@@ -330,7 +326,7 @@ export default {
 
 .tip-title {
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
   margin-bottom: 6px;
 }
 
@@ -338,7 +334,7 @@ export default {
   display: flex;
   align-items: center;
   line-height: 20px;
-  color: #606266;
+  color: var(--text-2);
 }
 
 .tip-name {
@@ -347,7 +343,7 @@ export default {
 
 .tip-value {
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
   margin-left: 12px;
   font-variant-numeric: tabular-nums;
 }

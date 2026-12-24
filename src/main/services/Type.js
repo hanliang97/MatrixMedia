@@ -1,4 +1,4 @@
-import { dy, bjh, bjhArticle, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
+import { dy, bjh, bjhArticle, zhihuArticle, gzhArticle, blbl, sph, tt, ks, xhs, juejin, fqsp } from "./upLoad";
 import zt from "./zt";
 
 
@@ -13,6 +13,8 @@ export default {
   快手: ks,
   小红书: xhs,
   掘金: juejin,
+  知乎文章: zhihuArticle,
+  公众号文章: gzhArticle,
   番茄视频: fqsp,
   // 获取发布状态
   抖音状态: zt.dy,

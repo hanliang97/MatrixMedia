@@ -2,12 +2,14 @@
 /**
  * 本地 OpenAI 兼容模拟服务，用于不花钱自测「AI 设置 / AI 生成」：
  *   node scripts/ai-mock-server.js            # 默认端口 18080
- * 设置页填：接口地址 http://127.0.0.1:18080/v1，模型 mock-model，API Key sk-mock-123456
+ * 设置页填：接口地址 http://127.0.0.1:18080/v1，API Key sk-mock-123456，
+ * 点「获取模型」会列出 mock-model / mock-model-2。
  * 其他 Key 会返回 401，便于验证错误提示。
  */
 const http = require("http");
 
 const VALID_KEY = "sk-mock-123456";
+const MODELS = ["mock-model", "mock-model-2"];
 
 function reply(prompt) {
   if (/JSON 字符串数组/.test(prompt)) return '```json\n["周末去哪儿","户外徒步","治愈系风景","城市周边游","vlog日常"]\n```';
@@ -17,7 +19,7 @@ function reply(prompt) {
   return "标题：《周末爬山⛰️看到了最美的日落》";
 }
 
-function createMockServer({ validKey = VALID_KEY, delayMs = 300 } = {}) {
+function createMockServer({ validKey = VALID_KEY, delayMs = 300, enableModels = true } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -27,6 +29,15 @@ function createMockServer({ validKey = VALID_KEY, delayMs = 300 } = {}) {
         res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify(data));
       };
+      // GET /v1/models：enableModels=false 时返回 404，用来验证「拉不到模型就退回手填」
+      if (req.method === "GET" && req.url === "/v1/models") {
+        if (!server.enableModels) return send(404, { error: { message: "Not found" } });
+        const auth = String(req.headers.authorization || "");
+        if (auth !== `Bearer ${validKey}`) {
+          return send(401, { error: { message: `Incorrect API key provided: ${auth.replace(/^Bearer /, "")}` } });
+        }
+        return send(200, { object: "list", data: MODELS.map((id) => ({ id, object: "model", owned_by: "mock" })) });
+      }
       if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
         return send(404, { error: { message: "Not found" } });
       }
@@ -48,14 +59,15 @@ function createMockServer({ validKey = VALID_KEY, delayMs = 300 } = {}) {
   });
   server.requests = requests;
   server.delayMs = delayMs;
+  server.enableModels = enableModels;
   return server;
 }
 
-module.exports = { createMockServer, VALID_KEY };
+module.exports = { createMockServer, VALID_KEY, MODELS };
 
 if (require.main === module) {
   const port = Number(process.argv[2] || process.env.PORT || 18080);
   createMockServer({ delayMs: 1200 }).listen(port, "127.0.0.1", () => {
-    console.log(`AI mock server: http://127.0.0.1:${port}/v1  key=${VALID_KEY}  model=任意`);
+    console.log(`AI mock server: http://127.0.0.1:${port}/v1  key=${VALID_KEY}  models=${MODELS.join(",")}`);
   });
 }

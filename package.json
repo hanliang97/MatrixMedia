@@ -1,6 +1,6 @@
 {
   "name": "matrix-video",
-  "version": "0.16.1",
+  "version": "0.16.4",
   "author": "lhl",
   "description": "自媒体免费开源矩阵工具",
   "license": "GPL-2.0-only",
@@ -185,6 +185,7 @@
     "@types/node": "^18.14.5",
     "@vue/babel-helper-vue-jsx-merge-props": "^1.4.0",
     "@vue/babel-preset-jsx": "^1.4.0",
+    "@xmldom/xmldom": "^0.8.8",
     "adm-zip": "^0.5.10",
     "autoprefixer": "^10.4.14",
     "babel-loader": "^9.1.2",

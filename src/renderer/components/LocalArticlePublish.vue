@@ -9,10 +9,14 @@
       width="800px"
       @close="handleMetaClose"
     >
+      <el-alert v-if="fileIssue" class="file-issue" type="warning" :title="fileIssue"
+        @close="fileIssue = ''" />
       <el-form label-width="96px" class="meta-form">
         <el-form-item label="文章类型">
           <el-radio-group v-model="articlePlatform" @change="onArticlePlatformChange">
             <el-radio-button label="Word">头条号 / 百家号 · Word</el-radio-button>
+            <el-radio-button label="公众号">公众号 Word 导入</el-radio-button>
+            <el-radio-button label="知乎">知乎 Word 导入</el-radio-button>
             <el-radio-button label="掘金">掘金 Markdown</el-radio-button>
           </el-radio-group>
         </el-form-item>
@@ -21,7 +25,19 @@
           <span class="file-name">{{ articleFileName }}</span>
           <p class="form-tip">正文和插图从 .docx 导入。更换文档会用新文件名重填标题。头条号限 15 MB。</p>
         </el-form-item>
-        <el-form-item label="文章标题" required>
+        <el-form-item v-if="isGzh" label="Word 文档" required>
+          <el-button size="small" @click="selectArticleFile">{{ articleFilePath ? '更换文档' : '选择 Word 文档' }}</el-button>
+          <span class="file-name">{{ articleFileName }}</span>
+          <p class="form-tip">支持 .doc 和 .docx，最大 15 MB。更换文档会按文件名重填标题，并清除旧封面和摘要。</p>
+        </el-form-item>
+        <el-form-item v-if="isZhihu" label="Word 文档" required>
+          <el-button size="mini" @click="selectArticleFile">选择 .docx 文档</el-button>
+          <span v-if="articleFilePath" class="file-name">{{ articleFileName }}</span>
+          <el-button v-if="articleFilePath" type="text" size="mini" @click="clearZhihuFile">清除</el-button>
+          <p class="form-tip">最大 30 MB。自动识别文首标题，原始文档保持不变。</p>
+        </el-form-item>
+        <el-form-item v-if="!isZhihu" label="文章标题" required
+          :error="isGzh && gzhLength > gzhTitleLimit ? '公众号标题最多 64 字' : ''">
           <div class="ai-field-row">
             <el-input v-model="form.title" placeholder="请输入文章标题" />
             <ai-generate-button
@@ -31,9 +47,19 @@
               @generated="onAiTitle"
             />
           </div>
+          <p v-if="isGzh" class="form-tip digest-tip">
+            <span>标题和摘要中，英文、数字按半字计，合计后向上取整。</span>
+            <span>{{ gzhLength }} / {{ gzhTitleLimit }}</span>
+          </p>
           <p v-if="isWord" class="form-tip">当前 {{ titleLength }} 字（英文和数字按 0.5 字计）· 头条号 2～30 字，百家号 2～64 字。两个平台均使用此标题。</p>
         </el-form-item>
-        <el-form-item v-if="!isWord" label="正文">
+        <el-form-item v-if="isZhihu" label="文章标题" required>
+          <el-input v-model="form.title" placeholder="选择文档后自动识别，也可手动填写" />
+          <p v-if="articleFilePath && zhihuSourceTitle" class="form-tip">将从正文移除「{{ zhihuSourceTitle }}」</p>
+          <p v-else-if="articleFilePath" class="form-tip">未识别到 Word 标题，暂用文件名作为标题建议；正文完整保留。</p>
+          <p v-if="articleFilePath" class="form-tip">（{{ Array.from(form.title).length }}/100）</p>
+        </el-form-item>
+        <el-form-item v-if="!wordOnly" label="正文">
           <div class="ai-field-row">
             <el-input
               ref="contentInput"
@@ -57,23 +83,41 @@
         </el-form-item>
         <template v-if="isWord">
           <el-form-item label="文章封面">
+            <div class="cover-platform-note">头条号封面：</div>
+            <el-radio-group v-model="word.ttCoverMode">
+              <el-radio label="auto">自动使用 Word 正文图片</el-radio>
+              <el-radio label="single">手动单图</el-radio>
+              <el-radio label="triple">手动三图</el-radio>
+            </el-radio-group>
+            <template v-if="word.ttCoverMode !== 'auto'">
+              <div v-for="i in (word.ttCoverMode === 'triple' ? 3 : 1)" :key="'tt-' + i" class="cover-row">
+                <el-button size="mini" @click="chooseWordCover(i - 1, '头条')">选择头条封面{{ i }}</el-button>
+                <span class="file-name">{{ fileBaseName(word.ttCovers[i-1]) }}</span>
+                <el-button v-if="word.ttCovers[i-1]" type="text" @click="$set(word.ttCovers, i-1, '')">移除</el-button>
+              </div>
+            </template>
+            <p class="form-tip">自动模式交由头条按 Word 正文图片处理（正文无图时也不要求手选）；手动模式使用这里选择的封面。</p>
+            <div class="cover-platform-note">百家号封面（仅百家号）：</div>
             <el-radio-group v-model="word.coverMode">
               <el-radio label="single">单图</el-radio>
               <el-radio label="triple">三图</el-radio>
             </el-radio-group>
-            <el-checkbox v-model="word.noTtCover" class="no-cover">无封面 <small>仅头条号</small></el-checkbox>
             <div v-for="i in (word.coverMode === 'triple' ? 3 : 1)" :key="i" class="cover-row">
-              <el-button size="mini" @click="chooseWordCover(i - 1)">选择封面{{ i }}</el-button>
-              <span class="file-name" :title="word.covers[i-1]">{{ fileBaseName(word.covers[i-1]) }}</span>
+              <el-button size="mini" @click="chooseWordCover(i - 1)">选择百家号封面{{ i }}</el-button>
+              <span class="file-name">{{ fileBaseName(word.covers[i-1]) }}</span>
               <el-button v-if="word.covers[i-1]" type="text" @click="$set(word.covers, i-1, '')">移除</el-button>
             </div>
-            <p class="form-tip">{{ word.noTtCover ? '只发头条号可留空。选择百家号时，以上封面仅用于百家号。' : '两个平台按相同顺序使用封面，建议 JPG / PNG。' }}</p>
+            <p class="form-tip">百家号按这里选择的封面发布；两平台可以使用不同图片。</p>
           </el-form-item>
           <el-form-item label="作品声明">
-            <el-checkbox-group v-model="word.statements" class="statements">
-              <el-checkbox v-for="item in statements" :key="item" :label="item" />
-            </el-checkbox-group>
-            <p class="form-tip">仅头条号生效，引用 AI 和百家号的 AI 声明分别设置。</p>
+            <el-radio-group v-model="ttStatement" class="statements">
+              <el-radio label="">不声明</el-radio>
+              <el-radio v-for="item in statements" :key="item" :label="item">{{ item }}</el-radio>
+            </el-radio-group>
+            <p v-if="word.statements.length > 1" class="statement-warning" role="alert">
+              原记录包含多项声明（{{ word.statements.join("、") }}），请为头条号重新选择一项或选「不声明」。
+            </p>
+            <p class="form-tip">头条号作品声明仅可单选，引用 AI 和百家号的 AI 声明分别设置。</p>
           </el-form-item>
           <el-form-item label="头条号设置">
             <el-checkbox v-model="word.syncMicro">同时发布微头条</el-checkbox>
@@ -87,14 +131,33 @@
           </el-form-item>
         </template>
         <template v-else>
-          <el-form-item label="文章文件">
+          <el-form-item v-if="!wordOnly" label="文章文件">
             <el-button size="mini" @click="selectArticleFile">选择 .md/.txt 文件</el-button>
             <span class="file-name">{{ articleFileName }}</span>
             <el-button v-if="articleFilePath" type="text" @click="articleFilePath = ''">清除</el-button>
           </el-form-item>
-          <el-form-item label="封面图片">
+          <el-form-item v-if="!wordOnly" label="封面图片">
             <el-button size="mini" @click="selectCoverImage">选择封面图片</el-button>
             <span class="file-name">{{ coverFileName }}</span>
+          </el-form-item>
+          <el-form-item v-if="isZhihu || isGzh" label="封面图片" :required="isGzh">
+            <el-button size="mini" @click="selectCoverImage">选择封面图片</el-button>
+            <span v-if="coverPath" class="file-name">{{ coverFileName }}</span>
+            <el-button v-if="coverPath" type="text" size="mini" @click="coverPath = ''">清除</el-button>
+            <p v-if="isGzh" class="form-tip">存草稿和发布都需要一张 JPG、JPEG 或 PNG 图片，将使用公众号默认裁剪。</p>
+            <p v-else class="form-tip">选填，支持 JPG、JPEG、PNG。</p>
+          </el-form-item>
+          <el-form-item v-if="isGzh" label="创作来源" required>
+            <el-select v-model="gzhStatement" class="article-statement" placeholder="请选择创作来源">
+              <el-option v-for="item in gzhStatements" :key="item" :label="item" :value="item" />
+            </el-select>
+            <p v-if="needsGzhSourceDetails" class="form-tip">请在微信窗口内补充来源、事件时间和地点，点击“确认”后将继续操作。</p>
+            <p v-else class="form-tip">请按实际情况选择，存草稿和发表时都会填写。</p>
+          </el-form-item>
+          <el-form-item v-if="isZhihu" label="创作声明">
+            <el-select v-model="zhihuStatement" class="article-statement" placeholder="请选择创作声明">
+              <el-option v-for="item in zhihuStatements" :key="item" :label="item" :value="item" />
+            </el-select>
           </el-form-item>
         </template>
         <el-form-item v-if="articlePlatform === '掘金'" label="分类">
@@ -120,20 +183,29 @@
             />
           </div>
         </el-form-item>
-        <el-form-item v-if="articlePlatform === '掘金'" label="摘要">
+        <el-form-item v-if="isGzh || articlePlatform === '掘金'" label="摘要"
+          :error="isGzh && gzhSummaryLength > gzhSummaryLimit ? '公众号摘要最多 120 字' : ''">
           <el-input
             v-model="form.summary"
             type="textarea"
             :rows="3"
-            placeholder="选填"
+            :placeholder="isGzh ? '选填，留空时微信会自动截取正文开头' : '选填'"
           />
+          <p v-if="isGzh" class="form-tip digest-tip">
+            <span>摘要会显示在文章分享卡片上。</span>
+            <span>{{ gzhSummaryLength }} / {{ gzhSummaryLimit }}</span>
+          </p>
         </el-form-item>
-        <el-form-item label="发布方式">
+        <el-form-item v-if="!isZhihu" label="发布方式">
           <el-radio-group v-model="delivery">
             <el-radio label="publish">立即发布</el-radio>
-            <el-radio v-if="isWord" label="draft">存草稿</el-radio>
-            <el-radio label="schedule">定时发布</el-radio>
+            <el-radio v-if="isWord || isGzh" label="draft">存草稿</el-radio>
+            <el-radio v-if="!isGzh" label="schedule">定时发布</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="isGzh && delivery === 'publish'" label="群发通知">
+          <el-switch v-model="gzhMassNotify" active-text="开启" inactive-text="关闭" />
+          <p class="form-tip">开启后通知关注者。账号的通知次数用完时，只发表文章，不群发。</p>
         </el-form-item>
         <el-form-item v-if="scheduledPublish" label="发布时间">
           <el-date-picker
@@ -163,15 +235,28 @@
       width="800px"
       @close="handlePlatformClose"
     >
+      <div v-if="needsGzhHint" class="gzh-hint" @keydown.esc.stop="gzhHintCollapsed = true">
+        <button type="button" class="gzh-hint-toggle" :aria-expanded="String(!gzhHintCollapsed)"
+          @click="gzhHintCollapsed = !gzhHintCollapsed">
+          <i class="el-icon-warning" aria-hidden="true"></i> 扫码提醒
+        </button>
+        <aside v-if="!gzhHintCollapsed" class="gzh-hint-card" role="alert">
+          <button type="button" class="gzh-hint-close el-icon-close" aria-label="关闭扫码提醒"
+            @click="gzhHintCollapsed = true"></button>
+          <strong>{{ gzhHint.title }}</strong>
+          <p class="gzh-hint-path">{{ gzhHint.path }}</p>
+          <p class="gzh-hint-note">{{ gzhHint.note }}</p>
+        </aside>
+      </div>
       <el-form class="article-form">
-        <el-form-item label="是否显示自动化发布过程">
+        <el-form-item v-if="!requireGzhWindow" label="是否显示自动化发布过程">
           <el-switch
             v-model="thisShow"
             active-text="显示"
             inactive-text="不显示"
           />
         </el-form-item>
-        <el-form-item v-if="thisShow" label="发布完是否关闭窗口">
+        <el-form-item v-if="thisShow || requireGzhWindow" label="发布完是否关闭窗口">
           <el-switch
             v-model="closeWindow"
             active-text="关闭"
@@ -180,12 +265,12 @@
         </el-form-item>
       </el-form>
 
-      <el-divider content-position="left">{{ isWord ? "头条号 / 百家号" : "掘金" }}账号选择</el-divider>
+      <el-divider content-position="left">{{ isWord ? "头条号 / 百家号" : articlePlatform }}账号选择</el-divider>
 
       <el-tree
         v-if="treeData.length > 0"
         ref="tree"
-        :data="treeData"
+        :data="accountTreeData"
         node-key="id"
         @check="rememberTargets"
         show-checkbox
@@ -214,19 +299,28 @@
               >
               <span v-else @click="reLogin(data)">❌重新登录</span>
             </span>
+            <span v-if="data.coverRequired" class="cover-required-hint">请选择百家号封面图片</span>
           </template>
         </span>
       </el-tree>
       <el-empty
         v-if="treeData.length === 0"
-        :description="isWord ? '请先添加头条号或百家号账号' : '请先添加掘金账号'"
+        :description="isWord ? '请先添加头条号或百家号账号' : '请先添加' + articlePlatform + '账号'"
       />
 
       <div slot="footer" class="dialog-footer">
-        <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
+        <el-alert v-if="wordOnly && !isGzh && !saveAsDraft && !scheduledPublish" type="warning" :closable="false"
+          :title="articlePlatform + '文章将公开发布，账号的默认发布到草稿设置仅适用于视频。'" />
+        <p v-if="republishContext && articleFileName && (wordOnly || !form.content.trim())" class="summary">当前文档　{{ articleFileName }}</p>
+        <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ isZhihu ? '立即公开发布' : scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
+        <p v-if="isZhihu" class="summary">创作声明：{{ zhihuStatement }}</p>
+        <p v-if="isGzh" class="summary">
+          创作来源：{{ gzhStatement }}
+          <span v-if="!saveAsDraft"> · 群发通知：{{ gzhMassNotify ? "开启，次数用完时跳过通知" : "关闭" }}</span>
+        </p>
         <el-button :disabled="submitting" @click="goBack">上一步</el-button>
         <el-button :disabled="submitting" @click="platformVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleBatchPublish">{{ scheduledPublish ? '创建定时任务' : saveAsDraft ? '确认存草稿' : '确认公开发布' }}</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="isGzh && !saveAsDraft && gzhPublished === null" @click="handleBatchPublish">{{ isZhihu ? '确认公开发布' : scheduledPublish ? '创建定时任务' : saveAsDraft ? '确认存草稿' : '确认公开发布' }}</el-button>
       </div>
 
       <!-- 旧的 <webview> 登录弹窗已迁移到主进程的独立 BrowserWindow，
@@ -239,9 +333,10 @@
 import { ipcRenderer } from "electron";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
+import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
-import { buildArticleRepublishState } from "@/utils/articleRepublish";
+import { articleAssetPath, buildArticleRepublishState } from "@/utils/articleRepublish";
 import AiGenerateButton from "@/components/ai/AiGenerateButton.vue";
 import {
   accountDisplayLabel,
@@ -264,7 +359,15 @@ import {
   isSupportedArticlePlatform,
   normalizeArticleMetadata,
   resolveArticleUploadUrl,
+  gzhArticleError,
+  gzhTextLength,
+  GZH_TITLE_MAX_LEN,
+  GZH_SUMMARY_MAX_LEN,
+  zhihuTitleError,
 } from "../../shared/articleContent.js";
+import { ZHIHU_DEFAULT_STATEMENT, ZHIHU_STATEMENTS, zhihuStatementError } from "../../shared/zhihuStatement.js";
+import { GZH_DEFAULT_STATEMENT, GZH_MEDIA_STATEMENT, GZH_STATEMENTS } from "../../shared/gzhStatement.js";
+import { GZH_HINT_TITLE, GZH_HINT_PATH, GZH_HINT_NOTE } from "../../shared/gzhPublishHint.js";
 
 import { TT_STATEMENTS, wordTitle, newWordSettings, platformOptions, validateWordBatch } from "../../shared/wordArticle.js";
 
@@ -297,7 +400,18 @@ export default {
       metaVisible: false,
       platformVisible: false,
       articleFilePath: "",
+      fileIssue: "",
+      zhihuSourceTitle: null,
+      zhihuStatement: ZHIHU_DEFAULT_STATEMENT,
+      zhihuStatements: ZHIHU_STATEMENTS,
+      gzhStatement: GZH_DEFAULT_STATEMENT,
+      gzhStatements: GZH_STATEMENTS,
+      gzhMassNotify: false,
+      gzhHint: { title: GZH_HINT_TITLE, path: GZH_HINT_PATH, note: GZH_HINT_NOTE },
+      gzhHintCollapsed: false,
+      gzhPublished: null,
       articlePlatform: "Word",
+      editorPlatform: "Word",
       editorCache: {},
       word: newWordSettings(),
       statements: TT_STATEMENTS,
@@ -323,12 +437,39 @@ export default {
       defaultProps: {
         children: "children",
         label: "title",
+        disabled: "disabled",
       },
     };
   },
   computed: {
     isWord() { return this.articlePlatform === "Word"; },
+    isZhihu() { return this.articlePlatform === "知乎"; },
+    isGzh() { return this.articlePlatform === "公众号"; },
+    needsGzhSourceDetails() { return this.isGzh && this.gzhStatement === GZH_MEDIA_STATEMENT; },
+    requireGzhWindow() { return this.isGzh && (!this.saveAsDraft || this.needsGzhSourceDetails); },
+    needsGzhHint() {
+      if (!this.platformVisible || !this.isGzh || this.delivery !== "publish" ||
+          this.submitting || !this.gzhPublished) return false;
+      const selected = new Set(this.checkedKeys);
+      return this.accountTreeData.some(group => group.children.some(account =>
+        selected.has(account.id) && !this.gzhPublished.has(buildAccountPartitionOf(account, account.pt))));
+    },
+    gzhLength() { return gzhTextLength(this.form.title); },
+    gzhTitleLimit() { return GZH_TITLE_MAX_LEN; },
+    gzhSummaryLength() { return gzhTextLength(this.form.summary); },
+    gzhSummaryLimit() { return GZH_SUMMARY_MAX_LEN; },
+    wordOnly() { return this.isWord || this.isZhihu || this.isGzh; },
     titleLength() { return countArticleTitleLength(this.form.title); },
+    // 历史记录和发布参数继续使用数组。旧版多选记录必须由用户重新确认。
+    ttStatement: {
+      get() {
+        const items = this.word.statements;
+        return items.length > 1 ? null : items[0] || "";
+      },
+      set(value) {
+        this.word.statements = value ? [value] : [];
+      },
+    },
     saveAsDraft() { return this.delivery === "draft"; },
     scheduledPublish() { return this.delivery === "schedule"; },
     articleFileName() {
@@ -336,6 +477,34 @@ export default {
     },
     coverFileName() {
       return fileBaseName(this.coverPath);
+    },
+    bjhCoverCount() {
+      return this.word.coverMode === "triple" ? 3 : 1;
+    },
+    hasCompleteBjhCover() {
+      const covers = this.word.covers.slice(0, this.bjhCoverCount).map(path => String(path || "").trim());
+      return covers.every(Boolean) && new Set(covers).size === this.bjhCoverCount;
+    },
+    accountTreeData() {
+      return (this.treeData || []).map(group => ({
+        ...group,
+        children: (group.children || []).map(account => {
+          const coverRequired = this.isWord && account.pt === "百家号" && !this.hasCompleteBjhCover;
+          return { ...account, disabled: coverRequired, coverRequired };
+        }),
+      }));
+    },
+  },
+  watch: {
+    async platformVisible(visible) {
+      this.gzhHintCollapsed = false;
+      this.gzhPublished = null;
+      if (!visible || !this.isGzh || this.delivery !== "publish") return;
+      const partitions = await ipcRenderer.invoke("article:gzhPublishedPartitions").catch(() => []);
+      this.gzhPublished = new Set(Array.isArray(partitions) ? partitions : []);
+    },
+    needsGzhHint(needed) {
+      if (!needed) this.gzhHintCollapsed = false;
     },
   },
   mounted() {
@@ -363,9 +532,18 @@ export default {
       this.metaVisible = true;
       this.platformVisible = false;
     },
-    async chooseWordCover(index) {
+    async chooseWordCover(index, pt = "百家号") {
       const path = await ipcRenderer.invoke("dialog:openImageFile");
-      if (path) this.$set(this.word.covers, index, path);
+      if (!path) return;
+      if (pt === "百家号") {
+        const inspection = await ipcRenderer.invoke("bjh:inspect-cover-image", path);
+        if (!inspection || !inspection.ok) {
+          this.$message.warning((inspection && inspection.error) || "无法检查百家号封面图片尺寸");
+          return;
+        }
+      }
+      this.$set(pt === "头条" ? this.word.ttCovers : this.word.covers, index, articleAssetPath(path));
+      this.fileIssue = "";
     },
     accountDisplayLabel,
     /** AI 生成素材：文章文件名 + 已填的标题 / 正文 / 摘要 / 标签 */
@@ -403,20 +581,37 @@ export default {
       this.metaVisible = true;
     },
 
-    openRepublish(payload = {}) {
+    async openRepublish(payload = {}) {
       const sample = payload.sample || {};
       const state = buildArticleRepublishState(sample);
       this.resetState();
-      this.articlePlatform = isSupportedArticlePlatform(sample.pt) && sample.pt !== "掘金" ? "Word" : "掘金";
+      this.articlePlatform = ["知乎", "公众号"].includes(sample.pt) ? sample.pt : isSupportedArticlePlatform(sample.pt) && sample.pt !== "掘金" ? "Word" : "掘金";
+      this.editorPlatform = this.articlePlatform;
       const records = Array.isArray(payload.records) ? payload.records : [];
       const options = records.map(r => r.articleOptions).filter(Boolean);
-      const shared = options.find(o => o.covers && o.covers.length) || sample.articleOptions;
+      const optionFor = pt => {
+        const record = records.find(r => r.pt === pt && r.articleOptions);
+        if (record) return record.articleOptions;
+        return sample.pt === pt ? sample.articleOptions : null;
+      };
+      const ttOptions = optionFor("头条");
+      const bjhOptions = optionFor("百家号");
+      const coverPaths = paths => [...paths, "", "", ""].slice(0, 3)
+        .map(file => articleAssetPath(file, state.articleFilePath));
       this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
-        noTtCover: options.some(o => o.coverMode === "none") || sample.articleOptions?.coverMode === "none",
-        coverMode: shared?.coverMode === "triple" ? "triple" : "single",
-        covers: [...(shared?.covers || [state.coverPath]), "", "", ""].slice(0, 3),
+        statements: [...(ttOptions?.statements || [])],
+        ttCoverMode: ["single", "triple"].includes(ttOptions?.coverMode) ? ttOptions.coverMode : "auto",
+        ttCovers: coverPaths(ttOptions?.covers || []),
+        coverMode: bjhOptions?.coverMode === "triple" ? "triple" : "single",
+        covers: coverPaths(bjhOptions?.covers?.length ? bjhOptions.covers : [state.coverPath]),
       });
       this.articleFilePath = state.articleFilePath;
+      this.zhihuSourceTitle = this.isZhihu ? sample.sourceTitle || "" : null;
+      if (this.isZhihu) this.zhihuStatement = state.zhihuStatement;
+      if (this.isGzh) {
+        this.gzhStatement = state.gzhStatement;
+        this.gzhMassNotify = state.gzhMassNotify;
+      }
       this.coverPath = state.coverPath;
       this.form = state.form;
       if (this.isWord && !sample.articleOptions && this.form.title === fileBaseName(this.articleFilePath)) {
@@ -425,7 +620,7 @@ export default {
       this.tags = state.tags;
       this.thisShow = false;
       this.closeWindow = true;
-      this.delivery = this.isWord && (sample.publishMode === "draft" || sample.publishToDraft === true) ? "draft" : "publish";
+      this.delivery = (this.isWord || this.isGzh) && (sample.publishMode === "draft" || sample.publishToDraft === true) ? "draft" : "publish";
       this.publishAt = "";
       this.republishContext = {
         records: Array.isArray(payload.records) ? payload.records : [],
@@ -433,8 +628,26 @@ export default {
           ? payload.failedTargets
           : [],
       };
-      this.metaVisible = false;
+      // 沿用各平台的文档选择和校验逻辑。取消或校验失败不能退回旧文档继续发布。
+      if (payload.replaceDocument) {
+        let selected = false;
+        try {
+          selected = await this.selectArticleFile();
+        } finally {
+          if (!selected) this.resetState();
+        }
+        if (!selected) return false;
+      }
       this.loadAccounts();
+      if ((payload.replaceDocument && this.validateArticleMeta()) ||
+          (this.isWord && this.word.statements.length > 1) || (this.isZhihu && zhihuStatementError(this.zhihuStatement)) ||
+          (this.isGzh && !GZH_STATEMENTS.includes(this.gzhStatement))) {
+        this.checkedKeys = this.resolveRepublishCheckedKeys(this.republishContext.failedTargets);
+        this.platformVisible = false;
+        this.metaVisible = true;
+        return true;
+      }
+      this.metaVisible = false;
       this.platformVisible = true;
       this.$nextTick(() => {
         const checkedKeys = this.resolveRepublishCheckedKeys(
@@ -469,32 +682,102 @@ export default {
     },
 
     onArticlePlatformChange() {
-      const previous = this.isWord ? "掘金" : "Word";
-      this.editorCache[previous] = { file: this.articleFilePath, title: this.form.title, content: this.form.content, delivery: this.delivery, publishAt: this.publishAt };
+      this.fileIssue = "";
+      const previous = this.editorPlatform;
+      this.editorCache[previous] = {
+        file: this.articleFilePath, title: this.form.title, content: this.form.content,
+        summary: this.form.summary,
+        delivery: this.delivery, publishAt: this.publishAt, cover: this.coverPath,
+        sourceTitle: this.zhihuSourceTitle,
+      };
       const saved = this.editorCache[this.articlePlatform] || {};
       this.articleFilePath = saved.file || "";
       this.form.title = saved.title || "";
       this.form.content = saved.content || "";
+      this.form.summary = saved.summary || "";
+      this.coverPath = saved.cover || "";
+      this.zhihuSourceTitle = this.isZhihu ? saved.sourceTitle || "" : null;
       this.checkedKeys = [];
       this.republishContext = null;
-      this.delivery = saved.delivery || "publish";
-      this.publishAt = saved.publishAt || "";
+      this.delivery = this.isZhihu ? "publish" : saved.delivery || (this.isGzh ? "draft" : "publish");
+      this.publishAt = this.isZhihu || this.isGzh ? "" : saved.publishAt || "";
+      this.editorPlatform = this.articlePlatform;
+      this.loadAccounts();
+    },
+    clearZhihuFile() {
+      this.articleFilePath = "";
+      this.zhihuSourceTitle = "";
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
+      this.form.title = "";
+      this.coverPath = "";
     },
     async selectArticleFile() {
+      if (this.isGzh) {
+        const doc = await ipcRenderer.invoke("dialog:openGzhFile", "document");
+        if (!doc || !this.isGzh) return false;
+        if (doc.error || !doc.filePath) {
+          this.$message.warning(doc.error || "请选择有效的公众号文档");
+          return false;
+        }
+        if (this.articleFilePath && this.articleFilePath !== doc.filePath) {
+          this.coverPath = "";
+          this.form.summary = "";
+          this.gzhStatement = GZH_DEFAULT_STATEMENT;
+          this.gzhMassNotify = false;
+        }
+        if (this.articleFilePath !== doc.filePath && (this.articleFilePath || !this.form.title.trim())) {
+          this.form.title = wordTitle(doc.filePath);
+        }
+        this.articleFilePath = articleAssetPath(doc.filePath);
+        this.fileIssue = "";
+        return true;
+      }
+      if (this.isZhihu) {
+        const doc = await ipcRenderer.invoke("dialog:openZhihuFile", "document");
+        if (!doc || !this.isZhihu) return false;
+        if (doc.error || !doc.filePath) {
+          this.$message.warning(doc.error || "请选择有效的知乎文档");
+          return false;
+        }
+        if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.clearZhihuFile();
+        const keepTypedTitle = !this.articleFilePath && this.form.title.trim();
+        this.articleFilePath = articleAssetPath(doc.filePath);
+        this.fileIssue = "";
+        this.zhihuSourceTitle = doc.sourceTitle || "";
+        if (!keepTypedTitle) this.form.title = doc.suggestedTitle || doc.title || fileStem(doc.filePath);
+        return true;
+      }
       const path = await ipcRenderer.invoke("dialog:openArticleFile", this.isWord ? "word" : "juejin");
-      if (!path) return;
-      if (this.isWord && !/\.docx$/i.test(path)) return this.$message.warning("请选择 .docx 文档");
-      this.articleFilePath = path;
+      if (!path) return false;
+      if (this.isWord ? !/\.docx$/i.test(path) : !isSupportedArticleFileExt("掘金", path)) {
+        this.$message.warning(this.isWord ? "请选择 .docx 文档" : "请选择 .md 或 .txt 文档");
+        return false;
+      }
+      const selected = articleAssetPath(path);
+      const changed = selected !== this.articleFilePath;
+      this.articleFilePath = selected;
+      this.fileIssue = "";
       if (this.isWord) {
         this.form.content = "";
-        this.form.title = wordTitle(path);
+        if (changed || !this.form.title.trim()) this.form.title = wordTitle(path);
       } else if (!this.form.title.trim()) this.form.title = fileStem(path);
+      return true;
     },
 
     async selectCoverImage() {
+      if (this.isZhihu || this.isGzh) {
+        const platform = this.articlePlatform;
+        const image = await ipcRenderer.invoke(this.isGzh ? "dialog:openGzhFile" : "dialog:openZhihuFile", "cover");
+        if (!image || platform !== this.articlePlatform) return;
+        if (image.error) return this.$message.warning(image.error);
+        this.coverPath = articleAssetPath(image.filePath);
+        this.fileIssue = "";
+        return;
+      }
       const path = await ipcRenderer.invoke("dialog:openImageFile");
       if (path) {
-        this.coverPath = path;
+        this.coverPath = articleAssetPath(path);
+        this.fileIssue = "";
       }
     },
 
@@ -511,7 +794,13 @@ export default {
         textType: "article",
         data: {
           title,
-          content: this.isWord ? "" : this.form.content,
+          ...(this.isZhihu && this.zhihuSourceTitle !== null ? { sourceTitle: this.zhihuSourceTitle } : {}),
+          ...(this.isZhihu ? { zhihuStatement: this.zhihuStatement } : {}),
+          ...(this.isGzh ? {
+            gzhStatement: this.gzhStatement,
+            gzhMassNotify: this.delivery === "publish" && this.gzhMassNotify,
+          } : {}),
+          content: this.wordOnly ? "" : this.form.content,
           articleFilePath: this.articleFilePath,
           coverPath: articleOptions ? articleOptions.covers[0] || "" : this.coverPath,
           articleOptions,
@@ -523,7 +812,20 @@ export default {
     },
 
     validateArticleMeta() {
+      if (this.isGzh) {
+        if (this.scheduledPublish) return "公众号暂不支持定时发布";
+        return gzhArticleError({
+          title: this.form.title, summary: this.form.summary, gzhStatement: this.gzhStatement,
+          articleFilePath: this.articleFilePath, coverPath: this.coverPath,
+        });
+      }
+      if (this.isZhihu) {
+        if (!isSupportedArticleFileExt("知乎", this.articleFilePath)) return "请选择知乎 .docx 文档";
+        if (this.scheduledPublish || this.saveAsDraft) return "知乎文章仅支持立即公开发布";
+        return zhihuTitleError(this.form.title) || zhihuStatementError(this.zhihuStatement);
+      }
       if (this.isWord && !/\.docx$/i.test(this.articleFilePath)) return "请选择 .docx 文档";
+      if (this.isWord && this.word.statements.length > 1) return "请为头条号重新选择一项作品声明或选「不声明」";
       if (!this.form.title.trim()) return "请填写文章标题";
       if (this.isWord && (this.titleLength < 2 || this.titleLength > 64)) return "文章标题须为 2～64 字";
       if (!this.form.content.trim() && !this.articleFilePath) return "请填写正文或选择文章文件";
@@ -541,6 +843,7 @@ export default {
     },
 
     onMetaNext() {
+      this.fileIssue = "";
       const error = this.validateArticleMeta();
       if (error) {
         this.$message.warning(error);
@@ -569,8 +872,14 @@ export default {
     },
 
     resetState() {
+      this.fileIssue = "";
       this.articleFilePath = "";
+      this.zhihuSourceTitle = null;
+      this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
+      this.gzhStatement = GZH_DEFAULT_STATEMENT;
+      this.gzhMassNotify = false;
       this.articlePlatform = "Word";
+      this.editorPlatform = "Word";
       this.editorCache = {};
       this.word = newWordSettings();
       this.checkedKeys = [];
@@ -603,7 +912,7 @@ export default {
     },
 
     acceptsPlatform(pt) {
-      return this.isWord ? ["头条", "百家号"].includes(pt) : pt === "掘金";
+      return this.isWord ? ["头条", "百家号"].includes(pt) : pt === this.articlePlatform;
     },
 
     formatAccountTree(rawTree) {
@@ -772,6 +1081,9 @@ export default {
         bt: article.data.title,
         bq: article.data.tags,
         content: article.data.content,
+        ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+        ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
+        ...(p.pt === "公众号" ? { gzhStatement: article.data.gzhStatement, gzhMassNotify: article.data.gzhMassNotify } : {}),
         articleFilePath: article.data.articleFilePath,
         coverPath: article.data.coverPath,
         articleOptions: article.data.articleOptions,
@@ -817,7 +1129,11 @@ export default {
         return;
       }
       const checked = this.$refs.tree ? this.$refs.tree.getCheckedNodes(true) : [];
-      const targets = checked.filter(item => item.url && this.acceptsPlatform(item.pt));
+      if (this.isWord && !this.hasCompleteBjhCover && checked.some(item => item.url && item.pt === "百家号")) {
+        this.$message.warning("请选择百家号封面图片后再发布百家号");
+        return;
+      }
+      const targets = checked.filter(item => item.url && this.acceptsPlatform(item.pt) && !item.disabled);
       // 同一账号可出现在多个分组中，一次操作每个实际分区只创建一个任务。
       const platforms = Array.from(new Map(targets.map(item => [buildAccountPartitionOf(item, item.pt), item])).values());
       if (platforms.length === 0) {
@@ -838,6 +1154,7 @@ export default {
         return;
       }
       if (
+        !this.isZhihu &&
         hasDocumentContentConflict(
           platforms.map((p) => p.pt),
           this.form.content,
@@ -851,12 +1168,19 @@ export default {
       }
 
       const publishMode = this.saveAsDraft ? "draft" : "publish";
-      if (this.isWord) {
+      let fileIssue;
+      if (this.isGzh) {
+        fileIssue = await ipcRenderer.invoke("article:checkGzhFiles", this.buildArticlePayload("公众号").data);
+      } else if (this.isWord) {
         const pts = [...new Set(platforms.map(p => p.pt))];
         validateWordBatch(pts, this.form.title, this.word);
-        const error = await ipcRenderer.invoke("article:checkWordFiles", this.articleFilePath,
+        fileIssue = await ipcRenderer.invoke("article:checkWordFiles", this.articleFilePath,
           pts.map(pt => ({ pt, ...platformOptions(pt, this.word) })));
-        if (error) throw new Error(error);
+      }
+      if (fileIssue) {
+        this.fileIssue = fileIssue;
+        this.goBack();
+        return;
       }
       const currentDate = moment().format("YYYY-MM-DD");
       const scheduledAtText = String(this.publishAt || "").trim();
@@ -864,12 +1188,13 @@ export default {
         ? moment(scheduledAtText, "YYYY-MM-DD HH:mm:ss", true).valueOf()
         : null;
       const scheduledWritePromises = [];
+      let submitted = 0;
 
       for (let p of platforms) {
         const article = this.buildArticlePayload(p.pt);
         const partition = buildAccountPartitionOf(p, p.pt);
         const taskId = Date.now() + Math.random();
-        const shouldShow = this.thisShow;
+        const shouldShow = this.thisShow || this.requireGzhWindow;
         const shouldCloseWindowAfterPublish = shouldShow
           ? this.closeWindow
           : true;
@@ -892,8 +1217,7 @@ export default {
           continue;
         }
 
-        // JSON 兜底序列化，避免 Vue 响应式代理 / 不可克隆对象触发 IPC 错误
-        ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify({
+        const publishPayload = {
           ...p,
           taskId,
           ...article,
@@ -904,18 +1228,18 @@ export default {
           useragent: this.ptConfig[p.pt].useragent,
           partition,
           date: currentDate,
-        })));
+        };
 
         const republishRecord = this.findRepublishRecord(p.pt, p);
+        let recordWrite;
         if (republishRecord && republishRecord.id && republishRecord.date) {
           const oldAttempt = Number(republishRecord.publishAttemptCount) || 1;
           let oldRepublish = Number(republishRecord.republishCount);
           if (!Number.isFinite(oldRepublish) || oldRepublish < 0) {
             oldRepublish = Math.max(0, oldAttempt - 1);
           }
-          dataRequest({
+          recordWrite = {
             type: "update",
-            fileName: "pushData",
             item: {
               id: republishRecord.id,
               date: republishRecord.date,
@@ -925,6 +1249,9 @@ export default {
               bt: article.data.title,
               bq: article.data.tags,
               content: article.data.content,
+              ...(article.data.sourceTitle != null ? { sourceTitle: article.data.sourceTitle } : {}),
+              ...(p.pt === "知乎" ? { zhihuStatement: article.data.zhihuStatement } : {}),
+              ...(p.pt === "公众号" ? { gzhStatement: article.data.gzhStatement, gzhMassNotify: article.data.gzhMassNotify } : {}),
               articleFilePath: article.data.articleFilePath,
               coverPath: article.data.coverPath,
               articleOptions: article.data.articleOptions,
@@ -940,14 +1267,15 @@ export default {
                 publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         } else {
-          dataRequest({
+          recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: this.buildPushRecord(article, p, partition, currentDate),
-          });
+          };
         }
+        if (await submitPublishTask(publishPayload, recordWrite)) submitted++;
+        else this.$message.error(`${p.pt} 发布历史写入失败，已跳过本次文章发布`);
       }
 
       if (this.scheduledPublish) {
@@ -956,11 +1284,12 @@ export default {
         const failed = results.filter(r => !r || !r.success).length;
         if (failed) throw new Error(`有 ${failed} 个定时任务写入失败，请先核对发布历史`);
       }
+      if (!this.scheduledPublish && !submitted) return;
       const successMessage = this.scheduledPublish
         ? `已创建 ${platforms.length} 个账号定时文章任务`
         : this.saveAsDraft
-        ? `已提交 ${platforms.length} 个账号保存文章草稿`
-        : `已提交 ${platforms.length} 个账号文章发布`;
+        ? `已提交 ${submitted} 个账号保存文章草稿`
+        : `已提交 ${submitted} 个账号文章发布`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();
@@ -971,6 +1300,44 @@ export default {
 </script>
 
 <style scoped>
+.file-issue { margin-bottom: 12px; overflow-wrap: anywhere; }
+.gzh-hint {
+  position: absolute;
+  top: 16px;
+  right: 52px;
+  z-index: 2;
+}
+.gzh-hint-toggle, .gzh-hint-close {
+  border: 0;
+  cursor: pointer;
+  color: #92520c;
+}
+.gzh-hint-toggle {
+  padding: 5px 10px;
+  border-radius: 14px;
+  background: #fff3db;
+  font-size: 13px;
+}
+.gzh-hint-card {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 272px;
+  padding: 10px 12px;
+  border: 1px solid #f3d69d;
+  border-radius: 9px;
+  box-shadow: 0 5px 18px #7545101a;
+  background: #fffaf0;
+  color: #624a2d;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+}
+.gzh-hint-card strong { color: #884609; font-size: 14px; }
+.gzh-hint-card p { margin: 4px 0 0; }
+.gzh-hint-path { color: #975312; word-break: keep-all; text-wrap: balance; }
+.gzh-hint-note { font-size: 12px; color: #786447; }
+.gzh-hint-close { position: absolute; top: 6px; right: 6px; padding: 7px; background: none; font-size: 15px; }
 .ai-field-row {
   display: flex;
   align-items: flex-start;
@@ -980,11 +1347,14 @@ export default {
   flex: 1;
   min-width: 0;
 }
-.no-cover { margin-left: 28px; }
-.no-cover small { color: #757f90; }
+.cover-platform-note { color: #606266; font-size: 13px; margin: 6px 0; }
+.cover-required-hint { color: #e6a23c; font-size: 12px; margin-left: 8px; }
 .cover-row { display: flex; align-items: center; gap: 6px; line-height: 30px; margin: 4px 0; }
-.statements { display: flex; flex-wrap: wrap; line-height: 26px; }
+.statements { display: flex; flex-wrap: wrap; row-gap: 12px; padding: 8px 0; }
+.statement-warning { margin: 4px 0; color: #b45309; line-height: 1.5; }
 .summary { color: #52627a; overflow-wrap: anywhere; }
+.digest-tip { display: flex; justify-content: space-between; }
+.article-statement { width: 340px; max-width: 100%; }
 .meta-form .el-form-item { margin-bottom: 14px; }
 .meta-form {
   max-height: calc(92vh - 200px);

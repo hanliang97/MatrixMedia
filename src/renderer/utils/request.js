@@ -1,8 +1,9 @@
+const { HTTP_ORIGIN } = require("../../shared/serverConfig.cjs");
 import axios from 'axios'
 import { Message } from 'element-ui'
 import { getServerToken } from './serverToken'
 const serves = axios.create({
-  baseURL: 'http://127.0.0.1:30088',
+  baseURL: HTTP_ORIGIN,
   timeout: 5000
 })
 
@@ -10,8 +11,8 @@ const serves = axios.create({
 serves.interceptors.request.use(async config => {
   // 设置发送之前数据需要做什么处理
   try {
-    const target = new URL(config.url || '', config.baseURL || 'http://127.0.0.1:30088')
-    if (target.origin === 'http://127.0.0.1:30088') {
+    const target = new URL(config.url || '', config.baseURL || HTTP_ORIGIN)
+    if (target.origin === HTTP_ORIGIN) {
       const token = await getServerToken().catch(() => '')
       if (token) config.headers['X-Matrix-Token'] = token
     }

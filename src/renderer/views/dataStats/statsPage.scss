@@ -1,0 +1,21 @@
+.data-stats-page, .data-stats-group-page {
+  padding: 20px;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.page-head { margin-bottom: 16px; }
+.page-title { margin: 0; font-size: 20px; color: var(--text); overflow-wrap: anywhere; }
+.head-actions { margin-left: auto; flex-wrap: wrap; }
+.head-actions .el-button { margin: 0; }
+
+.progress-text { font-size: 12px; color: var(--text-2); }

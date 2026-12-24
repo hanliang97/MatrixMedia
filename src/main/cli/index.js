@@ -1,12 +1,19 @@
 "use strict";
 
 import { validateToutiaoArticleFile } from "../services/toutiaoArticleFile.js";
+import { validateGzhArticle } from "../services/gzhArticleFile.js";
+import { publishedGzhPartitions } from "../services/gzhPublishHint.js";
+import { GZH_HINT_TITLE, GZH_HINT_PATH, GZH_HINT_NOTE } from "../../shared/gzhPublishHint.js";
+import { validateZhihuArticle } from "../services/zhihuArticleFile.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import path from "path";
 import fs from "fs";
 import xlsx from "xlsx";
 import { normalizeCreativeStatement } from "../../shared/creativeStatement.js";
 import { resolveArticleUploadUrl } from "../../shared/articleContent.js";
+import { workLinkFields, initialWorkLink } from "../../shared/publishedWorkLink.js";
+import { recordZhihuStatement } from "../../shared/zhihuStatement.js";
+import { recordGzhStatement, recordGzhMassNotify } from "../../shared/gzhStatement.js";
 import { getCliSubArgv, isCliMode } from "./detectArgv";
 import { parsePublishArgs, publishHelpText } from "./parsePublishArgs";
 import {
@@ -16,7 +23,7 @@ import {
 import { parseLoginArgs, loginHelpText } from "./parseLoginArgs";
 import { parseAccountsArgs, accountsHelpText } from "./parseAccountsArgs";
 import { parseHistoryArgs, historyHelpText } from "./parseHistoryArgs";
-import { parseStatsArgs, statsHelpText } from "./parseStatsArgs";
+import { STATS_CMDS, parseStatsArgs, statsHelpText } from "./parseStatsArgs";
 import {
   parseCommentsArgs,
   commentsHelpText,
@@ -213,6 +220,9 @@ function isSameArticleRecord(record, target) {
     articleRecordValue(record.content) === articleRecordValue(target.content) &&
     articleRecordValue(record.coverPath) ===
       articleRecordValue(target.coverPath) &&
+    recordZhihuStatement(record) === recordZhihuStatement(target) &&
+    recordGzhStatement(record) === recordGzhStatement(target) &&
+    recordGzhMassNotify(record) === recordGzhMassNotify(target) &&
     articleRecordValue(record.category) ===
       articleRecordValue(target.category) &&
     articleTagsValue(record) === articleTagsValue(target) &&
@@ -425,6 +435,9 @@ async function runBatchDirPublish(v, cfg) {
       phone: v.phone || "",
       status: taskResult.status,
       exitCode: taskResult.exitCode,
+      publishVerified: taskResult.publishVerified,
+      publishWorkId: taskResult.publishWorkId,
+      publishWorkUrl: taskResult.publishWorkUrl,
       nativeScheduleVerified: taskResult.nativeScheduleVerified,
       publishAt: taskResult.publishAt,
       message: taskResult.message,
@@ -579,6 +592,9 @@ export async function runCliMain(argv = process.argv) {
           status: true,
           resultStatus: result.status,
           publishMode: result.publishMode,
+          publishVerified: result.publishVerified,
+          publishWorkUrl: result.publishWorkUrl,
+          publishWorkId: result.publishWorkId,
           id: result.id ?? null,
           nativeScheduleVerified: result.nativeScheduleVerified,
           nativeScheduled: result.nativeScheduled,
@@ -726,6 +742,31 @@ export async function runCliMain(argv = process.argv) {
     const articleOptions = v.articleOptions && {
       ...v.articleOptions, covers: v.articleOptions.covers.map(file => path.resolve(file)),
     };
+    const wordOnly = ["头条", "知乎", "公众号"].includes(v.platform);
+    let platformFields = {};
+    if (v.platform === "公众号") {
+      try {
+        platformFields = { gzhStatement: v.gzhStatement, gzhMassNotify: v.gzhMassNotify };
+        validateGzhArticle({
+          articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover, summary: v.summary, ...platformFields,
+        });
+      } catch (error) {
+        console.error(error.message);
+        return 2;
+      }
+    }
+    if (v.platform === "知乎") {
+      try {
+        const checked = validateZhihuArticle({
+          articleFilePath: resolvedArticleFile, title: v.title, coverPath: resolvedCover, zhihuStatement: v.zhihuStatement,
+        });
+        v.title = checked.title;
+        platformFields = { sourceTitle: checked.sourceTitle, zhihuStatement: v.zhihuStatement };
+      } catch (error) {
+        console.error(error.message);
+        return 2;
+      }
+    }
     const uploadUrl = resolveArticleUploadUrl(v.platform, cfg);
     const publishMode = v.draft ? "draft" : "publish";
     if (v.platform === "头条") {
@@ -739,8 +780,8 @@ export async function runCliMain(argv = process.argv) {
       pt: v.platform,
     });
     const title = String(v.title || "").trim() || path.basename(resolvedArticleFile);
-    const category = String(v.category || "").trim();
-    const tags = String(v.tags || "").trim();
+    const category = wordOnly ? "" : String(v.category || "").trim();
+    const tags = wordOnly ? "" : String(v.tags || "").trim();
     const summary = String(v.summary || "");
     const content = String(v.content || "");
     const selectedFile = articleFileName(resolvedArticleFile);
@@ -753,6 +794,7 @@ export async function runCliMain(argv = process.argv) {
       data: {
         title: v.title ? title : "",
         articleOptions,
+        ...platformFields,
         content,
         articleFilePath: resolvedArticleFile,
         coverPath: resolvedCover,
@@ -765,7 +807,7 @@ export async function runCliMain(argv = process.argv) {
       publishMode,
       url: uploadUrl,
       show: v.show,
-      mmCliSuppressWindow: true,
+      mmCliSuppressWindow: !v.show,
       closeWindowAfterPublish: true,
       useragent: cfg.useragent,
       partition: v.partition,
@@ -786,6 +828,7 @@ export async function runCliMain(argv = process.argv) {
       bq: tags,
       articleFilePath: resolvedArticleFile,
       articleOptions,
+      ...platformFields,
       coverPath: resolvedCover,
       category,
       summary,
@@ -849,7 +892,11 @@ export async function runCliMain(argv = process.argv) {
       }
     }
 
+    if (v.platform === "公众号" && !v.draft && !publishedGzhPartitions().has(v.partition)) {
+      console.warn(`[公众号] ${GZH_HINT_TITLE}。管理员可在公众号后台查看设置（${GZH_HINT_PATH}）。${GZH_HINT_NOTE}`);
+    }
     let recordId = null;
+    let previousCounts = {};
     try {
       const addRes = changeData({
         fileName: "pushData",
@@ -860,7 +907,11 @@ export async function runCliMain(argv = process.argv) {
         const found = [...addRes.data]
           .reverse()
           .find((it) => isSameArticleRecord(it, recordItem));
-        if (found) recordId = found.id;
+        if (found) {
+          recordId = found.id;
+          // 同一篇公众号文章重发会复用历史行，保留登记时已有的累计次数。
+          if (found.pt === "公众号") previousCounts = found;
+        }
       }
     } catch (e) {
       console.error(
@@ -876,7 +927,7 @@ export async function runCliMain(argv = process.argv) {
     const updateRecord = (status, message, verified = {}) => {
       if (!recordId) return;
       try {
-        changeData({
+        const saved = changeData({
           fileName: "pushData",
           type: "update",
           item: {
@@ -885,14 +936,15 @@ export async function runCliMain(argv = process.argv) {
             ...(importedArticleTitle ? { bt: importedArticleTitle, bookName: importedArticleTitle, textOtherName: importedArticleTitle } : {}),
             ...verified,
             publishStatus: status,
-            publishSuccessCount: status === "success" ? 1 : 0,
-            publishFailCount:
-              status === "failed" || status === "login_required" ? 1 : 0,
-            publishAbnormalCount: status === "abnormal" ? 1 : 0,
+            publishSuccessCount: (Number(previousCounts.publishSuccessCount) || 0) + Number(status === "success"),
+            publishFailCount: (Number(previousCounts.publishFailCount) || 0) +
+              Number(status === "failed" || status === "login_required"),
+            publishAbnormalCount: (Number(previousCounts.publishAbnormalCount) || 0) + Number(status === "abnormal"),
             lastPublishMessage: message || "",
             lastPublishAt: Date.now(),
           },
         });
+        return saved?.data?.find(item => item.id === recordId);
       } catch (e) {
         console.error(
           "MatrixMedia: 更新文章 pushData 记录失败:",
@@ -929,12 +981,14 @@ export async function runCliMain(argv = process.argv) {
             const msg = `CLI publish-article 超时（${min} 分钟），请检查网络或登录态`;
             console.error(msg);
             cancelPuppeteerTaskById(taskId, msg);
+            if (settled) return; // 取消回调可能已写入「草稿未核验」或「发布异常」
             updateRecord("failed", `CLI publish-article 超时 ${min} 分钟`);
             finish(1);
           }, CLI_PUBLISH_TIMEOUT_MS);
 
           const transport = {
             reply(channel, payload) {
+              if (settled) return;
               if (payload && payload.title) importedArticleTitle = String(payload.title);
               if (channel === "puppeteerFile-done") {
                 if (
@@ -974,12 +1028,29 @@ export async function runCliMain(argv = process.argv) {
                   ? { reviewStatus: 'pending' }
                   : payload && payload.publishVerified && payload.publishWorkUrl
                   ? { publishVerified:true, publishWorkUrl:payload.publishWorkUrl } : {};
+                const defaultMsg = ok
+                  ? needsAttention
+                    ? "请到平台核对草稿/发布状态"
+                    : "文章发布成功"
+                  : "文章发布失败";
+                const recordStatus = wordOnly || v.draft ? completion.recordStatus :
+                  ok ? (needsAttention ? "abnormal" : "success") : "failed";
+                const saved = updateRecord(recordStatus,
+                  (payload && payload.message) || defaultMsg, {
+                    ...verified,
+                    ...(v.platform === "公众号" && payload?.gzhReceipt && !payload.publishVerified
+                      ? { gzhReceipt: payload.gzhReceipt } : {}),
+                    ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}),
+                  }
+                );
+                const fallback = { ...recordItem, ...verified, publishStatus: recordStatus };
+                const links = workLinkFields(saved || { ...fallback, ...initialWorkLink(fallback, verified) });
                 console.log(
                   JSON.stringify({
                     channel,
-                    status: v.platform === "头条" ? completion.exitCode === 0 : ok,
-                    resultStatus: v.platform === "头条" ? completion.status : resultStatus,
-                    ...verified,
+                    status: wordOnly ? completion.exitCode === 0 : ok,
+                    resultStatus: wordOnly ? completion.status : resultStatus,
+                    ...links,
                     publishMode,
                     ...(typeof payload?.draftVerified === "boolean"
                       ? { draftVerified: payload.draftVerified }
@@ -994,16 +1065,7 @@ export async function runCliMain(argv = process.argv) {
                     message: payload && payload.message,
                   })
                 );
-                const defaultMsg = ok
-                  ? needsAttention
-                    ? "请到平台核对草稿/发布状态"
-                    : "文章发布成功"
-                  : "文章发布失败";
-                updateRecord(
-                  v.platform === "头条" || v.draft ? completion.recordStatus : ok ? (needsAttention ? "abnormal" : "success") : "failed",
-                  (payload && payload.message) || defaultMsg, { ...verified, ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}) }
-                );
-                finish(v.platform === "头条" ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
+                finish(wordOnly ? completion.exitCode : !ok ? 3 : needsAttention ? 4 : 0);
               } else if (channel === "puppeteer-noLogin") {
                 if (
                   payload &&
@@ -1067,7 +1129,7 @@ export async function runCliMain(argv = process.argv) {
       return 0;
     }
     try {
-      return runHistoryCli(parsed.value);
+      return await runHistoryCli(parsed.value);
     } catch (e) {
       console.error(e);
       return 1;
@@ -1075,15 +1137,16 @@ export async function runCliMain(argv = process.argv) {
   }
 
   // 数据统计：stats 读本地快照 / stats-sync 主动采集 / stats-work 查单视频
-  const STATS_CMDS = { stats: "get", "stats-sync": "sync", "stats-work": "work" };
-  if (STATS_CMDS[cmd]) {
+  if (Object.hasOwn(STATS_CMDS, cmd)) {
     const parsed = parseStatsArgs(sub.slice(1), STATS_CMDS[cmd]);
     if (!parsed.ok) {
       console.error(parsed.error);
       return 2;
     }
     if (parsed.value.help) {
-      console.log(statsHelpText(cmd));
+      // 帮助文案表按动作名（get/sync/work）索引，而这里拿到的是命令名（stats/stats-sync/stats-work），
+      // 传命令名会让 usage 查不到、正文显示 undefined（#133）。统一传动作名。
+      console.log(statsHelpText(STATS_CMDS[cmd]));
       return 0;
     }
     try {

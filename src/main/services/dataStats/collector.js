@@ -7,7 +7,8 @@
 
 const path = require("path");
 const fs = require("fs");
-const { BrowserWindow, app } = require("electron");
+const { BrowserWindow } = require("electron");
+const { baseDir } = require("./store");
 const { ADAPTERS } = require("./adapters");
 const { PRELOAD_SOURCE } = require("./preloadSource");
 
@@ -19,11 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 每次采集前把内嵌源码写入 userData，路径稳定且随版本更新。
  */
 function ensureSnifferPreloadPath() {
-  const file = path.join(
-    app.getPath("userData"),
-    "data-stats",
-    "preload-sniffer.js"
-  );
+  const file = path.join(baseDir(), "preload-sniffer.js");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, PRELOAD_SOURCE);
   return file;
@@ -34,10 +31,14 @@ function ensureSnifferPreloadPath() {
  * @param {string} opts.partition  例如 persist:123抖音
  * @param {string} opts.platform   平台中文名（ADAPTERS 键）
  * @param {number} [opts.timeoutMs] 单账号总超时
+ * @param {AbortSignal} [opts.signal] 调用方已取得回执或到达核验时限时关闭隐藏窗口
  * @returns {Promise<{overview, fansHistory, works, collectedAt}>}
  */
-async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
-  const adapter = ADAPTERS[platform];
+async function collectAccount({ partition, platform, timeoutMs = 120000, worksOnly = false, recent = false, article = false, signal }) {
+  signal?.throwIfAborted();
+  const adapter = article
+    ? require("./articleAdapters").articleAdapter(platform, require("../../config/ptConfig").default[platform])
+    : ADAPTERS[platform];
   if (!adapter) throw new Error(`暂不支持的平台：${platform}`);
 
   // backgroundThrottling:false 关键：隐藏窗口默认会被节流（定时器/网络挂起），
@@ -57,7 +58,16 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
     webPreferences,
   });
 
+  const closeWindow = () => {
+    try {
+      if (!win.isDestroyed()) win.destroy();
+    } catch (_) {
+      /* ignore */
+    }
+  };
+  signal?.addEventListener("abort", closeWindow, { once: true });
   try {
+    if (article) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     if (adapter.userAgent) win.webContents.setUserAgent(adapter.userAgent);
     win.webContents.on("render-process-gone", () => {
       /* 窗口崩溃由超时兜底 */
@@ -93,6 +103,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
     }
 
     await sleep(adapter.settleMs || 5000); // 等平台 SDK 初始化
+    signal?.throwIfAborted();
 
     // 注入嗅探到的签名（页面脚本里以 window.__mmSig3 使用）
     if (adapter.capturePattern) {
@@ -108,27 +119,36 @@ async function collectAccount({ partition, platform, timeoutMs = 120000 }) {
     }
 
     const result = await Promise.race([
-      win.webContents.executeJavaScript(adapter.collectScript(), true),
+      (async () => {
+        if (adapter.openHistory) await adapter.openHistory(win.webContents);
+        return win.webContents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true);
+      })(),
       sleep(timeoutMs).then(() => {
         throw new Error("采集执行超时");
       }),
     ]);
 
-    if (!result || typeof result !== "object") {
+    if (!result || typeof result !== "object" || !Array.isArray(result.works)) {
       throw new Error("采集脚本未返回有效数据");
+    }
+    // 发布状态核对可以返回空列表。统计采集没有任何有效数据时保留上次快照。
+    if (!worksOnly && !article && !result.works.length &&
+        !Object.values(result.overview || {}).some(Number.isFinite) &&
+        result.collection?.paginationComplete !== true) {
+      throw new Error("未获取有效统计数据，请检查登录状态");
     }
     return {
       overview: result.overview || {},
       fansHistory: Array.isArray(result.fansHistory) ? result.fansHistory : [],
       works: Array.isArray(result.works) ? result.works : [],
+      complete: result.complete === true,
+      metricMeta: result.metricMeta || {},
+      collection: result.collection || {},
       collectedAt: Date.now(),
     };
   } finally {
-    try {
-      win.destroy();
-    } catch (_) {
-      /* ignore */
-    }
+    signal?.removeEventListener("abort", closeWindow);
+    closeWindow();
   }
 }
 

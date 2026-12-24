@@ -2,6 +2,36 @@
   "说明": "本文件是全部测试脚本的唯一声明处。package.json 不再逐条登记 test:*；运行方式：node scripts/run-tests.js [名称...]（不传名称跑全部，--list 列出全部）",
   "tests": [
     {
+      "name": "article-work-links",
+      "file": "scripts/test-article-work-links.js",
+      "description": "四平台文章链接、审核重查、视频隔离、CLI 和 CSV 导出"
+    },
+    {
+      "name": "published-video-links",
+      "file": "scripts/test-published-video-links.js",
+      "description": "六平台作品链接提取、历史补齐、自动重查与账号隔离"
+    },
+    {
+      "name": "ledger-snapshot",
+      "file": "scripts/test-ledger-snapshot.js",
+      "description": "采集写入故障、进程中断恢复、粉丝缺值及作品链接去重"
+    },
+    {
+      "name": "ledger-sync",
+      "file": "scripts/test-ledger-sync.js",
+      "description": "七平台采集脚本、账号队列、分页完整性和失败保留"
+    },
+    {
+      "name": "ledger-mvp",
+      "file": "scripts/test-ledger-mvp.js",
+      "description": "逐账号台账的 IPC、指标口径、明细与 CSV"
+    },
+    {
+      "name": "ledger-http",
+      "file": "scripts/test-ledger-http.js",
+      "description": "内置 HTTP 身份校验、账号目录兼容和定时发布参数"
+    },
+    {
       "name": "route-module-key",
       "file": "scripts/test-route-module-key.js",
       "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"
@@ -48,12 +78,22 @@
     {
       "name": "ai-content-ipc",
       "file": "scripts/test-ai-content-ipc.js",
-      "description": "AI IPC 端到端：来源校验 + 真实 axios 请求本地 OpenAI 兼容模拟服务（生成、测试连接、错误打码）"
+      "description": "AI IPC 端到端：来源校验 + 真实 axios 请求本地 OpenAI 兼容模拟服务（生成、测试连接、获取模型列表、错误打码）"
     },
     {
       "name": "ai-key-store",
       "file": "scripts/test-ai-key-store.js",
       "description": "AI Key 本地存储：加密落盘、打码返回、编辑留空沿用原 Key、删除与默认配置"
+    },
+    {
+      "name": "zhihu-article",
+      "file": "scripts/test-zhihu-article.js",
+      "description": "知乎 Word 标题识别、上传副本去重、原稿保护及 CLI 参数"
+    },
+    {
+      "name": "gzh-article",
+      "file": "scripts/test-gzh-article.js",
+      "description": "公众号 Word、封面、CLI 参数、账号/历史筛选和登录态校验"
     },
     {
       "name": "article-republish",
@@ -79,6 +119,11 @@
       "file": "scripts/test-blbl-cover.js"
     },
     {
+      "name": "blbl-upload",
+      "file": "scripts/test-blbl-upload.js",
+      "description": "B 站上传入口、选文件无响应、编辑器就绪与关窗回归"
+    },
+    {
       "name": "change-data-path",
       "file": "scripts/test-change-data-path.js",
       "description": "业务数据读写（POST /changeData → server/utils.changeData）入参校验回归测试"
@@ -97,6 +142,26 @@
       "name": "data-stats",
       "file": "scripts/test-data-stats.js",
       "description": "数据采集层单元测试（不依赖 Electron 运行环境）："
+    },
+    {
+      "name": "data-stats-overview",
+      "file": "scripts/test-data-stats-overview.js",
+      "description": "总览聚合：#111 同步失败账号按最近快照补位不掉粉、口径与平台分布一致、空账号兜底"
+    },
+    {
+      "name": "account-ledger",
+      "file": "scripts/test-account-ledger.js",
+      "description": "统计账号身份隔离、跨分组复用和显示名稳定性"
+    },
+    {
+      "name": "stats-migration-recovery",
+      "file": "scripts/test-stats-migration-recovery.js",
+      "description": "主进程清单校验、迁移硬退出和跨进程重启恢复"
+    },
+    {
+      "name": "account-ledger-phase11",
+      "file": "scripts/test-account-ledger-phase11.js",
+      "description": "Phase 1.1 账号身份、迁移安全、IPC 歧义和并发注册回归"
     },
     {
       "name": "dev-download-server",
@@ -176,6 +241,11 @@
       "description": "验证视频管理「获取状态」命中后回写 publishStatus（#71）："
     },
     {
+      "name": "comments-args-missing-value",
+      "file": "scripts/test-comments-args-missing-value.js",
+      "description": "comments 系列命令漏填参数值回归（#163）：带值选项后跟 --json 等选项时报缺值而非吞标志，--wait 非负整数契约"
+    },
+    {
       "name": "history-args",
       "file": "scripts/test-history-args.js",
       "description": "验证 `cli history` 参数解析的输入契约（#41）："
@@ -188,6 +258,21 @@
       "name": "history-status",
       "file": "scripts/test-history-status.js",
       "description": "cli history 运行层回归（#47 / #49）："
+    },
+    {
+      "name": "history-login-summary",
+      "file": "scripts/test-history-login-summary.js",
+      "description": "cli history 汇总行漏算「需重新登录」回归（#157）：login_required 必须计入 extra 汇总"
+    },
+    {
+      "name": "history-failed-dates",
+      "file": "scripts/test-history-failed-dates.js",
+      "description": "history 读取失败日期不再静默跳过回归（#180）：损坏日期文件在 stderr 列出提示，正常记录不受影响"
+    },
+    {
+      "name": "history-days-window",
+      "file": "scripts/test-history-days-window.js",
+      "description": "--days N 按自然日窗口截断（#123）："
     },
     {
       "name": "ks-description",
@@ -208,6 +293,11 @@
       "name": "local-video-preview",
       "file": "scripts/test-local-video-preview.js",
       "description": "本地视频预览路径编码、系统缩略图与缺图回退"
+    },
+    {
+      "name": "video-republish-path",
+      "file": "scripts/test-video-republish-path.js",
+      "description": "选择视频后固定绝对路径，重发时检查同组各条历史记录"
     },
     {
       "name": "login-health-check",
@@ -276,6 +366,11 @@
     {
       "name": "publish-skipped-exit",
       "file": "scripts/test-publish-skipped-exit.js"
+    },
+    {
+      "name": "publish-status-resolve",
+      "file": "scripts/test-publish-status-resolve.js",
+      "description": "发布状态推断唯一真源回归（#154）：GUI/CLI 共用 resolvePublishStatus，旧记录按计数兜底、已知状态原样保留、超时发布中标记待核对"
     },
     {
       "name": "publish-window-reveal",
@@ -373,9 +468,19 @@
       "file": "scripts/test-stale-publish-reconcile.js"
     },
     {
+      "name": "stats-work-title",
+      "file": "scripts/test-stats-work-title.js",
+      "description": "作品统计按标题查询：归一化后的匹配优先级、空查询与 Unicode 前缀边界"
+    },
+    {
       "name": "stats-trend",
       "file": "scripts/test-stats-trend.js",
       "description": "数据趋势视图层单元测试（不依赖 Electron / DOM）："
+    },
+    {
+      "name": "store-atomic-write",
+      "file": "scripts/test-store-atomic-write.js",
+      "description": "统计文件原子写回归（#156）：临时文件 + rename 替换；中途失败保留原文件、清理残留、错误向上抛"
     },
     {
       "name": "telemetry-preference",
@@ -423,6 +528,31 @@
       "name": "xhs-collection",
       "file": "scripts/test-xhs-collection.js",
       "description": "小红书视频合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"
+    },
+    {
+      "name": "csv-review-status",
+      "file": "scripts/test-csv-review-status.js",
+      "description": "CSV 导出补审核状态回归（#128）：新增「发布状态说明」列，复用 shared/publishStatusText.js 与列表文案一致，success+pending 与 success 可区分"
+    },
+    {
+      "name": "stats-dst-daily",
+      "file": "scripts/test-stats-dst-daily.js",
+      "description": "夏令时日视图漏日回归（#126）：pickDaily 改日历运算，TZ=America/New_York 下 3-08 不丢、窗口恰 30 天、Asia/Shanghai 无回归"
+    },
+    {
+      "name": "work-item-title",
+      "file": "scripts/test-work-item-title.js",
+      "description": "抖音作品入库保留短标题回归（#114）：mergeWorks 新入库/更新同步 itemTitle，按短标题查询精确命中不拿「第二集」数据"
+    },
+    {
+      "name": "batch-file-resolve",
+      "file": "scripts/test-batch-file-resolve.js",
+      "description": "目录批量发布文件名解析回归（#188）：主干索引只收视频文件，跳过目录/封面，同名多视频字典序确定性，大小写扩展名；反证旧语义误解析到封面/目录"
+    },
+    {
+      "name": "work-publish-time",
+      "file": "scripts/test-work-publish-time.js",
+      "description": "作品 publishTime 修补回归（#122）：缺失补回、有效不覆盖、时间未知不参与上一条候选"
     }
   ]
 }
