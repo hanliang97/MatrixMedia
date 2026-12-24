@@ -295,6 +295,11 @@
       "description": "本地视频预览路径编码、系统缩略图与缺图回退"
     },
     {
+      "name": "video-republish-path",
+      "file": "scripts/test-video-republish-path.js",
+      "description": "选择视频后固定绝对路径，重发时检查同组各条历史记录"
+    },
+    {
       "name": "login-health-check",
       "file": "scripts/test-login-health-check.js",
       "description": "登录态体检与失效告警状态机：转变只通知一次、恢复不通知、连续 2 轮判失效、发布中跳过、持久化读写"
