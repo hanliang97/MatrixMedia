@@ -24,7 +24,7 @@
           <el-button v-if="managementKind === 'local'" type="primary" plain @click="openDirectoryPublish"
             >目录发布</el-button
           >
-          <el-button v-if="managementKind === 'article'" type="success" @click="openArticlePublish"
+          <el-button v-if="managementKind === 'article'" type="success" :disabled="openingArticle" @click="openArticlePublish"
             >发布文章</el-button
           >
           <el-button plain icon="el-icon-link"
@@ -201,6 +201,7 @@
                 </el-popconfirm>
                 <el-button
                   v-if="canRepublish(scope.row)"
+                  :disabled="openingArticle"
                   type="warning"
                   size="mini"
                   class="mb8"
@@ -269,6 +270,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import { articleDocumentPath } from "@/utils/articleRepublish";
 import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
 import { recordGzhStatement, recordGzhMassNotify } from "../../../shared/gzhStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
@@ -303,6 +305,7 @@ export default {
       statusCalss: ".video-card-zQ02ng",
       ptConfig,
       managementKind: "local",
+      openingArticle: false,
       dataList: {},
       exportingHistory: false,
       linkBusy: "",
@@ -747,6 +750,23 @@ export default {
     canRepublish(row) {
       return row && (row.textType === "local" || row.textType === "article");
     },
+    async confirmRepublishFile(kind, filePath) {
+      try {
+        await this.$confirm(`当前${kind}为「${this.getFileName(filePath)}」，是否更换？`, "重新发布", {
+          customClass: "republish-file-confirm",
+          confirmButtonText: `重新选择${kind}`,
+          cancelButtonText: `沿用原${kind}`,
+          distinguishCancelAndClose: true,
+          type: "warning",
+        });
+        return "replace";
+      } catch (action) {
+        if (action === "cancel") return "reuse";
+        if (action !== "close") throw action;
+        this.$message.info("已取消重发。");
+        return "close";
+      }
+    },
     async handleRepublish(row) {
       const details = (row && row.showAlltype) || [];
       if (!details.length) {
@@ -754,47 +774,82 @@ export default {
         return;
       }
       if (row.textType === "article") {
-        const sample = details[0] || {};
-        // 新分组模型：重发目标按 partition / accountKey 标识（同分组同平台
-        // 多账号时 phone 前缀不再唯一）
-        const failedTargets = details.filter(v => this.isPublishFailed(v) && v.publishStatus !== "draft_unverified").map((v) => ({
+        if (this.openingArticle) return;
+        this.openingArticle = true;
+        try {
+          await this.republishArticle(details);
+        } catch (_) {
+          this.$message.error("无法打开文章重发窗口，请重试。");
+        } finally {
+          this.openingArticle = false;
+        }
+        return;
+      }
+      return this.republishVideo(details);
+    },
+    async republishArticle(details) {
+      const sample = details[0] || {};
+      const filePath = articleDocumentPath(sample);
+      // 掘金优先使用正文，已被正文覆盖的附件不参与重发。
+      const inline = sample.pt === "掘金" && String(sample.content ?? sample.data?.content ?? "").trim();
+      let replaceDocument = false;
+      if (!inline) {
+        const issue = filePath
+          ? await ipcRenderer.invoke("article:checkDocument", filePath)
+          : "历史记录缺少文章文档，请重新选择。";
+        if (this.managementKind !== "article") return;
+        if (issue) {
+          this.$message.info(issue);
+          replaceDocument = true;
+        } else {
+          const choice = await this.confirmRepublishFile("文档", filePath);
+          if (choice === "close") return;
+          replaceDocument = choice === "replace";
+        }
+      }
+      // 新分组模型：重发目标按 partition / accountKey 标识（同分组同平台
+      // 多账号时 phone 前缀不再唯一）
+      const failedTargets = details.filter(v => this.isPublishFailed(v) && v.publishStatus !== "draft_unverified").map((v) => ({
+        pt: v.pt,
+        phone: v.phone,
+        partition: v.partition,
+        accountKey: recordAccountKeyOf(v),
+      }));
+      const ok = await this.$refs.articlePublishRef.openRepublish({
+        sample,
+        replaceDocument,
+        records: details.map((v) => ({
+          articleOptions: v.articleOptions,
+          id: v.id,
+          date: v.date,
           pt: v.pt,
           phone: v.phone,
           partition: v.partition,
           accountKey: recordAccountKeyOf(v),
-        }));
-        const ok = this.$refs.articlePublishRef.openRepublish({
-          sample,
-          records: details.map((v) => ({
-            articleOptions: v.articleOptions,
-            id: v.id,
-            date: v.date,
-            pt: v.pt,
-            phone: v.phone,
-            partition: v.partition,
-            accountKey: recordAccountKeyOf(v),
-            publishAttemptCount: Number(v.publishAttemptCount) || 1,
-            republishCount: Number(v.republishCount),
-          })),
-          failedTargets,
-        });
-        if (!ok) return;
-        if (failedTargets.length === 0) {
-          this.$message.info(
-            "未检测到失败平台，已打开发布弹窗，请手动勾选需要重发的平台。"
-          );
-        }
-        return;
+          publishAttemptCount: Number(v.publishAttemptCount) || 1,
+          republishCount: Number(v.republishCount),
+        })),
+        failedTargets,
+      });
+      if (!ok) return;
+      if (failedTargets.length === 0) {
+        this.$message.info(
+          "未检测到失败平台，已打开发布弹窗，请手动勾选需要重发的平台。"
+        );
       }
-      let filePath = details.map((v) => v && v.filePath).find(Boolean);
+    },
+    async republishVideo(details) {
+      const local = await ipcRenderer.invoke(
+        "publish:resolveRepublishVideo",
+        details.map((v) => v && v.filePath)
+      );
+      let filePath = local.filePath;
       const remoteFileUrl = details
         .map((v) => v && v.remoteFileUrl)
         .find(Boolean);
-      const localFileExists =
-        filePath && (await ipcRenderer.invoke("fs:existsSync", filePath));
-      if (!filePath || (!localFileExists && !remoteFileUrl)) {
-        if (!localFileExists && filePath) {
-          this.$message.info("本地视频文件已不存在，请重新选择视频文件。");
+      if (!filePath && !remoteFileUrl) {
+        if (local.missingPath) {
+          this.$message.info(`无法打开视频「${this.getFileName(local.missingPath)}」，请重新选择。`);
         } else {
           this.$message.info("历史记录缺少视频路径，请先重新选择视频文件。");
         }
@@ -803,7 +858,7 @@ export default {
           this.$message.warning("未选择视频文件，已取消重发。");
           return;
         }
-      } else if (!localFileExists && remoteFileUrl) {
+      } else if (!filePath) {
         // 本地文件已删除但有远程 URL，先下载到本地再重发
         try {
           await this.$confirm(
@@ -848,22 +903,9 @@ export default {
           }
         }
       } else {
-        let shouldChooseNewVideo = false;
-        try {
-          await this.$confirm("是否重新选择视频文件后再重发？", "重新发布", {
-            confirmButtonText: "重新选择视频",
-            cancelButtonText: "沿用原视频",
-            distinguishCancelAndClose: true,
-            type: "warning",
-          });
-          shouldChooseNewVideo = true;
-        } catch (action) {
-          if (action === "close") {
-            this.$message.info("已取消重发。");
-            return;
-          }
-        }
-        if (shouldChooseNewVideo) {
+        const choice = await this.confirmRepublishFile("视频", filePath);
+        if (choice === "close") return;
+        if (choice === "replace") {
           const selectedPath = await ipcRenderer.invoke("dialog:openVideoFile");
           if (!selectedPath) {
             this.$message.warning("未选择视频文件，已取消重发。");
@@ -1379,6 +1421,12 @@ export default {
   },
 };
 </script>
+
+<style>
+.republish-file-confirm .el-message-box__message {
+  overflow-wrap: anywhere;
+}
+</style>
 
 <style lang="scss" scoped>
 .toolbar {

@@ -2,6 +2,7 @@ import { validateGzhArticle, validateGzhCover, validateGzhDocument } from "./gzh
 import { publishedGzhPartitions } from "./gzhPublishHint.js";
 import { inspectZhihuFile, checkZhihuCover } from "./zhihuArticleFile.js";
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
+import { checkArticleAsset, checkWordFiles } from "./articleFileCheck.js";
 import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
 import {
   ipcMain,
@@ -31,6 +32,7 @@ import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
 import { resolveBatchFilesSync } from "./batchFileResolve.js";
+import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
 import {
@@ -350,13 +352,9 @@ export default {
       return result.filePaths[0]; // 返回选中的目录路径
     });
 
-    ipcMain.handle("fs:existsSync", async (_event, filePath) => {
-      try {
-        return fs.existsSync(filePath);
-      } catch (_) {
-        return false;
-      }
-    });
+    ipcMain.handle("publish:resolveRepublishVideo", (_event, paths) =>
+      resolveRepublishVideo(Array.isArray(paths) ? paths : [])
+    );
 
     // 发布失败截图：读取为 data URL 展示，或直接打到系统看图程序里打开。
     // 打包后页面是 file://，<img src="C:\..."> 在 Windows 上有盘符/中文转义坑，
@@ -588,8 +586,15 @@ export default {
       return Array.from(publishedGzhPartitions());
     });
 
-    ipcMain.handle("article:checkGzhFiles", (_event, article) => {
+    ipcMain.handle("article:checkDocument", (_event, file) =>
+      checkArticleAsset(file, "文章文档")
+    );
+
+    ipcMain.handle("article:checkGzhFiles", async (_event, article) => {
       try {
+        const issue = await checkArticleAsset(article.articleFilePath, "公众号文档") ||
+          await checkArticleAsset(article.coverPath, "公众号封面");
+        if (issue) return issue;
         validateGzhArticle(article);
         return "";
       } catch (error) {
@@ -640,24 +645,9 @@ export default {
     });
 
     // 先检查本批所有账号用到的文件，避免一个平台已提交后才发现另一个平台缺素材。
-    ipcMain.handle("article:checkWordFiles", (_event, file, targets) => {
-      if (!/\.docx$/i.test(file)) return "请选择 .docx 文档";
-      const valid = (name) => {
-        const stat = fs.statSync(name, { throwIfNoEntry: false });
-        return stat && stat.isFile() && stat.size > 0;
-      };
-      if (!valid(file)) return "文章文档不存在或为空，请重新选择";
-      for (const target of targets) {
-        if (target.pt === "头条") {
-          const doc = validateToutiaoArticleFile(file);
-          if (!doc.ok) return doc.message;
-        }
-        for (const image of target.covers) {
-          if (!valid(image)) return `${target.pt}封面不存在或为空，请重新选择`;
-        }
-      }
-      return "";
-    });
+    ipcMain.handle("article:checkWordFiles", (_event, file, targets) =>
+      checkWordFiles(file, targets)
+    );
 
     ipcMain.handle("dialog:openArticleFile", async (event, kind) => {
       const result = await dialog.showOpenDialog(
