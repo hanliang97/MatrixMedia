@@ -1003,7 +1003,7 @@ export default {
       copyRow.publishStatus = resolved.status;
       // 「发布中」超过 10 分钟未收敛的记录标记为待核对，不能无限挂着（#71）；
       // 只改展示层数据，底层记录仍可被「获取状态」重新确认
-      if (resolved.stalePublishing) {
+      if (resolved.stalePublishing && !copyRow.publishTaskActive) {
         copyRow.publishStatus = "abnormal";
         copyRow.lastPublishMessage =
           copyRow.lastPublishMessage ||
@@ -1081,6 +1081,15 @@ export default {
         for (const row of dayRows) {
           const details = row.showAlltype || [];
           for (const sub of details) {
+            // 只给本轮任务回写结果。同名文件、跨天重发和旧窗口的迟到回执不能写错记录。
+            if (donePayload.recordId != null) {
+              if (sub.id === donePayload.recordId &&
+                  dateKey === donePayload.recordDate &&
+                  sub.publishTaskId === donePayload.taskId) {
+                return { date: dateKey, row: sub };
+              }
+              continue;
+            }
             const subPhone = sameAccount(sub);
             if (textType === "article") {
               if (
@@ -1117,8 +1126,8 @@ export default {
       )
         return;
       let target = this.findLocalPublishRecord(donePayload);
-      // 防重回执可以先于列表刷新返回：从已持久化历史补读，不能丢掉终态。
-      if (!target && donePayload.nativeScheduleAt) {
+      // 快速回执可能先于列表刷新返回。
+      if (!target && (donePayload.recordId != null || donePayload.nativeScheduleAt)) {
         const result = await dataRequest({ type: "get", fileName: "pushData" });
         this.initDataFiltered(result.data || {});
         target = this.findLocalPublishRecord(donePayload);
@@ -1140,18 +1149,17 @@ export default {
         return;
       }
       const row = this.fillPublishStats(target.row);
+      const saveResult = (item) => dataRequest({
+        type: "update",
+        fileName: "pushData",
+        expectedPublishTaskId: row.publishTaskId,
+        item: { id: row.id, date: target.date, ...item },
+      });
       if (donePayload.skipped && !donePayload.nativeSubmitAttempted) {
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishStatus: "skipped",
-            lastPublishMessage:
-              donePayload.message || "用户关闭窗口，已跳过发布",
-            lastPublishAt: Date.now(),
-          },
+        await saveResult({
+          publishStatus: "skipped",
+          lastPublishMessage: donePayload.message || "用户关闭窗口，已跳过发布",
+          lastPublishAt: Date.now(),
         });
         this.loadRecords();
         return;
@@ -1170,55 +1178,45 @@ export default {
       if (nativeScheduleAt) {
         const completion = resolvePublishCompletion({ ...donePayload, nativeScheduleAt });
         const verified = completion.nativeScheduled === true;
-        await dataRequest({
-          type: "update", fileName: "pushData",
-          item: {
-            id: row.id, date: target.date,
-            scheduledTask: false,
-            scheduleMode: "native",
-            nativeScheduleAt,
-            nativeScheduleVerified: verified,
-            publishStatus: completion.recordStatus,
-            publishFailCount: row.publishFailCount +
-              (["failed", "login_required"].includes(completion.recordStatus) ? 1 : 0),
-            publishAbnormalCount: this.normalizeCount(row.publishAbnormalCount) +
-              (completion.recordStatus === "abnormal" ? 1 : 0),
-            outcome: donePayload.outcome,
-            lastPublishMessage: donePayload.message || "请到平台核对排期结果",
-            lastPublishAt: Date.now(),
-            failScreenshot: verified ? "" : failScreenshot,
-          },
+        await saveResult({
+          scheduledTask: false,
+          scheduleMode: "native",
+          nativeScheduleAt,
+          nativeScheduleVerified: verified,
+          publishStatus: completion.recordStatus,
+          publishFailCount: row.publishFailCount +
+            (["failed", "login_required"].includes(completion.recordStatus) ? 1 : 0),
+          publishAbnormalCount: this.normalizeCount(row.publishAbnormalCount) +
+            (completion.recordStatus === "abnormal" ? 1 : 0),
+          outcome: donePayload.outcome,
+          lastPublishMessage: donePayload.message || "请到平台核对排期结果",
+          lastPublishAt: Date.now(),
+          failScreenshot: verified ? "" : failScreenshot,
         });
         if (!verified) this.$notify({ title: "排期需确认", message: completion.message, type: "warning", duration: 0 });
         this.loadRecords();
         return;
       }
       if (isDraftMode && success && (donePayload.draftVerified === false || donePayload.draftUnverified)) {
-        await dataRequest({ type: "update", fileName: "pushData", item: {
-          id: row.id, date: target.date, publishStatus: "draft_unverified", draftVerified: false,
+        await saveResult({
+          publishStatus: "draft_unverified", draftVerified: false,
           lastPublishMessage: donePayload.message || "请到平台核对草稿", lastPublishAt: Date.now(),
-        } });
+        });
         this.loadRecords();
         return;
       }
       if (abnormal) {
         const verifyingGzh = donePayload.pt === "公众号" && !!donePayload.gzhReceipt;
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishAbnormalCount:
-              this.normalizeCount(row.publishAbnormalCount) + 1,
-            publishStatus: "abnormal",
-            ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
-            ...(failScreenshot ? { failScreenshot } : {}),
-            lastPublishMessage:
-              donePayload.message ||
-              "发布异常：点击发布后 5 秒页面地址未变化，请到平台确认",
-            lastPublishAt: Date.now(),
-          },
+        await saveResult({
+          publishAbnormalCount:
+            this.normalizeCount(row.publishAbnormalCount) + 1,
+          publishStatus: "abnormal",
+          ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
+          ...(failScreenshot ? { failScreenshot } : {}),
+          lastPublishMessage:
+            donePayload.message ||
+            "发布异常：点击发布后 5 秒页面地址未变化，请到平台确认",
+          lastPublishAt: Date.now(),
         });
         this.$notify({
           title: verifyingGzh ? "正在核对公众号发表记录" : "发布异常",
@@ -1231,46 +1229,40 @@ export default {
         this.loadRecords();
         return;
       }
-      await dataRequest({
-        type: "update",
-        fileName: "pushData",
-        item: {
-          id: row.id,
-          date: target.date,
-          publishSuccessCount: success
-            ? row.publishSuccessCount + 1
-            : row.publishSuccessCount,
-          publishFailCount: success
-            ? row.publishFailCount
-            : row.publishFailCount + 1,
-          publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
-          ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-          publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
+      await saveResult({
+        publishSuccessCount: success
+          ? row.publishSuccessCount + 1
+          : row.publishSuccessCount,
+        publishFailCount: success
+          ? row.publishFailCount
+          : row.publishFailCount + 1,
+        publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
+        ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
+        publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
+          ? isDraftMode
+            ? "draft"
+            : "success"
+          : "failed",
+        // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
+        failScreenshot: success ? "" : failScreenshot,
+        ...(donePayload.textType === 'article'
+          ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
+        ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
+          ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
+        ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
+          ? { gzhReceipt: donePayload.gzhReceipt } : {}),
+        ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
+        ...(donePayload.textType === "article" && donePayload.title
+          ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
+          : {}),
+        lastPublishMessage:
+          donePayload.message ||
+          (success
             ? isDraftMode
-              ? "draft"
-              : "success"
-            : "failed",
-          // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
-          failScreenshot: success ? "" : failScreenshot,
-          ...(donePayload.textType === 'article'
-            ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
-          ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
-            ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
-          ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
-            ? { gzhReceipt: donePayload.gzhReceipt } : {}),
-          ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
-          ...(donePayload.textType === "article" && donePayload.title
-            ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
-            : {}),
-          lastPublishMessage:
-            donePayload.message ||
-            (success
-              ? isDraftMode
-                ? "保存草稿成功"
-                : "发布成功"
-              : "发布失败"),
-          lastPublishAt: Date.now(),
-        },
+              ? "保存草稿成功"
+              : "发布成功"
+            : "发布失败"),
+        lastPublishAt: Date.now(),
       });
       if (!success && ["知乎", "公众号"].includes(donePayload.pt) && donePayload.textType === "article") {
         this.$notify({ title: donePayload.pt + (isDraftMode ? "草稿未保存" : "文章未发布"), message: donePayload.message, type: "warning", duration: 0 });

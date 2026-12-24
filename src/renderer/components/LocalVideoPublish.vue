@@ -758,6 +758,7 @@ import { resolve as resolvePath } from "path";
 import { getLocalVideoUrl, getVideoThumbnail } from "@/utils/localVideoPreview";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
+import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import {
@@ -2273,8 +2274,6 @@ export default {
           scheduledSubmitted++;
           continue;
         }
-        // 用 JSON 兜底序列化，去掉 Vue 响应式代理 / 不可克隆对象，
-        // 避免 Electron IPC 抛 "object could not be cloned" 导致页面会话提前关闭。
         const publishPayload = applyXhsConservativePublishOptions({
           ...p,
           taskId,
@@ -2292,10 +2291,6 @@ export default {
           filePath,
           date: currentDate,
         });
-        if (schedule.mode !== "native") ipcRenderer.send(
-          "puppeteerFile", JSON.parse(JSON.stringify(publishPayload))
-        );
-
         const republishRecord = this.findRepublishRecord(p.pt, p);
         let recordWrite;
         if (republishRecord && republishRecord.id && republishRecord.date) {
@@ -2304,9 +2299,8 @@ export default {
           if (!Number.isFinite(oldRepublish) || oldRepublish < 0) {
             oldRepublish = Math.max(0, oldAttempt - 1);
           }
-          recordWrite = dataRequest({
+          recordWrite = {
             type: "update",
-            fileName: "pushData",
             item: {
               id: republishRecord.id,
               date: republishRecord.date,
@@ -2342,11 +2336,10 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         } else {
-          recordWrite = dataRequest({
+          recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: {
               bookName: video.bookName,
               textOtherName: video.data.textOtherName,
@@ -2393,16 +2386,12 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         }
 
-        if (schedule.mode === "native") {
-          const saved = await recordWrite;
-          if (!saved || !saved.success) {
-            this.$message.error("原生排期历史记录写入失败，已停止上传");
-            continue;
-          }
-          ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify(publishPayload)));
+        if (!await submitPublishTask(publishPayload, recordWrite)) {
+          this.$message.error(`${p.pt} 发布历史写入失败，已跳过本次上传`);
+          continue;
         }
         if (isXhsPlatform(p.pt)) {
           await sleep(getXhsPlatformStaggerDelayMs());
@@ -2824,13 +2813,8 @@ export default {
             filePath,
             date: currentDate,
           });
-          if (schedule.mode !== "native") ipcRenderer.send(
-            "puppeteerFile", JSON.parse(JSON.stringify(publishPayload))
-          );
-
-          const recordWrite = dataRequest({
+          const recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: {
               bookName,
               textOtherName,
@@ -2876,15 +2860,11 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
 
-          if (schedule.mode === "native") {
-            const saved = await recordWrite;
-            if (!saved || !saved.success) {
-              this.$message.error("原生排期历史记录写入失败，已停止上传");
-              continue;
-            }
-            ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify(publishPayload)));
+          if (!await submitPublishTask(publishPayload, recordWrite)) {
+            this.$message.error(`${p.pt} 发布历史写入失败，已跳过 ${selectedFile}`);
+            continue;
           }
           submitted++;
           if (isXhsPlatform(p.pt)) {

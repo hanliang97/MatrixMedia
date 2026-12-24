@@ -10,6 +10,7 @@ const { hasPublishedGzhArticle } = require("../../shared/gzhPublishHint.js");
 const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
+  pendingPublishRecordIds,
   reconcileStalePushData,
 } = require("../services/publishReconcile.js");
 
@@ -263,7 +264,7 @@ function readCompleteAccountInventory() {
   return { success: true, rows, complete: rows.length > 0, totalDays: files.length };
 }
 
-function changeDataUnsafe({ item, fileName, type } = {}) {
+function changeDataUnsafe({ item, fileName, type, expectedPublishTaskId } = {}) {
   const folder = resolveDataFolder(fileName);
   if (!folder.ok) {
     return { success: false, message: folder.message };
@@ -391,6 +392,10 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
       const previous = list[index];
+      if (folder.name === "pushData" && expectedPublishTaskId != null &&
+          previous.publishTaskId !== expectedPublishTaskId) {
+        return { success: false, message: "已忽略上一轮发布回执" };
+      }
       list[index] = { ...previous, ...item };
       if (folder.name === "pushData" && hasPublishedGzhArticle(previous)) {
         list[index].gzhPublishedOnce = true;
@@ -435,8 +440,10 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
     }
 
     case "get": {
+      const pendingIds = folder.name === "pushData" ? pendingPublishRecordIds() : null;
       if (folder.name === "pushData") {
         reconcileStalePushData({
+          activeLocalRecordIds: pendingIds,
           userDataDir: getSafeUserDataDir(),
           pushDataDir: folderPath,
         });
@@ -466,6 +473,12 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
           dayData = dayData.filter(obj => obj.name?.includes(item.name));
         }
 
+        // 仅在读取结果标注当前进程仍持有的任务，重启后失联记录仍按原规则处理。
+        if (pendingIds?.size) {
+          for (const record of dayData) {
+            if (record && pendingIds.has(String(record.id))) record.publishTaskActive = true;
+          }
+        }
         result[dateKey] = dayData;
       });
 

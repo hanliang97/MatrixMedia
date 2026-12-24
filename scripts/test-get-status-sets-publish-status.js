@@ -259,6 +259,21 @@ async function main() {
   const noTime = state.fillPublishStats({ publishStatus: "publishing" });
   assert.equal(noTime.publishStatus, "publishing", "无时间戳的历史记录不收敛");
 
+  const waiting = state.fillPublishStats({
+    publishStatus: "publishing", publishTaskActive: true,
+    lastPublishAt: Date.now() - 20 * 60 * 1000,
+  });
+  assert.equal(waiting.publishStatus, "publishing", "排队或执行中的任务不能按提交时间误报异常");
+  const row = { textType: "local", pt: "头条", selectedFile: "same.mp4", textOtherName: "标题" };
+  const date = "2026-12-18";
+  state.dataList = { [date]: [{ showAlltype: [
+    { ...row, id: "one", publishTaskId: 1 },
+    { ...row, id: "two", publishTaskId: 3 },
+  ] }] };
+  const payload = { ...row, recordDate: date, recordId: "two", taskId: 3 };
+  assert.equal(state.findLocalPublishRecord(payload).row.id, "two");
+  assert.equal(state.findLocalPublishRecord({ ...payload, taskId: 2 }), null, "忽略上次重发回执");
+
   console.log("test-get-status-sets-publish-status passed (命中回写/草稿/未命中/超时收敛)");
 }
 
