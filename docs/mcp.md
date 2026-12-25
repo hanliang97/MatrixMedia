@@ -277,25 +277,38 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 调用示例（arguments）：
 
 ```json
-// list_comments：拉取快手账号评论（最新 50 条）
 { "phone": "13800138000", "platform": "ks", "limit": 50 }
 
-// list_comments：按作品过滤（标题子串或 workId）
+```json
+list_comments：拉取快手账号评论（最新 50 条）
+
 { "phone": "13800138000", "platform": "dy", "work": "视频标题片段" }
 
-// reply_comment：dry-run 校验（缺省 confirm=false，不发送）
+reply_comment：dry-run 校验（缺省 confirm=false，不发送）
+
+```json
+```
+
+list_comments：按作品过滤（标题子串或 workId）
 { "phone": "13800138000", "platform": "sph",
   "content": "感谢指正！已核对原文。",
   "comment_id": "<评论ID>", "work_id": "export/Uz..." }
+```
 
-// reply_comment：人工核准后真发（单条）
+```json
 { "phone": "13800138000", "platform": "sph",
   "content": "感谢指正！已核对原文。",
   "comment_id": "<评论ID>", "work_id": "export/Uz...", "confirm": true }
+```
 
-// reply_comment：对作品发顶层评论（省略 comment_id，可用于置顶评论场景）
+reply_comment：人工核准后真发（单条）
+
+reply_comment：对作品发顶层评论（省略 comment_id，可用于置顶评论场景）
+
+```json
 { "phone": "13800138000", "platform": "ks",
   "content": "勘误与延伸阅读见评论区置顶", "match_content": "", "work_title": "视频标题片段" }
+```
 ```
 
 返回为底层 CLI 的 JSON：`list_comments` → `{success, count, comments:[{workId, workTitle, commentId, content, nickname, createTime, likeCount, replied, ...}]}`；`reply_comment` → `{success, mode: dry|execute, ok, dryOk, errors, results:[{status, detail, ...}], logFile}`。
