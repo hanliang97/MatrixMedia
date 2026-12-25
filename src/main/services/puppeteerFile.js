@@ -6,7 +6,6 @@ import { addExtra } from "puppeteer-extra";
 import pie from "puppeteer-in-electron";
 import { installSameSitePopupPolicy } from "./windowNavigationGuard.js";
 import path from "path";
-import fs from "fs";
 import publishToutiaoArticle from "./upLoad/ttArticle.js";
 import Type from "./Type";
 import { UPLOAD_WINDOW_AUTO_CLOSE_MS } from "./upLoad/uploadTimeouts.js";
@@ -17,7 +16,8 @@ import {
   getPublishAttemptLimit,
   isXhsPlatform,
 } from "../../shared/xhsPublishPolicy.js";
-import { resolveChromePath } from "./chromeConfig.js";
+import { checkPublishLogin, invalidateLogin } from "./accountLoginCheck.js";
+import { xhsBrowser } from "./xhsAccountBrowser.js";
 import xhsChromeHandler from "./upLoad/xhsChrome.js";
 import { isNewGzhEditor, isPlatformLoginUrl } from "../../shared/platformPageState.js";
 import {
@@ -37,10 +37,9 @@ import {
 } from "../../shared/articleContent.js";
 
 /**
- * 活动中心埋点（仅事件上报，不改变任务行为/回执/退出码）：
- * 登录态巡检等内部任务（pt 带「状态/登录」后缀）不进活动中心。
+ * 仅实际发布任务需要验证和上报活动，避免内部登录态巡检触发验证。
  */
-function shouldReportActivity(data) {
+function isPublishTask(data) {
   const pt = String((data && data.pt) || "");
   if (!pt) return false;
   return !pt.includes("状态") && !pt.includes("登录");
@@ -61,12 +60,16 @@ function activityBaseOf(data) {
 
 /** 包装 transport：终态回执（done/noLogin）透传前同步上报活动中心 */
 function wrapActivityTransport(data, transport) {
-  if (!shouldReportActivity(data)) return transport;
+  if (!isPublishTask(data)) return transport;
   if (!transport || typeof transport.reply !== "function") return transport;
   return {
     onStart: transport.onStart,
     reply(channel, ...args) {
       try {
+        // 重试耗尽也可能发送 noLogin，仅平台明确报告失效时撤销验证。
+        if (channel === "puppeteerFile-done" && args[0]?.loginRequired === true && !args[0].loginCheckBlocked) {
+          invalidateLogin(data);
+        }
         if (channel === "puppeteerFile-done") {
           const payload = args[0] || {};
           const status = payload.skipped
@@ -308,7 +311,7 @@ export function createPuppeteerTaskRuntime({ runTask }) {
 const puppeteerTaskRuntime = createPuppeteerTaskRuntime({
   runTask(task, queueDone) {
     // 活动中心：任务真正开始执行时上报（排队期间不上报，避免虚假「执行中」）
-    if (shouldReportActivity(task.data)) {
+    if (isPublishTask(task.data)) {
       emitActivityEvent({
         kind: "started",
         ...activityBaseOf(task.data),
@@ -341,11 +344,6 @@ export function cancelPuppeteerTaskById(taskId, reason) {
 }
 
 let openPublishWindows = new Set();
-
-// 跟踪小红书真实 Chrome 浏览器实例，
-// 避免重新发布时因 userDataDir 被上一次的 Chrome 锁定而打开 about:blank。
-let _lastXhsRealChromeBrowser = null;
-let _lastXhsRealChromePid = null;
 
 export function hasActivePublishTasks() {
   return (
@@ -460,7 +458,7 @@ function isExpectedPublishUrl(data, currentUrl) {
  */
 export function registerPuppeteerIpc() {
   ipcMain.on("puppeteerFile", async (event, args) => {
-    enqueueTask(args, createIpcTransport(event));
+    enqueueTask({ ...args, manualLoginCheck: true }, createIpcTransport(event));
   });
   ipcMain.on("puppeteerFile:cancelAll", (event, args = {}) => {
     const result = cancelPuppeteerTasks(args.reason);
@@ -539,6 +537,26 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     data.partition,
     String(data.pt || "").replace(/状态$/, "")
   );
+  if (isPublishTask(data)) {
+    let cancelled = false;
+    runtimeTask.setCancelHandler(reason => {
+      cancelled = true;
+      try {
+        transport.reply("puppeteerFile-done", { ...data, status: false, interrupted: true, message: reason });
+      } finally { queueDone(); }
+    });
+    const blocked = await checkPublishLogin(data, !data.manualLoginCheck);
+    if (cancelled) return;
+    if (blocked) {
+      const payload = { ...data, ...blocked, status: false };
+      if (data.scheduledTask) payload.message = "定时任务已暂停，本次未发布。" + blocked.message;
+      try {
+        if (blocked.loginRequired) transport.reply("puppeteer-noLogin", payload);
+        transport.reply("puppeteerFile-done", payload);
+      } finally { queueDone(); }
+      return;
+    }
+  }
   const isXhsTask = isXhsPlatform(data.pt);
   if (data.nativeScheduleAt || data.scheduleMode === "native") {
     try {
@@ -566,6 +584,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
   let activeBrowser = null;
   let activeWin = null;
   let activePage = null;
+  let chromePublishPage = null;
   let autoCloseTimer = null;
   let actionCheckTimer = null;
   const retryDelay = 1000;
@@ -654,9 +673,6 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     if (win && data.closeWindowAfterPublish !== false) closePublishWinProgrammatically(win);
   };
 
-  // 小红书 + 真实 Chrome 浏览器发布（替代 Electron BrowserWindow）
-  let _xhsRealChromeFallback = false;
-
   /**
    * 任务终结前截一张发布页，作为失败原因的证据。
    *
@@ -678,213 +694,54 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
 
   const runXhsRealChrome = async () => {
     if (finished) return;
-    let realBrowser = null;
-
-    // 使用独立的持久化 userDataDir：
-    // - 不能用用户真实 Chrome 目录（Chrome 禁止默认目录开 remote-debugging）
-    // - 不能用临时目录（每次丢失登录态）
-    // - 用 app userData 下的固定目录，首次登录后 cookie 持久保存，后续发布自动复用
-    const chromeDataDir = path.join(
-      app.getPath("userData"),
-      "chrome-xhs-profile"
-    );
-
     try {
-      // 1. 获取 Chrome 路径
-      const chromePath = resolveChromePath();
-      if (!chromePath) {
-        console.error(
-          "[xhs-chrome] 未找到 Chrome 浏览器，回退到 Electron 窗口模式"
-        );
-        _xhsRealChromeFallback = true;
-        return createWindowAndAttempt();
+      const browser = await xhsBrowser(data.partition);
+      if (finished) return;
+      // 仅操作本任务创建的标签页。账号后台或另一次验证可能也有尚未导航的空白页。
+      const page = await browser.newPage();
+      if (finished) {
+        await page.close().catch(() => {});
+        return;
       }
-      console.log("[xhs-chrome] 使用 Chrome:", chromePath);
-
-      // 2. 代理配置
-      await applyAccountProxyForTask({
-        partition: data.partition,
-        phone: data.phone,
-        pt: data.pt,
-      });
-
-      // 2.5 关闭上一次遗留的 Chrome 实例，释放 userDataDir 的 profile 锁。
-      //     否则 puppeteerCore.launch 会因 profile 被占而打开 about:blank。
-      if (_lastXhsRealChromePid) {
-        console.log(
-          "[xhs-chrome] 检测到上次遗留的 Chrome 进程 PID=" +
-            _lastXhsRealChromePid +
-            "，先关闭..."
-        );
-        try {
-          process.kill(_lastXhsRealChromePid);
-        } catch (e) {
-          console.warn(
-            "[xhs-chrome] 关闭上次 Chrome 进程失败（可能已退出）:",
-            e?.message || e
-          );
-        }
-        _lastXhsRealChromePid = null;
-        _lastXhsRealChromeBrowser = null;
-        // 等待 Chrome 进程完全退出并释放 profile 锁
-        await new Promise((r) => setTimeout(r, 1500));
+      chromePublishPage = page;
+      await page.goto(data.url, { waitUntil: "domcontentloaded", timeout: 60000 });
+      if (finished) return;
+      const current = new URL(page.url());
+      if (current.origin !== "https://creator.xiaohongshu.com" || !current.pathname.startsWith("/publish/")) {
+        const loginRequired = isPlatformLoginUrl(data.pt, current.href);
+        const payload = { ...data, status: false, loginRequired,
+          message: loginRequired ? "小红书登录已失效，请重新登录" : "未能打开小红书发布页，请重试" };
+        if (loginRequired) safeReply("puppeteer-noLogin", payload);
+        safeReply("puppeteerFile-done", payload);
+        finishOnce();
+        return;
       }
-      // 兜底：即使没有保存 PID（用户手动关了 Chrome 但锁文件未清理），
-      // 也尝试删除 SingletonLock 文件，防止 Chrome 启动后无法使用该 profile。
-      try {
-        const lockFile = path.join(chromeDataDir, "SingletonLock");
-        if (fs.existsSync(lockFile)) {
-          fs.unlinkSync(lockFile);
-          console.log("[xhs-chrome] 已清理残留的 SingletonLock 文件");
-        }
-      } catch (e) {
-        console.warn("[xhs-chrome] 清理 SingletonLock 失败:", e?.message || e);
-      }
-
-      // 3. 启动真实 Chrome
-      //    关键：ignoreDefaultArgs: ['--enable-automation'] 去掉自动化标志，
-      //    否则页面顶部会出现「Chrome 正受到自动测试软件的控制」横幅，
-      //    小红书检测到后直接 401 拒绝登录态。
-      realBrowser = await puppeteerCore.launch({
-        executablePath: chromePath,
-        headless: false,
-        userDataDir: chromeDataDir,
-        ignoreDefaultArgs: ["--enable-automation"],
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-blink-features=AutomationControlled",
-          "--no-first-run",
-          "--no-default-browser-check",
-        ],
-        defaultViewport: { width: 1300, height: 800 },
-        protocolTimeout: DEVTOOLS_PROTOCOL_TIMEOUT_MS,
-      });
-
-      // 4. 创建 page 并注入反检测脚本
-      const page =
-        (await realBrowser.pages())[0] || (await realBrowser.newPage());
-
-      // 注入反自动化检测（在页面 JS 执行前生效）
-      await page.evaluateOnNewDocument(() => {
-        // 抹掉 webdriver 标记
-        Object.defineProperty(navigator, "webdriver", { get: () => false });
-        // 补全 window.chrome
-        if (!window.chrome) window.chrome = {};
-        window.chrome.runtime = window.chrome.runtime || {};
-      });
-
-      // 5. 导航到发布页
-      console.log("[xhs-chrome] 导航到发布页:", data.url);
-      await page.goto(data.url, {
-        waitUntil: "domcontentloaded",
-        timeout: 60000,
-      });
-
-      // 6. 检测登录状态：如果被重定向到登录页，提示用户登录
-      const LOGIN_WAIT_TIMEOUT = 5 * 60 * 1000;
-      const LOGIN_CHECK_INTERVAL = 2000;
-      const isOnPublishPage = (url) =>
-        url && url.includes("creator.xiaohongshu.com/publish");
-
-      let currentUrl = page.url();
-      if (!isOnPublishPage(currentUrl)) {
-        console.log(
-          "[xhs-chrome] 未在发布页，可能未登录，当前 URL:",
-          currentUrl
-        );
-
-        // 弹窗提醒用户去浏览器登录
-        dialog
-          .showMessageBox({
-            type: "info",
-            title: "小红书 - 真实浏览器登录",
-            message: "请在 Chrome 浏览器中登录小红书",
-            detail:
-              "首次使用真实浏览器发布需要登录一次小红书创作者平台。\n登录成功后将自动继续发布，后续不再需要重复登录。\n\n最多等待 5 分钟。",
-            buttons: ["知道了"],
-            noLink: true,
-          })
-          .catch(() => {});
-
-        // 轮询等待用户登录
-        const loginStartTime = Date.now();
-        let loggedIn = false;
-        while (Date.now() - loginStartTime < LOGIN_WAIT_TIMEOUT) {
-          await new Promise((r) => setTimeout(r, LOGIN_CHECK_INTERVAL));
+      // 共用连接由账号窗口管理，单次任务结束时保留浏览器和其他标签页。
+      // Chrome 适配器会自行处理异常，直接转发失败回执，避免被当作没有回执的提交。
+      await xhsChromeHandler(page, data, { disconnect() {} }, {
+        reply(channel, payload) {
           if (finished) return;
-          try {
-            currentUrl = page.url();
-          } catch (_) {
-            continue;
-          }
-          if (isOnPublishPage(currentUrl)) {
-            loggedIn = true;
-            console.log("[xhs-chrome] 用户已登录，到达发布页");
-            break;
-          }
-          // 登录后到了创作者中心但不在发布页，帮用户跳转
-          if (
-            currentUrl.includes("creator.xiaohongshu.com") &&
-            !currentUrl.includes("/login")
-          ) {
-            console.log("[xhs-chrome] 已登录，自动跳转到发布页");
-            try {
-              await page.goto(data.url, {
-                waitUntil: "domcontentloaded",
-                timeout: 30000,
-              });
-              if (isOnPublishPage(page.url())) {
-                loggedIn = true;
-                break;
-              }
-            } catch (_) {}
-          }
-        }
-        if (!loggedIn) {
-          throw new Error("等待登录超时（5 分钟），请登录后重试");
-        }
-        await new Promise((r) => setTimeout(r, 2000));
-      } else {
-        console.log("[xhs-chrome] 浏览器已登录，直接发布");
-      }
-
-      // 7. 执行发布
-      await xhsChromeHandler(page, data, realBrowser, createAttemptTransport());
+          if (channel !== "puppeteerFile-done") return safeReply(channel, payload);
+          if (payload?.loginRequired) safeReply("puppeteer-noLogin", payload);
+          safeReply("puppeteerFile-done", payload);
+          finishOnce();
+        },
+      });
       finishWithoutReceipt();
     } catch (err) {
-      console.error("[xhs-chrome] 真实浏览器发布失败:", err?.message || err);
+      if (finished) return;
       safeReply("puppeteerFile-done", {
-        ...data,
-        status: false,
-        message: `真实浏览器发布失败: ${err?.message || err}`,
+        ...data, status: false, message: `真实浏览器发布失败: ${err?.message || err}`,
       });
       finishOnce();
-    } finally {
-      // 保存 browser 引用和 Chrome 子进程 PID，下次 runXhsRealChrome 时
-      // 先杀死旧进程释放 userDataDir 的 profile 锁，避免新实例打开 about:blank。
-      // 这里只断开 puppeteer ↔ Chrome 的 DevTools 连接，不杀死 Chrome 进程，
-      // 让用户可以在浏览器中手动完成操作或查看结果。
-      if (realBrowser) {
-        _lastXhsRealChromeBrowser = realBrowser;
-        try {
-          const proc = realBrowser.process();
-          _lastXhsRealChromePid = proc && proc.pid ? proc.pid : null;
-        } catch (_) {
-          _lastXhsRealChromePid = null;
-        }
-        try {
-          realBrowser.disconnect();
-        } catch (_) {}
-      }
     }
   };
 
   const createWindowAndAttempt = async () => {
     if (finished) return;
 
-    // 小红书 + 真实浏览器模式开关（fallback 时跳过，避免循环）
-    if (isXhsTask && data.useRealBrowser && !_xhsRealChromeFallback) {
+    // 只在通过验证的浏览器环境中发布。
+    if (isXhsTask && data.useRealBrowser) {
       return runXhsRealChrome();
     }
 
@@ -1652,6 +1509,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     runtimeTask.setCancelHandler((reason) => {
       if (finished) return;
       const message = reason || "上传任务已主动中断";
+      // 断开共享连接会影响同账号的其他页面。只关闭发布页，阻止取消后继续操作表单。
+      if (chromePublishPage) chromePublishPage.close().catch(() => {});
       if (isGzhArticle && data.gzhSubmitAttempted) {
         safeReply("puppeteerFile-done", {
           ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,

@@ -62,6 +62,7 @@ async function testPublishVideoSkippedAndTimeout() {
   };
   global.__mmSkippedExitHarness = harness;
   const stubs = new Map([
+    ["./accountLoginCheck.js", "exports.checkPublishLogin = async () => null;"],
     ["./puppeteerFile", "module.exports = { runPuppeteerTask: global.__mmSkippedExitHarness.runPuppeteerTask, cancelPuppeteerTaskById: global.__mmSkippedExitHarness.cancelPuppeteerTaskById };"],
     ["../server/utils", "module.exports = { changeData: global.__mmSkippedExitHarness.changeData };"],
     ["./resolvePublishFile", "module.exports = { isRemotePublishFile: () => false, resolvePublishFile: async (p) => ({ localPath: p, cleanup: null }), guessFileNameFromUrl: () => '' };"],

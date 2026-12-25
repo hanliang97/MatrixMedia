@@ -73,6 +73,16 @@ xvfb-run -a ./MatrixMedia-*-linux-x86_64.AppImage cli login -p dy --phone 138001
 
 若 stdout 不是 TTY（如管道重定向），终端截图可能无法正常展示，请在可交互终端中执行。参数见 `cli login --help`。成功后再执行 `cli publish`。
 
+## 发布前登录验证
+
+视频和图文共用账号验证结果。验证成功后最长有效 72 小时，已知凭据更早到期时按较早时间失效。查看后台、启动软件或发布成功都不会延长有效期。同一账号跨分组同步，小红书的 Chrome 模式和内置窗口分别验证。
+
+在桌面端，点击账号旁的「验证登录」或「待验证」可单独验证。分组验证跳过仍有效的账号。任一已选账号未通过时整批不提交，补验成功后需再次点击发布。旧版仅保存在界面的验证记录升级后需重新验证一次。
+
+`cli accounts -p xhs --json` 支持 `xhs`、`xiaohongshu` 和 `小红书`。查询按账号的 `useRealBrowser` 设置读取与桌面端一致的验证记录，不启动浏览器、不续期。有效记录返回 `loggedIn: true`，`expireAt` 为验证截止时间（毫秒）。明确失效的账号返回 `loggedIn: false`，可用 `--logged-out` 筛选。尚未验证、已过期、验证中或暂时无法确认时，返回 `loggedIn: false` 和 `verificationPending: true`，原因见 `reason`。这类账号显示为「待验证」，不计入 `--logged-in` 或 `--logged-out`。
+
+CLI、HTTP、MCP 和软件定时任务缺少有效记录时会先在线验证。明确未登录时返回 `login_required`（CLI 退出码 5），无法确认时停止发布并返回 `failed`（CLI 退出码 3）。软件定时任务到点补验失败后不会自行补发，需在验证通过后重新排期。已提交给平台的原生定时任务由平台执行。
+
 ## 发布视频
 
 ```bash

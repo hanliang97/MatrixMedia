@@ -120,16 +120,28 @@ async function fetchAccounts(cmd, args, opts = {}) {
   // JSON 数组独占首行（stdout 里还有 [startup] 等日志行，不能用 indexOf("[") 定位）
   const startLine = r.stdout.findIndex((l) => /^\s*\[\s*$/.test(l));
   const endLine = r.stdout.map((l) => /^\s*\]\s*$/.test(l)).lastIndexOf(true);
-  let accounts = [];
+  let accounts = null;
   if (startLine >= 0 && endLine > startLine) {
     try {
       const parsed = JSON.parse(r.stdout.slice(startLine, endLine + 1).join("\n"));
       if (Array.isArray(parsed)) accounts = parsed;
     } catch (_) {
-      /* 解析失败按空处理 */
+      /* 保留解析失败状态，避免误报所有账号未登录 */
     }
+  } else if (r.stdout.some(line => /^\s*\[\s*\]\s*$/.test(line))) {
+    accounts = [];
   }
-  return { accounts, version, raw: r };
+  if (r.code === 0 && !accounts) throw new Error("无法解析 cli accounts 的账号列表，已停止预检");
+  return { accounts: accounts || [], version, raw: r };
 }
 
-module.exports = { runCli, parseReceipt, parseAppVersion, collectEvidence, fetchAccounts };
+// 预检与实际选择账号共用一个结果。指定账号时不能借用同平台其他账号的登录状态。
+function selectPreflightAccount(accounts, platform, phone) {
+  const matches = accounts.filter(a => a.pt === platform && (!phone || String(a.phone) === String(phone)));
+  const ready = matches.find(a => a.loggedIn);
+  if (ready) return { phone: ready.phone };
+  if (!matches.length) return { phone, skipReason: "未找到匹配的账号" };
+  return { phone, skipReason: matches.some(a => a.verificationPending) ? "登录状态待验证" : "未登录" };
+}
+
+module.exports = { runCli, parseReceipt, parseAppVersion, collectEvidence, fetchAccounts, selectPreflightAccount };

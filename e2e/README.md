@@ -20,7 +20,7 @@
    （`--skip-build` 跳过，`--rebuild` 强制）。若 `yarn dev` 正在运行会自动跳过构建
    并复用当前 dist（两者会争用 dist 与 5858 调试端口，跑 e2e 前建议先停掉 dev）；
 2. 目标平台账号已登录（`cli accounts` 可查），账号分组用 `--phone` 透传；
-3. 生成测试视频需要 ffmpeg（或用 `--video` 指定已有 mp4，建议 <10MB 竖屏）；
+3. 生成测试视频需要 ffmpeg。头条使用横屏测试卡，其他平台使用竖屏测试卡。也可以用 `--video` 指定已有 mp4。头条页面没有可用的存草稿按钮时应停止，禁止改点发布。
 4. **运行产物必须包含 #42 修复**（回执带 `draftVerified` 字段）。旧产物仍可跑，
    但结果会标记为 `LEGACY_SUCCESS`（回报成功但无法自动确认）；
 5. 复验**打包产物**时用 `--app-mode installed`（默认探测 `/Applications/matrixmedia.app`，
@@ -53,7 +53,7 @@ node e2e/run.js --phone 123456 --video /path/to/test.mp4
 
 ## 流程（每平台）
 
-1. 预检 `cli accounts --json`：该平台未登录则跳过（`--force` 强行执行）；
+1. 预检 `cli accounts --json`。指定 `--phone` 时只检查该账号，否则选择平台上首个已登录账号。小红书使用桌面端保存的浏览器模式和验证结果；待验证、未登录或找不到匹配账号时分别说明原因并跳过。账号查询失败时停止测试。
 2. `cli publish --draft` 真实上传并点存草稿（窗口默认隐藏）；
 3. 解析 CLI 回执 JSON + `[publish]` 诊断行 + 新增失败截图 + pushData 记录；
 4. 交互模式下询问人工核对：后台草稿箱里是否真的有这条草稿（y/n/s）；
@@ -66,6 +66,7 @@ node e2e/run.js --phone 123456 --video /path/to/test.mp4
 | `PASS_VERIFIED` | App 校验到"保存成功"提示/跳转，`draftVerified=true` | 通过 |
 | `PASS_HUMAN` | App 无校验字段但人工确认后台有草稿 | 通过 |
 | `LEGACY_SUCCESS` | App 回报成功但版本不含草稿校验逻辑 | 重新打包安装 App 后重跑 |
+| `UNEXPECTED_PUBLISH` | 草稿请求收到了公开发布回执 | 立即停止后续测试，按测试标题核对后台作品 |
 | `NEEDS_ATTENTION` | App 无法确认（退出码 4）或「App 说成功但后台没草稿」 | **取 evidence 校准信号文案** |
 | `FAIL` / `TIMEOUT` / `ERROR` | 发布失败 / 超时 / 执行异常 | 看 stderr 与失败截图 |
 

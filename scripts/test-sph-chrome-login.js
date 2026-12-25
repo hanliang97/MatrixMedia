@@ -129,7 +129,7 @@ function fixture(options = {}) {
   assert.strictEqual(f.events.at(-1)[0], "close");
   const launch = f.events.find(e => e[0] === "launch")[1];
   assert.strictEqual(launch.headless, false);
-  assert.ok(launch.userDataDir.startsWith("/fixture/app-data/chrome-sph-login/"));
+  assert.strictEqual(path.dirname(launch.userDataDir), path.join("/fixture/app-data", "chrome-sph-login"));
   assert.ok(!launch.userDataDir.includes("water-drop"), "凭据目录不得直接拼用户输入");
   assert.ok(!JSON.stringify(r).includes(SECRET));
 

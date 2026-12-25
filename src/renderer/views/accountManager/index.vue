@@ -13,8 +13,8 @@
           账号：{{ accountDisplayName }}
         </el-tag>
         <el-tag size="medium">平台：{{ title }}</el-tag>
-        <el-button type="primary" :loading="opening" :disabled="openingChrome" @click="openLoginWindow">
-          打开登录窗口
+        <el-button type="primary" :loading="opening" :disabled="openingChrome" @click="openBackend()">
+          打开账号后台
         </el-button>
         <el-button v-if="title === '视频号'" :loading="openingChrome" :disabled="opening" @click="openSphChromeLogin">
           使用 Chrome 登录
@@ -28,12 +28,37 @@
         <span>账号登录</span>
         <el-tag size="mini" type="success">独立窗口</el-tag>
       </div>
-      <p class="section-muted">
-        登录页：<code>{{ ptConfig[title] && ptConfig[title].index }}</code>
-      </p>
-      <p v-if="title === '视频号'" class="section-muted">
-        若内置窗口扫码后提示「没有可登录的视频号」，可尝试「使用 Chrome 登录」。鉴权通过后会自动同步到该账号；无需重复添加账号。
-      </p>
+      <div class="login-content">
+        <div class="login-info">
+          <p class="section-muted">
+            后台地址：<code>{{ backendUrl }}</code>
+          </p>
+          <p v-if="title === '视频号'" class="section-muted">
+            若内置窗口扫码后提示「没有可登录的视频号」，可尝试「使用 Chrome 登录」。鉴权通过后会自动同步到该账号；无需重复添加账号。
+          </p>
+          <p v-if="isXhsPlatform && useRealBrowser" class="section-muted">
+            将验证本账号专用的 Chrome 登录状态。首次使用独立目录时需要重新登录。
+          </p>
+        </div>
+        <div class="login-check">
+          <LoginCheckStatus
+            v-if="partition"
+            :partition="partition"
+            :platform="title"
+            :real-chrome="useRealBrowser"
+            @checking="checkingLogin = $event"
+            @login="openBackend(true)"
+          />
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="checkingLogin"
+            :disabled="opening || openingChrome"
+            @click="verifyLogin"
+          >{{ checkingLogin ? '验证中' : '验证登录' }}</el-button>
+        </div>
+      </div>
     </el-card>
 
     <el-card v-if="!['知乎', '公众号'].includes(title)" class="section-card" shadow="never">
@@ -49,7 +74,7 @@
       <!-- 小红书平台：使用真实浏览器开关 -->
       <template v-if="isXhsPlatform">
         <p class="section-tip">
-          开启后将使用本机安装的 Chrome 浏览器代替内置窗口进行发布，从根源上避免小红书 AI 自动化检测。
+          开启后使用本机 Chrome 登录、验证和发布。账号的 Chrome 登录状态与内置窗口相互独立。
         </p>
         <el-form label-width="120px" class="form-block">
           <el-form-item label="使用真实浏览器">
@@ -139,7 +164,7 @@
         <span v-if="proxyDisplay" class="card-sub">{{ proxyDisplay }}</span>
       </div>
       <p class="section-tip">
-        为该账号配置独立代理后，登录窗口与视频发布都使用第一个启用代理。支持
+        为该账号配置独立代理后，账号后台与视频发布都使用第一个启用代理。支持
         <code>http://host:port</code>、<code>http://user:pass@host:port</code>、
         <code>socks5://host:port</code>、<code>socks5://user:pass@host:port</code>
         （带认证的代理会自动走本地代理桥）等格式；也支持直接粘贴
@@ -206,9 +231,11 @@
 
 <script>
 import { ipcRenderer } from "electron";
-import ptConfig from "@/utils/configUrl";
 import dataRequest from "@/utils/dataRequest";
-import openLoginWindow from "@/utils/openLoginWindow";
+import ptConfig from "@/utils/configUrl";
+import { openAccountBackend } from "@/utils/openLoginWindow";
+import LoginCheckStatus from "@/components/LoginCheckStatus.vue";
+import { verifyAccountLogin } from "@/utils/verifyAccountLogin";
 import { usePermissionStore } from "@/store/permission";
 import { useAppStore } from "@/store/app";
 import {
@@ -228,14 +255,15 @@ import {
 import { isXhsPlatform } from "../../../shared/xhsPublishPolicy.js";
 
 export default {
+  components: { LoginCheckStatus },
   data() {
     return {
-      ptConfig,
       partition: "persist:",
       title: "",
       urldata: {},
       opening: false,
       openingChrome: false,
+      checkingLogin: false,
       proxyList: [],
       savingProxy: false,
       defaultPublishToDraft: false,
@@ -250,6 +278,9 @@ export default {
   },
 
   computed: {
+    backendUrl() {
+      return ptConfig[this.title]?.dashboard || "";
+    },
     isXhsPlatform() {
       return isXhsPlatform(this.title);
     },
@@ -268,20 +299,10 @@ export default {
 
   mounted() {
     this.syncRouteMeta(this.$route);
-    this._autoOpenTimer = setTimeout(() => {
-      this.openLoginWindow();
-    }, 300);
   },
   beforeRouteUpdate(to, _from, next) {
-    if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
     this.syncRouteMeta(to);
-    this._autoOpenTimer = setTimeout(() => {
-      this.openLoginWindow();
-    }, 300);
     next();
-  },
-  beforeDestroy() {
-    if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
   },
   methods: {
     syncRouteMeta(route) {
@@ -291,6 +312,12 @@ export default {
       this.title = route.meta.title;
       this.loadProxyFromMeta();
       this.loadPublishSettingsFromMeta();
+    },
+    verifyLogin() {
+      if (this.opening || this.openingChrome || this.checkingLogin) return;
+      return verifyAccountLogin({
+        ...this.urldata, pt: this.title, useRealBrowser: this.useRealBrowser,
+      });
     },
     loadProxyFromMeta() {
       const proxy = (this.urldata && this.urldata.proxy) || {};
@@ -534,7 +561,6 @@ export default {
     },
     async openSphChromeLogin() {
       if (this.opening || this.openingChrome || this.title !== "视频号") return;
-      if (this._autoOpenTimer) clearTimeout(this._autoOpenTimer);
       this.openingChrome = true;
       try {
         const result = await ipcRenderer.invoke("open-sph-chrome-login", {
@@ -548,55 +574,15 @@ export default {
         this.openingChrome = false;
       }
     },
-    async openLoginWindow() {
-      if (this.openingChrome) return;
-      if (!this.ptConfig[this.title]) {
-        this.$message.error("未找到平台配置：" + this.title);
-        return;
-      }
-
-      // 小红书 + 开启真实浏览器：通过 puppeteer-core 启动本机 Chrome，
-      // 与发布流程共享同一个 userDataDir，登录态自动复用到发布
-      if (this.isXhsPlatform && this.useRealBrowser) {
-        this.opening = true;
-        try {
-          const result = await ipcRenderer.invoke("open-xhs-real-chrome-login", {
-            url: this.ptConfig[this.title].index,
-          });
-          if (!result || result.ok === false) {
-            this.$message.error((result && result.message) || "打开真实浏览器失败");
-          } else if (result.reused) {
-            this.$message.info("已切换到已打开的 Chrome 窗口");
-          } else {
-            this.$message.success("已在真实浏览器中打开小红书");
-          }
-        } catch (e) {
-          this.$message.error(
-            "打开真实浏览器失败：" + (e && e.message ? e.message : e)
-          );
-        } finally {
-          this.opening = false;
-        }
-        return;
-      }
-
+    async openBackend(login = false) {
+      if (this.opening || this.openingChrome) return;
       this.opening = true;
       try {
-        const result = await openLoginWindow({
-          partition: this.partition,
-          url: this.ptConfig[this.title].index,
+        await openAccountBackend({
+          ...this.urldata,
           pt: this.title,
-          phone: this.urldata.phone,
-        });
-        if (!result || result.ok === false) {
-          this.$message.error((result && result.message) || "打开登录窗口失败");
-        } else if (result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
-        }
-      } catch (e) {
-        this.$message.error(
-          "打开登录窗口失败：" + (e && e.message ? e.message : e)
-        );
+          useRealBrowser: this.useRealBrowser,
+        }, { login });
       } finally {
         this.opening = false;
       }
@@ -698,6 +684,26 @@ export default {
 
 .form-block {
   margin-top: 4px;
+}
+
+.login-content,
+.login-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.login-info {
+  flex: 1 1 360px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.login-check {
+  margin-left: auto;
+  justify-content: flex-end;
+  font-size: 13px;
 }
 
 .proxy-list {

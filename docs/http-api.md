@@ -175,7 +175,8 @@
 
 - 参数错误：HTTP `400`
 - 单平台发布失败（如上传/填写失败）：HTTP `200`，但 `success: false`、`exitCode: 3`
-- 登录态失效：HTTP `200`，`success: false`、`status: login_required`、`exitCode: 5`（需重新扫码后重跑）
+- 发布前会检查每个目标账号的[登录验证记录](./cli.md#发布前登录验证)。任一账号验证未通过时，整批不提交，`results` 为空数组，不创建定时任务。
+- 登录态失效时返回 HTTP `200`，`success: false`、`status: login_required`、`exitCode: 5`。暂时无法确认登录时返回 `status: failed`、`exitCode: 3`。
 - 用户手动关闭发布窗口跳过发布：HTTP `200`，`success: false`、`status: skipped`、`exitCode: 6`
 - 视频号链接添加失败但草稿保存成功：HTTP `200`，`success: false`、`status: needs_attention`、`exitCode: 4`
 - 多平台：HTTP 只表示任务是否提交成功，最终结果请查询发布记录

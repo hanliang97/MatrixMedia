@@ -92,7 +92,7 @@ async function run({ cli, empty, script }) {
 }
 
 async function exercise({ cli, script, env, home }) {
-  const launch = args => new Promise((resolve, reject) => {
+  const launch = (args, expectedCode = 0) => new Promise((resolve, reject) => {
     const child = spawn(require("electron"), [script, ...args],
       { env, cwd: repo, windowsHide: true, timeout: 55000, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
@@ -100,7 +100,7 @@ async function exercise({ cli, script, env, home }) {
     child.stdout.setEncoding("utf8").on("data", collect);
     child.stderr.setEncoding("utf8").on("data", collect);
     child.once("error", reject);
-    child.once("close", code => code === 0 ? resolve(output) : reject(Error("Electron " + code + "\n" + output)));
+    child.once("close", code => code === expectedCode ? resolve(output) : reject(Error("Electron " + code + "\n" + output)));
   });
   if (cli) {
     for (const cmd of ["stats", "stats-sync", "stats-work", "history", "accounts", "publish", "publish-article"]) {
@@ -110,7 +110,19 @@ async function exercise({ cli, script, env, home }) {
     }
     const stats = await launch(["cli", "stats", "-p", "dy", "--account-key", "B2"]);
     assert.match(stats, /"plays"\s*:\s*234/);
-    console.log("✓ CLI 帮助、定时参数及模拟目录中的逐账号统计");
+    // 无登录记录的模拟分区必须在上传和登记排期之前停止。
+    const video = path.join(home, "check.mp4");
+    const article = path.join(home, "check.md");
+    fs.writeFileSync(video, "fixture");
+    fs.writeFileSync(article, "仅用于本地验证拦截。");
+    for (const args of [
+      ["publish", "-p", "dy", "-f", video, "--draft"],
+      ["publish-article", "-p", "juejin", "--file", article, "--publish-at", "2090-01-02 12:00:00"],
+    ]) {
+      const result = await launch(["cli", ...args, "--phone", "FixtureOnly", "-t", "验证拦截测试"], 5);
+      assert.match(result, /"resultStatus"\s*:\s*"login_required"/);
+    }
+    console.log("✓ CLI 帮助、逐账号统计、未登录时阻止视频草稿和文章定时发布");
     return;
   }
   const express = require("express");

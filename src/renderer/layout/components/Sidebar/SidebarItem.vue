@@ -50,6 +50,8 @@
           <el-menu-item
             class="platform-menu-item"
             :index="resolvePath(child.path)"
+            :title="isAccountGroup ? '双击打开账号后台' : undefined"
+            @dblclick.native="onAccountDoubleClick(child)"
           >
             <img
               v-if="ptIconSrc(child.meta && child.meta.pt)"
@@ -74,6 +76,7 @@
 
 <script>
 import { accountDisplayLabel } from "../../../../shared/accountIdentity.js";
+import { openAccountBackend } from "@/utils/openLoginWindow";
 
 const PT_ICON_STEM = {
   抖音: "dy",
@@ -111,6 +114,9 @@ export default {
     },
   },
   computed: {
+    isAccountGroup() {
+      return this.basePath.startsWith("/accountManager/");
+    },
     // 顶层叶子项（无二级菜单，点击直达），如数据统计模块的「所有账号」与分组项
     isSidebarLeaf() {
       return Boolean(this.item.meta && this.item.meta.sidebarLeaf);
@@ -127,6 +133,11 @@ export default {
   },
   methods: {
     accountDisplayLabel,
+    onAccountDoubleClick(child) {
+      if (this.isAccountGroup && child.meta?.pt) {
+        openAccountBackend(child.meta);
+      }
+    },
     resolvePath(...paths) {
       return this.basePath + "/" + paths[0];
     },

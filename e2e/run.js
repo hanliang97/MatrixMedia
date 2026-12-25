@@ -38,6 +38,7 @@ const {
   parseAppVersion,
   collectEvidence,
   fetchAccounts,
+  selectPreflightAccount,
 } = require("./lib/cli");
 const { ensureVideo } = require("./lib/video");
 const { consoleTable, writeArtifacts, ATTENTION_RESULTS } = require("./lib/report");
@@ -194,10 +195,10 @@ function classify({ r, receipt, hasVerifyLogic }) {
     return "SKIPPED_USER_CLOSE";
   }
   if (r.code === 0 && receipt) {
+    if (receipt.publishMode === "publish" || receipt.resultStatus === "success") return "UNEXPECTED_PUBLISH";
     if (receipt.draftVerified === true) return "PASS_VERIFIED";
     if (!hasVerifyLogic) return "LEGACY_SUCCESS";
-    if (receipt.draftVerified === false) return "NEEDS_ATTENTION";
-    return "PASS_VERIFIED";
+    return "NEEDS_ATTENTION";
   }
   if (r.code === 4) return "NEEDS_ATTENTION";
   if (r.code === 3 || r.code === 5) return "FAIL";
@@ -284,36 +285,33 @@ async function main() {
 
   // 预检：App 版本 + 各平台登录态（accounts --json 只读）
   let appVersion = "";
-  const loginByName = {};
   const preflightAccounts = [];
   if (!flags.dryRun) {
     console.log("预检：cli accounts --json 查询登录态…");
     const accountsCmd = buildCommand(["accounts", "--json"]);
-    const { accounts, version } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
+    const { accounts, version, raw } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
       cwd: accountsCmd.cwd,
     });
+    if (raw.code !== 0 || raw.timedOut) throw new Error("无法读取账号登录状态，已停止预检");
     appVersion = version;
     preflightAccounts.push(...accounts);
-    for (const acc of accounts) {
-      if (!loginByName[acc.pt] || acc.loggedIn) {
-        loginByName[acc.pt] = Boolean(acc.loggedIn);
-      }
-    }
     console.log(`App 版本: ${appVersion || "未知"}`);
   }
 
   // 文章草稿不生成视频，也不走视频发布入口。
   let video = flags.video;
+  let ttVideo;
   if (article) {
     console.log(`测试文档: ${article}\n`);
   } else if (video) {
     if (!fs.existsSync(video)) throw new Error(`--video 文件不存在: ${video}`);
   } else {
-    video = ensureVideo({
-      ffmpegPath,
-      outPath: path.join(artifactsRoot(), "fixtures", "mm-e2e-720x1280.mp4"),
-      force: flags.refreshFixture,
+    const fixture = landscape => ensureVideo({
+      ffmpegPath, landscape, force: flags.refreshFixture,
+      outPath: path.join(artifactsRoot(), "fixtures", landscape ? "mm-e2e-1280x720.mp4" : "mm-e2e-720x1280.mp4"),
     });
+    if (codes.includes("tt")) ttVideo = fixture(true);
+    video = codes.some(code => code !== "tt") ? fixture(false) : ttVideo;
   }
   if (video) console.log(`测试视频: ${video}\n`);
 
@@ -346,20 +344,15 @@ async function main() {
     results.push(result);
 
     // 登录预检
-    if (!flags.dryRun && loginByName[spec.name] === false && !flags.force) {
+    const { phone: phoneForRun, skipReason } = selectPreflightAccount(preflightAccounts, spec.name, flags.phone);
+    if (!flags.dryRun && skipReason && !flags.force) {
       result.result = "SKIPPED_NO_LOGIN";
-      result.message = `cli accounts 显示 ${spec.name} 未登录（--force 可强行执行）`;
+      result.message = `cli accounts 预检：${spec.name} ${skipReason}`;
       console.log(`[${code}] ${result.message}`);
       continue;
     }
 
     const marker = `MM-E2E-${runId}-${code}`;
-    // --phone 未指定时从预检账号里自动取该平台首个已登录分组（CLI 必填账号选择器）
-    let phoneForRun = flags.phone;
-    if (!phoneForRun) {
-      const acc = preflightAccounts.find((a) => a.pt === spec.name && a.loggedIn);
-      if (acc) phoneForRun = acc.phone;
-    }
     const cliArgs = article ? [
       "publish-article", "-p", code, "--file", article, "-t", marker,
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
@@ -367,7 +360,7 @@ async function main() {
     ] : [
       "publish",
       "-p", code,
-      "-f", video,
+      "-f", code === "tt" && ttVideo ? ttVideo : video,
       "-t", `${marker} 标题`,
       "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
       ...(spec.tags ? ["--tags", spec.tags] : []),
@@ -424,7 +417,11 @@ async function main() {
       result.message = tail.join(" | ").slice(0, 300);
     }
 
-    if (!hasVerifyLogic && ["PASS_VERIFIED", "LEGACY_SUCCESS"].includes(result.result)) {
+    if (result.result === "UNEXPECTED_PUBLISH") {
+      console.error(`[${code}] 草稿请求收到公开发布回执，停止后续测试，请立即核对 ${marker}`);
+      break;
+    }
+    if (result.result === "LEGACY_SUCCESS") {
       console.log(
         `[${code}] 提示: 回执无 draftVerified 字段，当前 App (${appVersion || "版本未知"}) 不含 #42 草稿校验逻辑，需重新打包安装后再验证`
       );
@@ -456,6 +453,7 @@ async function main() {
       appBin,
       appVersion,
       video,
+      ...(ttVideo && ttVideo !== video ? { ttVideo } : {}),
       ...(article ? { article } : {}),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
@@ -471,9 +469,12 @@ async function main() {
   return failed.length ? 1 : 0;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((e) => {
-    console.error(String((e && e.message) || e));
-    process.exit(2);
-  });
+module.exports = { classify };
+if (require.main === module) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((e) => {
+      console.error(String((e && e.message) || e));
+      process.exit(2);
+    });
+}

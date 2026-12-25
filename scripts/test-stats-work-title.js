@@ -43,6 +43,29 @@ async function main() {
   );
   assert.equal(findWorkByTitle(series, "𠮷野游记"), null, "多个前缀候选无法区分时不返回任何一条");
 
+  const episode = {
+    workId: "episode-2",
+    title: "周末探店 第二集 这次吃面 #美食",
+    itemTitle: "周末探店 第二集",
+    play: 9831,
+  };
+  const legacy = { workId: "legacy", title: "周末探店 老街小吃 #美食", play: 318 };
+  const mixed = [episode, legacy];
+  assert.equal(findWorkByTitle([episode], "周末探店"), null, "有短标题的第二集不能按系列名前缀命中");
+  assert.equal(findWorkByTitle(mixed, "周末探店")?.play, 318, "第二集不应干扰旧记录的唯一前缀匹配");
+  assert.equal(
+    findWorkByTitle([{ ...legacy, itemTitle: " \uFEFF\u200B\t" }], "周末探店")?.play,
+    318,
+    "归一化后为空的短标题仍允许前缀匹配"
+  );
+  assert.equal(findWorkByTitle(mixed, episode.itemTitle), episode, "短标题仍能精确命中第二集");
+  assert.equal(findWorkByTitle(mixed, episode.title), episode, "完整拼接串仍能精确命中第二集");
+  assert.equal(
+    findWorkByTitle([episode, { ...episode, workId: "duplicate" }], episode.itemTitle),
+    null,
+    "多条记录的短标题完全相同时不能任选一条"
+  );
+
   console.log("test-stats-work-title: 全部断言通过");
 }
 

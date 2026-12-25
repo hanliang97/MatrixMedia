@@ -88,6 +88,10 @@ async function testStartupTimeout() {
 }
 
 async function main() {
+  assert.equal(isPlatformLoginUrl("小红书", "https://creator.xiaohongshu.com/login?next=/publish"), true);
+  assert.equal(isPlatformLoginUrl("小红书", "https://creator.xiaohongshu.com/new/home?next=/login"), false);
+  assert.equal(isPlatformLoginUrl("掘金", "https://juejin.cn/login"), true);
+  assert.equal(isPlatformLoginUrl("快手", "https://example.org/login"), false);
   await testStartupOrder();
   await testStartupFailure();
   await testStartupTimeout();
