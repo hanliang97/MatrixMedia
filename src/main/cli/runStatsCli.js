@@ -9,14 +9,14 @@ import { collectAccount } from "../services/dataStats/collector.js";
 import store from "../services/dataStats/store.js";
 import { summarize } from "../services/dataStats/ledger.js";
 import { activeStatsAccounts, matchStatsAccounts } from "../services/accountLookup.js";
-import { findWorkByTitle } from "../../shared/workStatsMatch.js";
+import { findWorkByTitle, findWorkById } from "../../shared/workStatsMatch.js";
 import { buildAccountPartition } from "../../shared/accountPartition.js";
 
 function print(data) {
   console.log(JSON.stringify(data, null, 2));
 }
 
-export async function runStatsCli({ action, platform, phone, accountId: requestedAccountId, accountKey, title }) {
+export async function runStatsCli({ action, platform, phone, accountId: requestedAccountId, accountKey, title, workId }) {
   // 用同一份启用清单定位和采集，避免二次读取把停用记录或改名前的分组带回来。
   let accounts;
   try {
@@ -118,7 +118,8 @@ export async function runStatsCli({ action, platform, phone, accountId: requeste
   }
 
   if (action === "work") {
-    const hit = findWorkByTitle(works, title);
+    // 指定 --work-id 时只按 ID 查，不回退到标题（#195）
+    const hit = workId ? findWorkById(works, workId) : findWorkByTitle(works, title);
     if (!hit) {
       print({
         success: false,
@@ -126,8 +127,10 @@ export async function runStatsCli({ action, platform, phone, accountId: requeste
         group: outputPhone,
         platform,
         accountId,
-        title,
-        error: `未找到该标题的视频（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`,
+        ...(workId ? { workId } : { title }),
+        error: workId
+          ? `未找到该 ID 的视频，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`
+          : `未找到该标题的视频（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`,
       });
       return 1;
     }

@@ -32,7 +32,7 @@ export function parseStatsArgs(subArgv, action) {
   if (args.includes("--help") || args.includes("-h")) {
     return { ok: true, value: { help: true } };
   }
-  const out = { action, platform: null, phone: null, accountId: null, accountKey: null, title: null, json: false };
+  const out = { action, platform: null, phone: null, accountId: null, accountKey: null, title: null, workId: null, json: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--platform" || a === "-p") {
@@ -61,12 +61,17 @@ export function parseStatsArgs(subArgv, action) {
       if (!v.ok) return v;
       out.title = v.value;
       i = v.next;
+    } else if (a === "--work-id") {
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      out.workId = v.value.trim();
+      i = v.next;
     } else if (a === "--json") {
       out.json = true;
     } else {
       return {
         ok: false,
-        error: `未知参数: ${a}（可用: -p/--platform、--phone、--account-id、--account-key、--title、--json）`,
+        error: `未知参数: ${a}（可用: -p/--platform、--phone、--account-id、--account-key、--title、--work-id、--json）`,
       };
     }
   }
@@ -87,8 +92,14 @@ export function parseStatsArgs(subArgv, action) {
   }
   if (out.phone) out.phone = String(out.phone).trim();
 
-  if (out.action === "work" && !out.title) {
-    return { ok: false, error: "stats-work 需要 --title（视频标题）" };
+  if (out.action === "work") {
+    // 标题与作品 ID 二选一（#195）：同名视频只能按 ID 区分
+    if (out.title && out.workId) {
+      return { ok: false, error: "--title 与 --work-id 只能二选一" };
+    }
+    if (!out.title && !out.workId) {
+      return { ok: false, error: "stats-work 需要 --title（视频标题）或 --work-id（作品 ID）" };
+    }
   }
   return { ok: true, value: out };
 }
@@ -98,10 +109,10 @@ export function statsHelpText(action) {
   const usage = {
     get: "读取本地快照中的账号粉丝数据（粉丝/播放/点赞/评论/收藏）",
     sync: "立即采集该账号最新数据并写入本地快照（需该分组此平台已在 GUI 登录）",
-    work: "按标题查询某个视频的发布数据（播放/赞/评/收藏/分享/发布时间）",
+    work: "按标题或作品 ID 查询某个视频的发布数据（播放/赞/评/收藏/分享/发布时间）",
   }[action];
   return `
-用法: <应用> cli ${cmd} -p <平台> (--account-id <ID> | --account-key <键> | --phone <分组/账号名>)${action === "work" ? " --title <标题>" : ""} [选项]
+用法: <应用> cli ${cmd} -p <平台> (--account-id <ID> | --account-key <键> | --phone <分组/账号名>)${action === "work" ? " (--title <标题> | --work-id <ID>)" : ""} [选项]
 
 ${usage}
 
@@ -111,6 +122,7 @@ ${usage}
       --account-id <ID> 稳定统计账号 ID，可从账号台账的作品明细或统计回执取得
       --account-key <键> MatrixMedia 登录账号键，按指定平台匹配
       --title <标题>    仅 stats-work：完整视频标题
+      --work-id <ID>    仅 stats-work：作品 ID，与 --title 二选一；同名视频按 ID 区分
       --json            以 JSON 输出（默认即 JSON，便于脚本消费）
   -h, --help            显示本帮助
 
@@ -121,5 +133,6 @@ ${usage}
   matrixmedia cli stats -p sph --phone 123
   matrixmedia cli stats-sync -p dy --account-key A1
   matrixmedia cli stats-work -p ks --phone 123 --title "你家猫也这样睡？"
+  matrixmedia cli stats-work -p ks --phone 123 --work-id 9007199254740992
 `.trim();
 }

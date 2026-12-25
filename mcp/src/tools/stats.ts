@@ -85,25 +85,38 @@ export async function handleSyncAccountStats(args: Record<string, unknown>): Pro
   return fmt(r);
 }
 
-/* ---------------- 3. 按标题查视频发布数据 ---------------- */
+/* ---------------- 3. 按标题或作品 ID 查视频发布数据 ---------------- */
 
 export const getWorkStatsTool: Tool = {
   name: 'get_work_stats',
   description:
-    '按完整标题从账号本地作品库查询播放和互动数据，null 表示未知。status 和 lastSuccessAt 描述账号同步，' +
+    '按完整标题或作品 ID 从账号本地作品库查询播放和互动数据，null 表示未知。title 与 workId 二选一，' +
+    '同一账号有同名视频时只能用 workId 区分。status 和 lastSuccessAt 描述账号同步，' +
     '请用 work.updatedAt 确认该作品的数据时间。未完整翻页时可能查不到作品。',
   inputSchema: {
     type: 'object',
-    properties: { ...identityFields, title: { type: 'string', description: 'Full work title' } },
-    required: ['platform', 'title'],
+    properties: {
+      ...identityFields,
+      title: { type: 'string', description: 'Full work title' },
+      workId: { type: 'string', description: '作品 ID，与 title 二选一；同名视频按 ID 区分' },
+    },
+    required: ['platform'],
     anyOf: identityRequired,
+    // 二选一：oneOf 在两个都给或都不给时都不通过
+    oneOf: [{ required: ['title'] }, { required: ['workId'] }],
   },
 };
 
 export async function handleGetWorkStats(args: Record<string, unknown>): Promise<string> {
+  const hasTitle = typeof args.title === 'string' && args.title.trim() !== '';
+  const hasWorkId = typeof args.workId === 'string' && args.workId.trim() !== '';
+  if (hasTitle && hasWorkId) throw new Error('title 与 workId 只能二选一');
+  if (!hasTitle && !hasWorkId) throw new Error('请提供 title 或 workId');
   const r = await runCli([
     'stats-work', ...statsTarget(args),
-    '--title', requiredText(args.title, 'title'),
+    ...(hasWorkId
+      ? ['--work-id', requiredText(args.workId, 'workId')]
+      : ['--title', requiredText(args.title, 'title')]),
   ]);
   return fmt(r);
 }

@@ -381,6 +381,7 @@ GUI 和 CLI 共用系统文档下的 `MatrixMedia/data/account` 账号清单和�
 - `stats-sync` 与 `stats` 返回 `overview`、`metricMeta` 和 `collection`。`stats` 保留历史字段 `latest`（当日合并快照）。核对上次成功采集的指标请用 `overview`。台账界面和汇总 CSV 同时标明播放、评论的口径与来源（平台看板或作品合计）。
 - `success` 表示本次命令是否成功，`status` 对应台账中的账号状态。读取旧快照可能返回 `success=true`、`status=失败` 和 `lastAttemptFailed=true`。用 `lastAttemptAt`、`lastSuccessAt` 核对最近尝试和成功时间，单作品另看 `work.updatedAt`。时间戳单位为毫秒。
 - 汇总只使用 `scope=lifetime` 且 `complete=true` 的指标。优先采用平台看板值，作品求和还要求 `collection.paginationComplete=true`。未知值保留为 `null`，采集失败时上一份成功快照仍可查询。
+- `stats-work` 可用 `--work-id <作品ID>` 代替 `--title`，按作品 ID 精确查某一期；两者二选一，同时给是参数错误（退出码 `2`）。同一账号有同名视频时标题查询会报「未找到」，只能按 ID 区分。ID 不存在或在本库重复时报「未找到」并返回退出码 `1`，不会回退到标题查询。
 - 首次使用台账时，新快照保存在 `<userData>/data-stats-ledger/accounts/<accountId>/`，与 GUI「账号台账」页共享。旧版的 `<userData>/data-stats/<分组>/<平台>/` 和采集日志独立保留。普通启动和查询均不自动迁移旧统计。首次进入台账若显示「待采集」，请在台账内同步。
 - 早期台账已在 `data-stats` 创建账号注册表的，继续使用原位置。若两个目录都存在 `account-registry.json`，统计操作会停止，避免误用另一份账号映射。请保留两份数据，先核对归属。
 
@@ -390,6 +391,7 @@ GUI 和 CLI 共用系统文档下的 `MatrixMedia/data/account` 账号清单和�
 matrixmedia cli stats-sync -p sph --account-key A1
 matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
 matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "完整视频标题"
+matrixmedia cli stats-work -p sph --phone "工作室-主号" --work-id 9007199254740992
 ```
 
 ## 评论互动命令（comments / comments-reply / comments-probe）

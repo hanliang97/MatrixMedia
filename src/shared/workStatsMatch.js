@@ -81,3 +81,17 @@ export function findWorkByTitle(works, queryTitle) {
   });
   return boundaryMatches.length === 1 ? boundaryMatches[0] : null;
 }
+
+/**
+ * 在作品列表中按作品 ID 精确查找（#195）。
+ * 同一账号有同名视频时 findWorkByTitle 按 #162 返回 null，这里给一条按 ID 跟踪的入口。
+ * 全程按字符串比较：雪花 ID 超过 2^53 时转成 Number 会丢精度
+ * （"9007199254740992" 与 "9007199254740993" 转 Number 后相等）。
+ * 命中多条（重复 ID）时同样无法区分，返回 null —— 与 findWorkByTitle 的消歧哲学一致，不随便取第一条。
+ */
+export function findWorkById(works, workId) {
+  if (typeof workId !== "string" || !workId) return null;
+  const list = Array.isArray(works) ? works : [];
+  const hits = list.filter((w) => w && String(w.workId) === workId);
+  return hits.length === 1 ? hits[0] : null;
+}

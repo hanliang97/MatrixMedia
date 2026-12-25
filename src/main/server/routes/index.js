@@ -148,6 +148,7 @@ function resolveStatsParams(req) {
     pt,
     accountKey: Object.hasOwn(src, "accountKey") ? String(src.accountKey ?? "").trim() : undefined,
     title: src.title ? String(src.title) : "",
+    workId: src.workId ? String(src.workId).trim() : "",
   };
 }
 
@@ -257,28 +258,35 @@ router.post("/stats/sync", async function (req, res) {
   }
 });
 
-/** GET /stats/work?phone=<分组>&pt=<平台>&title=<标题> —— 按标题查视频发布数据 */
+/** GET /stats/work?phone=<分组>&pt=<平台>&title=<标题> —— 按标题查视频发布数据
+ *  GET /stats/work?phone=<分组>&pt=<平台>&workId=<作品ID> —— 按作品 ID 精确查（#195，同名视频用） */
 router.get("/stats/work", async function (req, res) {
   if (!isTrustedLocalRequest(req)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
-  const { phone, pt, accountKey, title } = resolveStatsParams(req);
-  if (!phone || !STATS_PLATFORMS.has(pt) || !title) {
+  const { phone, pt, accountKey, title, workId } = resolveStatsParams(req);
+  // title 与 workId 二选一：两个都给或都不给都是参数错误
+  const hasTitle = Boolean(title);
+  const hasWorkId = Boolean(workId);
+  if (!phone || !STATS_PLATFORMS.has(pt) || hasTitle === hasWorkId) {
     return res.status(400).json({
       success: false,
-      message: "参数错误：需要 phone、pt 与 title",
+      message: "参数错误：需要 phone、pt 与 title 或 workId（二选一，不能同时给）",
     });
   }
   try {
     const store = require("../../services/dataStats/store.js");
-    const { findWorkByTitle } = require("../../../shared/workStatsMatch.js");
+    const { findWorkByTitle, findWorkById } = require("../../../shared/workStatsMatch.js");
     const identity = await registerStatsIdentity(store, phone, pt, accountKey);
     const { works } = store.readAccountById(identity.accountId);
-    const hit = findWorkByTitle(works, title);
+    // 指定 workId 时只按 ID 查，不回退到标题
+    const hit = workId ? findWorkById(works, workId) : findWorkByTitle(works, title);
     if (!hit) {
       return res.json({
         success: false,
-        message: `未找到该标题的视频（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
+        message: workId
+          ? `未找到该 ID 的视频，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`
+          : `未找到该标题的视频（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
       });
     }
     res.json({
