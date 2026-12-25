@@ -104,6 +104,8 @@
 </template>
 
 <script>
+import { buildYTicks, formatCountTick } from "../statsUtils";
+
 const TICK_COUNT = 5;
 const MAX_X_LABELS = 8;
 
@@ -146,11 +148,13 @@ export default {
       return this.niceCeil(max || 1);
     },
     yTicks() {
-      const ticks = [];
-      for (let i = 0; i <= TICK_COUNT; i++) {
-        ticks.push((this.yMax / TICK_COUNT) * i);
-      }
-      return ticks;
+      return buildYTicks(this.yMax, TICK_COUNT);
+    },
+    // 坐标轴上界必须取刻度顶，而不是数据 niceCeil：buildYTicks 的顶允许略高于 yMax，
+    // 用 yMax 换算会把顶刻度和它的标签画到绘图区外（#151）。
+    axisMax() {
+      const ticks = this.yTicks;
+      return ticks.length ? ticks[ticks.length - 1] : this.yMax;
     },
     visibleXLabels() {
       const n = this.labels.length;
@@ -206,7 +210,7 @@ export default {
       return this.padL + (i / (n - 1)) * this.innerW;
     },
     yPos(v) {
-      return this.padT + this.innerH * (1 - (v || 0) / this.yMax);
+      return this.padT + this.innerH * (1 - (v || 0) / this.axisMax);
     },
     linePath(ds) {
       // null = 该日未采集（见 statsUtils.pickDaily）：在此断开折线，不要把缺日画成 0
@@ -243,9 +247,7 @@ export default {
       return 10 * pow;
     },
     formatTick(v) {
-      if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1) + "万";
-      if (v >= 1000) return (v / 1000).toFixed(0) + "k";
-      return String(Math.round(v));
+      return formatCountTick(v);
     },
     formatNumber(v) {
       return Number(v || 0).toLocaleString("zh-CN");
