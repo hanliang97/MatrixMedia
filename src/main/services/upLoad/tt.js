@@ -105,7 +105,7 @@ const {
   isToutiaoProgressComplete,
   shouldClickToutiaoCoverClip,
   shouldRetryToutiaoProgressMissing,
-  shouldSaveToutiaoDraft,
+  clickToutiaoDraftButton,
 } = ttPublishMode;
 // 已弃用：旧版页面靠这个 selector 勾「横屏」标签；新版同一位置变成了「作品声明」的
 // combine-tip-wrap（含虚构演绎），点了会污染创作声明，现在改用「存草稿」按钮检测横屏。
@@ -285,10 +285,14 @@ async function waitForToutiaoPublishFooterReady(page) {
 }
 
 async function clickToutiaoFooterAction(page, { draft }) {
-  const primarySelector = draft
-    ? ".video-batch-footer .draft"
-    : ".video-batch-footer .submit";
-  const label = draft ? "头条保存草稿按钮" : "头条发布按钮";
+  if (draft) {
+    if (!await page.evaluate(clickToutiaoDraftButton)) {
+      throw new Error("未找到可用的头条存草稿按钮，已停止，未点击发布");
+    }
+    return;
+  }
+  const primarySelector = ".video-batch-footer .submit";
+  const label = "头条发布按钮";
   try {
     await clickReadyElement(page, primarySelector, label, 10000);
     return;
@@ -297,12 +301,9 @@ async function clickToutiaoFooterAction(page, { draft }) {
       `[tt] ${label} selector 点击失败，尝试按文本兜底:`,
       e?.message || e
     );
-    await dumpToutiaoPublishFooterState(
-      page,
-      `${draft ? "draft" : "publish"}-selector-fail`
-    );
+    await dumpToutiaoPublishFooterState(page, "publish-selector-fail");
   }
-  const clicked = await page.evaluate((isDraft) => {
+  const clicked = await page.evaluate(() => {
     const norm = (text) =>
       String(text || "")
         .replace(/\s+/g, "")
@@ -321,20 +322,19 @@ async function clickToutiaoFooterAction(page, { draft }) {
         el.getAttribute("disabled") === null
       );
     };
-    const targets = isDraft ? ["存草稿", "保存草稿"] : ["发布"];
     const footer = document.querySelector(".video-batch-footer") || document;
     const nodes = [
       ...footer.querySelectorAll('button, .m-button, [role="button"], div'),
     ];
     for (const el of nodes) {
       if (!isReady(el)) continue;
-      if (!targets.includes(norm(el.textContent))) continue;
+      if (norm(el.textContent) !== "发布") continue;
       el.scrollIntoView({ block: "center", inline: "center" });
       el.click();
       return { ok: true, text: norm(el.textContent), cls: el.className || "" };
     }
     return { ok: false };
-  }, draft);
+  });
   console.log(`[tt] ${label}文本兜底点击结果:`, JSON.stringify(clicked));
   if (!clicked || !clicked.ok) throw new Error(`未找到${label}`);
 }
@@ -762,35 +762,22 @@ export default async function (page, data, window, event) {
     await page.waitForTimeout(3000);
 
     console.log("[tt] 封面设置已完成，跳过“重新上传”按钮等待，直接进入提交");
-    const shouldSaveDraft = shouldSaveToutiaoDraft({
-      requestedDraft: isDraftMode,
-      hasTagSelector,
-    });
-    // 草稿：竖屏无标签时不支持保存草稿，直接走发布。
+    // 横竖屏只影响封面流程，不能改变用户选择的提交方式。
     await page.waitForTimeout(1000);
     const urlBefore = readPageUrl(page);
-    if (shouldSaveDraft) {
-      publishStage = "点击保存草稿";
-      await clickToutiaoFooterAction(page, { draft: true });
-    } else {
-      // 发布
-      publishStage = "点击发布";
-      await clickToutiaoFooterAction(page, { draft: false });
-    }
-    console.log(
-      shouldSaveDraft ? "✅ 头条号视频已保存草稿" : "✅ 头条号视频上传成功"
-    );
+    publishStage = isDraftMode ? "点击保存草稿" : "点击发布";
+    await clickToutiaoFooterAction(page, { draft: isDraftMode });
     await replyPublishOutcome({
       page,
       data,
       window,
       event,
       urlBefore,
-      isDraftMode: shouldSaveDraft,
-      successMessage: shouldSaveDraft ? "保存草稿成功" : "上传成功",
+      isDraftMode,
+      successMessage: isDraftMode ? "保存草稿成功" : "上传成功",
       extraPayload: {
-        publishMode: shouldSaveDraft ? "draft" : "publish",
-        publishToDraft: shouldSaveDraft,
+        publishMode: isDraftMode ? "draft" : "publish",
+        publishToDraft: isDraftMode,
       },
     });
   } catch (e) {
@@ -802,6 +789,7 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: `上传失败：${publishStage} - ${detail}`,
+      extraPayload: isDraftMode ? { noRetry: true } : {},
       closeWindow: false,
     });
   }

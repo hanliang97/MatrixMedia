@@ -194,10 +194,10 @@ function classify({ r, receipt, hasVerifyLogic }) {
     return "SKIPPED_USER_CLOSE";
   }
   if (r.code === 0 && receipt) {
+    if (receipt.publishMode === "publish" || receipt.resultStatus === "success") return "UNEXPECTED_PUBLISH";
     if (receipt.draftVerified === true) return "PASS_VERIFIED";
     if (!hasVerifyLogic) return "LEGACY_SUCCESS";
-    if (receipt.draftVerified === false) return "NEEDS_ATTENTION";
-    return "PASS_VERIFIED";
+    return "NEEDS_ATTENTION";
   }
   if (r.code === 4) return "NEEDS_ATTENTION";
   if (r.code === 3 || r.code === 5) return "FAIL";
@@ -304,16 +304,18 @@ async function main() {
 
   // 文章草稿不生成视频，也不走视频发布入口。
   let video = flags.video;
+  let ttVideo;
   if (article) {
     console.log(`测试文档: ${article}\n`);
   } else if (video) {
     if (!fs.existsSync(video)) throw new Error(`--video 文件不存在: ${video}`);
   } else {
-    video = ensureVideo({
-      ffmpegPath,
-      outPath: path.join(artifactsRoot(), "fixtures", "mm-e2e-720x1280.mp4"),
-      force: flags.refreshFixture,
+    const fixture = landscape => ensureVideo({
+      ffmpegPath, landscape, force: flags.refreshFixture,
+      outPath: path.join(artifactsRoot(), "fixtures", landscape ? "mm-e2e-1280x720.mp4" : "mm-e2e-720x1280.mp4"),
     });
+    if (codes.includes("tt")) ttVideo = fixture(true);
+    video = codes.some(code => code !== "tt") ? fixture(false) : ttVideo;
   }
   if (video) console.log(`测试视频: ${video}\n`);
 
@@ -367,7 +369,7 @@ async function main() {
     ] : [
       "publish",
       "-p", code,
-      "-f", video,
+      "-f", code === "tt" && ttVideo ? ttVideo : video,
       "-t", `${marker} 标题`,
       "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
       ...(spec.tags ? ["--tags", spec.tags] : []),
@@ -424,7 +426,11 @@ async function main() {
       result.message = tail.join(" | ").slice(0, 300);
     }
 
-    if (!hasVerifyLogic && ["PASS_VERIFIED", "LEGACY_SUCCESS"].includes(result.result)) {
+    if (result.result === "UNEXPECTED_PUBLISH") {
+      console.error(`[${code}] 草稿请求收到公开发布回执，停止后续测试，请立即核对 ${marker}`);
+      break;
+    }
+    if (result.result === "LEGACY_SUCCESS") {
       console.log(
         `[${code}] 提示: 回执无 draftVerified 字段，当前 App (${appVersion || "版本未知"}) 不含 #42 草稿校验逻辑，需重新打包安装后再验证`
       );
@@ -456,6 +462,7 @@ async function main() {
       appBin,
       appVersion,
       video,
+      ...(ttVideo && ttVideo !== video ? { ttVideo } : {}),
       ...(article ? { article } : {}),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
@@ -471,9 +478,12 @@ async function main() {
   return failed.length ? 1 : 0;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((e) => {
-    console.error(String((e && e.message) || e));
-    process.exit(2);
-  });
+module.exports = { classify };
+if (require.main === module) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((e) => {
+      console.error(String((e && e.message) || e));
+      process.exit(2);
+    });
+}
