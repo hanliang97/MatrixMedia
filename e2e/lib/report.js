@@ -17,7 +17,7 @@ const RESULT_LABELS = {
   FAIL: "❌ 失败（App 已上报失败）",
   TIMEOUT: "❌ 超时",
   ERROR: "❌ 执行异常",
-  SKIPPED_NO_LOGIN: "⏭️ 跳过（该平台无已登录账号）",
+  SKIPPED_NO_LOGIN: "⏭️ 跳过（未找到已确认登录的目标账号）",
   SKIPPED_DRYRUN: "⏭️ dry-run（仅打印命令）",
   SKIPPED_USER_CLOSE: "⏭️ 跳过（发布窗口被关闭）",
 };

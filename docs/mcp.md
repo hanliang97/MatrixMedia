@@ -57,7 +57,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | Tool              | 底层 CLI                  | 说明                                           |
 | ----------------- | ------------------------- | ---------------------------------------------- |
-| `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
+| `list_accounts`   | `cli accounts --json`     | 列出本机账号及登录状态，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金、百家号、头条、知乎或公众号文章（后台任务，支持平台对应的 Word 导入） |
@@ -80,6 +80,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 > 此前版本通过 `notifications/progress` 汇报进度并阻塞至上传完成，现已改为上述后台任务模式。
 
 ### list_accounts
+
+传入 `{"platform":"xhs"}` 可查询小红书账号。结果按 `useRealBrowser` 区分内置窗口和 Chrome，沿用 [CLI 登录验证记录](./cli.md#发布前登录验证)。若 `verificationPending` 为 `true`，请先查看 `reason`，此时尚不能判定账号已掉线。
 
 | 参数       | 必填 | 说明                                                                              |
 | ---------- | ---- | --------------------------------------------------------------------------------- |
@@ -229,6 +231,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 微信明确提示「发表成功」时立即返回成功，作品链接可稍后补查。仅收到提交提示或跳回首页时，程序会核对「近期发表」，必要时在隐藏窗口并行读取「发表记录」，合计最多等待 8 秒。确认新增文章后返回 `publishVerified: true` 和 `publishWorkUrl`。任务运行中请查询原 `jobId`。任务结束后若缺少链接或提示发表记录尚未同步，可调用 `list_history`，传入原记录的 `id` 和 `recheckLinks: true`，匹配成功会修正历史并补回链接，不会重发。
 
 ## 登录说明
+
+发布工具沿用 CLI 的[发布前登录验证](./cli.md#发布前登录验证)。有效期最长 72 小时，缺少有效记录时会先在线验证。小红书按账号保存的浏览器设置验证，请在对应的浏览器中登录。
 
 - 所有平台均需在 **GUI 中完成登录**后再通过 MCP 发布（`publish_video` / `publish_article`）。
 - MCP 通过 stdio 通信。公众号的 `show: true` 会在运行矩媒的电脑上显示微信窗口，需要图形桌面。

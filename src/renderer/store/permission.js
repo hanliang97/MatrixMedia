@@ -124,6 +124,7 @@ function addFetchRoute(routes) {
               partition,
               url: i.url,
               pt: i.pt,
+              useRealBrowser: Boolean(i.useRealBrowser),
               name: accountLoginFlagNameOf(i, i.pt),
             });
             getCookieTaskHandlers.set(taskId, (data) => {

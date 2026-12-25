@@ -1238,7 +1238,7 @@ export default {
           : row.publishFailCount + 1,
         publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
         ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-        publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
+        publishStatus: donePayload.loginRequired ? "login_required" : success
           ? isDraftMode
             ? "draft"
             : "success"
@@ -1380,13 +1380,13 @@ export default {
       try {
         const result = await openLoginWindow(item);
         if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
+          this.$message.error(result.message || "打开账号后台失败");
         } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
+          this.$message.info("已切换到账号后台");
         }
       } catch (e) {
         this.$message.error(
-          "打开登录窗口失败：" + (e && e.message ? e.message : e)
+          "打开账号后台失败：" + (e && e.message ? e.message : e)
         );
       }
     },

@@ -355,6 +355,7 @@
               size="mini"
               type="text"
               style="margin-left: 5px"
+              :loading="data.checking"
               @click.stop="verifyLogin(data)"
               >验证登录</el-button
             >
@@ -369,18 +370,15 @@
               >
                 代理 {{ data.proxyDisplay }}
               </span>
-              <span
-                class="platform-leaf-login"
-                :style="{ color: data.loggedIn ? 'green' : 'red' }"
-              >
-                <span
-                  v-if="data.loggedIn"
-                  class="login-ok"
-                  @click="reLogin(data)"
-                  >登录√</span
-                >
-                <span v-else @click="reLogin(data)">❌重新登录</span>
-              </span>
+              <LoginCheckStatus
+                compact
+                :partition="buildAccountPartitionOf(data, data.pt)"
+                :platform="data.pt"
+                :real-chrome="data.useRealBrowser"
+                @verify="verifyAccountLogin(data)"
+                @backend="openAccountBackend(data)"
+                @login="reLogin(data)"
+              />
             </div>
             <div
               v-if="
@@ -760,12 +758,9 @@ import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
 import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
-import openLoginWindow from "@/utils/openLoginWindow";
-import {
-  setAccountLoginFlag,
-  clearAccountLoginFlag,
-  isAccountLoginFlagSet,
-} from "@/utils/accountLoginFlag";
+import { openAccountBackend } from "@/utils/openLoginWindow";
+import LoginCheckStatus from "@/components/LoginCheckStatus.vue";
+import { verifyGroupLogin, verifyAccountLogin, confirmPublishLogin } from "@/utils/verifyAccountLogin";
 import {
   CREATIVE_STATEMENT_DEFAULT,
   CREATIVE_STATEMENT_OPTIONS,
@@ -787,7 +782,6 @@ import {
 import { resolveEffectivePublishMode } from "../../shared/accountPublishSettings.js";
 import {
   accountDisplayLabel,
-  accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
   recordAccountNameOf,
@@ -847,7 +841,7 @@ function sleep(ms) {
 
 export default {
   name: "LocalVideoPublish",
-  components: { AiGenerateButton },
+  components: { AiGenerateButton, LoginCheckStatus },
   data() {
     return {
       ptConfig,
@@ -902,7 +896,6 @@ export default {
       showLoginDialog: false,
       loginData: {},
       treeData: [],
-      taskHandlers: new Map(),
       defaultProps: {
         children: "children",
         label: "title",
@@ -972,23 +965,9 @@ export default {
       return this.attrsHasSph ? "设置第三方属性" : "确认发布账号";
     },
   },
-  mounted() {
-    this._onGetCookieDone = (event, data) => {
-      const { taskId } = data;
-      const handler = this.taskHandlers.get(taskId);
-      if (handler) {
-        handler(data);
-        this.taskHandlers.delete(taskId);
-      }
-    };
-    ipcRenderer.on("getCookie-done", this._onGetCookieDone);
-  },
-  beforeDestroy() {
-    if (this._onGetCookieDone) {
-      ipcRenderer.removeListener("getCookie-done", this._onGetCookieDone);
-    }
-  },
   methods: {
+    openAccountBackend,
+    buildAccountPartitionOf,
     accountDisplayLabel,
     platformSupportsCreativeStatement,
     /** AI 生成素材：名称（默认文件名）+ 已填的标题 / 简介 / 标签 */
@@ -2013,63 +1992,13 @@ export default {
             useRealBrowser: Boolean(child.meta.useRealBrowser),
             proxyDisplay: getAccountProxyDisplay(child.meta.proxy),
             proxyEnabled: isAccountProxyEnabled(child.meta.proxy),
-            loggedIn: (() => {
-              const name = accountLoginFlagNameOf(child.meta, child.meta.pt);
-              if (isAccountLoginFlagSet(name)) return true;
-              const cookies = document.cookie.split(";");
-              for (const c of cookies) {
-                const [key, value] = c.trim().split("=");
-                if (key == name && value == "true") return true;
-              }
-              return false;
-            })(),
           })),
         };
       }).filter(group => group.children.length > 0);
     },
 
-    verifyLogin(parent) {
-      const children = parent.children || [];
-      children.forEach((child) => {
-        this.checkLoginStatus(child);
-      });
-    },
-
-    checkLoginStatus(i) {
-      const taskId = Date.now() + Math.random();
-      const partition = buildAccountPartitionOf(i, i.pt);
-      ipcRenderer.send("getCookie", {
-        taskId,
-        partition,
-        url: i.url,
-        pt: i.pt,
-        name: accountLoginFlagNameOf(i, i.pt),
-      });
-      this.taskHandlers.set(taskId, (data) => {
-        const flagName = data.flagName || accountLoginFlagNameOf(i, i.pt);
-        if (data.success) {
-          if (data.result) {
-            setAccountLoginFlag(flagName, data.loginExpiresAtMs);
-            try {
-              document.cookie = data.result;
-            } catch (e) {
-              /* file:// 打包页面对 document.cookie 限制严格，已用 localStorage */
-            }
-          } else {
-            clearAccountLoginFlag(flagName);
-          }
-        } else {
-          clearAccountLoginFlag(flagName);
-          console.error(
-            `[${recordAccountKeyOf(i)}${i.pt}] 登录状态失败:`,
-            data.error
-          );
-        }
-      });
-      setTimeout(() => {
-        this.loadAccounts();
-      }, 1000);
-    },
+    verifyLogin: verifyGroupLogin,
+    verifyAccountLogin,
 
     hideLoginDialog() {
       this.showLoginDialog = false;
@@ -2078,25 +2007,8 @@ export default {
       }, 1000);
     },
 
-    async reLogin(item) {
-      const partition = buildAccountPartitionOf(item, item.pt);
-      try {
-        const result = await openLoginWindow({ ...item, partition });
-        if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
-        } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
-        }
-      } catch (e) {
-        this.$message.error(
-          "打开登录窗口失败：" + (e && e.message ? e.message : e)
-        );
-      }
-      // 旧逻辑里 hideLoginDialog 会在 dialog 关闭后调 loadAccounts；
-      // 这里手动延时调一次，让 cookie 落地后刷新登录状态。
-      setTimeout(() => {
-        if (typeof this.loadAccounts === "function") this.loadAccounts();
-      }, 2000);
+    reLogin(item) {
+      return openAccountBackend(item, { login: true });
     },
 
     async handleBatchPublish() {
@@ -2197,6 +2109,7 @@ export default {
         : null;
       const scheduleError = this.validatePlatformSchedules(platforms, isDraftMode);
       if (scheduleError) return this.$message.warning(scheduleError);
+      if (!await confirmPublishLogin(this, platforms)) return;
       let submitted = 0;
       let draftSubmitted = 0;
       let scheduledSubmitted = 0;
@@ -2645,6 +2558,7 @@ export default {
         : null;
       const scheduleError = this.validatePlatformSchedules(platforms, isDraftMode);
       if (scheduleError) return this.$message.warning(scheduleError);
+      if (!await confirmPublishLogin(this, platforms)) return;
 
       let submitted = 0;
       let draftSubmitted = 0;
@@ -3032,6 +2946,9 @@ export default {
   width: 100%;
 }
 .platform-leaf-name {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
   margin-right: 4px;
   /* 带上账号名后可能较长：在 180px 的节点内换行，不撑破布局 */
   max-width: 100%;
@@ -3083,10 +3000,6 @@ export default {
 :deep(.platform-statement-select .el-input__inner) {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.login-ok {
-  padding-left: 10px;
-  cursor: pointer;
 }
 :deep(.el-dialog__body) {
   padding-top: 10px;

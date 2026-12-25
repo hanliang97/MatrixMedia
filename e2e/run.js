@@ -38,6 +38,7 @@ const {
   parseAppVersion,
   collectEvidence,
   fetchAccounts,
+  selectPreflightAccount,
 } = require("./lib/cli");
 const { ensureVideo } = require("./lib/video");
 const { consoleTable, writeArtifacts, ATTENTION_RESULTS } = require("./lib/report");
@@ -284,21 +285,16 @@ async function main() {
 
   // 预检：App 版本 + 各平台登录态（accounts --json 只读）
   let appVersion = "";
-  const loginByName = {};
   const preflightAccounts = [];
   if (!flags.dryRun) {
     console.log("预检：cli accounts --json 查询登录态…");
     const accountsCmd = buildCommand(["accounts", "--json"]);
-    const { accounts, version } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
+    const { accounts, version, raw } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
       cwd: accountsCmd.cwd,
     });
+    if (raw.code !== 0 || raw.timedOut) throw new Error("无法读取账号登录状态，已停止预检");
     appVersion = version;
     preflightAccounts.push(...accounts);
-    for (const acc of accounts) {
-      if (!loginByName[acc.pt] || acc.loggedIn) {
-        loginByName[acc.pt] = Boolean(acc.loggedIn);
-      }
-    }
     console.log(`App 版本: ${appVersion || "未知"}`);
   }
 
@@ -348,20 +344,15 @@ async function main() {
     results.push(result);
 
     // 登录预检
-    if (!flags.dryRun && loginByName[spec.name] === false && !flags.force) {
+    const { phone: phoneForRun, skipReason } = selectPreflightAccount(preflightAccounts, spec.name, flags.phone);
+    if (!flags.dryRun && skipReason && !flags.force) {
       result.result = "SKIPPED_NO_LOGIN";
-      result.message = `cli accounts 显示 ${spec.name} 未登录（--force 可强行执行）`;
+      result.message = `cli accounts 预检：${spec.name} ${skipReason}`;
       console.log(`[${code}] ${result.message}`);
       continue;
     }
 
     const marker = `MM-E2E-${runId}-${code}`;
-    // --phone 未指定时从预检账号里自动取该平台首个已登录分组（CLI 必填账号选择器）
-    let phoneForRun = flags.phone;
-    if (!phoneForRun) {
-      const acc = preflightAccounts.find((a) => a.pt === spec.name && a.loggedIn);
-      if (acc) phoneForRun = acc.phone;
-    }
     const cliArgs = article ? [
       "publish-article", "-p", code, "--file", article, "-t", marker,
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),

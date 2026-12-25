@@ -9,8 +9,8 @@
  * 复用现有登录态判定，不新造规则：
  *   - 主路径复用 getCookie 的 `cli accounts --json` 子进程（读磁盘真实登录态，
  *     避免 GUI 进程内 session 内存副本陈旧导致误报；含视频号真实探测）；
- *   - 子进程失败时回退 runAccountsCli 的 probeLogin（与 GUI getCookie 的回退
- *     路径同源：session cookie 判定 + 视频号 auth_data 探测）。
+ *   - 子进程失败时回退 runAccountsCli 的 probeLogin。小红书只读取对应浏览器的
+ *     验证结果，待验证不计入连续掉线次数。
  *
  * 状态机（每账号一条记录，持久化到 userData/data/loginHealth.json）：
  *   lastStatus: 'unknown' | 'valid' | 'invalid'
@@ -32,9 +32,10 @@ import { fetchFreshLoginRows } from "./getCookie.js";
 import { probeLogin } from "../cli/runAccountsCli.js";
 import { isPublishTaskActiveForPartition } from "./puppeteerFile.js";
 import {
-  buildAccountPartitionOf,
+  loginPartitionOf,
   recordAccountNameOf,
 } from "../../shared/accountIdentity.js";
+import { loginCheckKey } from "../../shared/loginCheck.js";
 
 /** 巡检周期（默认 30 分钟一轮） */
 export const DEFAULT_INTERVAL_MS = 30 * 60 * 1000;
@@ -102,6 +103,13 @@ export function applyProbeToEntry(entry, probe, nowMs) {
   };
   const next = { ...base, lastCheckedAt: nowMs };
 
+  if (probe?.verificationPending) {
+    next.lastStatus = "unknown";
+    next.lastReason = probe.reason;
+    next.consecutiveFails = 0;
+    return { entry: next, event: null };
+  }
+
   if (probe && probe.ok && probe.loggedIn) {
     next.consecutiveFails = 0;
     next.lastValidAt = nowMs;
@@ -132,7 +140,7 @@ export function applyProbeToEntry(entry, probe, nowMs) {
  * @param {object} deps
  * @param {() => Array<object>} deps.listAccounts 账号树全部账号记录
  * @param {(accounts:Array<object>) => Promise<Map<string,{ok,loggedIn,reason}>>}
- *   deps.probeAccounts 返回 partition → 探测结果
+ *   deps.probeAccounts 返回 loginCheckKey → 探测结果
  * @param {(partition:string) => boolean} deps.isAccountBusy 是否有发布任务在跑
  * @param {string} deps.statePath 健康状态文件路径
  * @param {(info:object) => void} deps.notify valid→invalid 告警回调
@@ -148,22 +156,21 @@ export async function runHealthCheckRound(deps) {
       pt: String(record.pt || "").trim(),
       phone: String(record.phone || "").trim(),
       accountName: recordAccountNameOf(record) || String(record.phone || ""),
-      partition:
-        String(record.partition || "").trim() ||
-        buildAccountPartitionOf(record, record.pt),
+      partition: loginPartitionOf(record),
+      useRealBrowser: Boolean(record.useRealBrowser),
     }))
     .filter((a) => a.pt && a.partition);
 
   const busy = accounts.filter((a) => deps.isAccountBusy(a.partition));
   const busySet = new Set(busy.map((a) => a.partition));
-  // 同一 partition 可能挂多条账号记录（同账号跨分组共享一份登录态）：
-  // 去重后每份登录态只探测/判定/通知一次
-  const seenPartitions = new Set();
+  // 同一账号跨分组去重，小红书的两种浏览器分别巡检。发布占用仍按账号分区判断。
+  const seenKeys = new Set();
   const targets = accounts.filter((a) => {
-    if (busySet.has(a.partition) || seenPartitions.has(a.partition)) {
+    const key = loginCheckKey(a);
+    if (busySet.has(a.partition) || seenKeys.has(key)) {
       return false;
     }
-    seenPartitions.add(a.partition);
+    seenKeys.add(key);
     return true;
   });
 
@@ -171,18 +178,19 @@ export async function runHealthCheckRound(deps) {
 
   const events = [];
   for (const target of targets) {
-    const probe = probeMap.get(target.partition) || {
+    const key = loginCheckKey(target);
+    const probe = probeMap.get(key) || {
       ok: false,
       reason: "本轮未取得探测结果",
     };
-    const prev = state.accounts[target.partition] || null;
+    const prev = state.accounts[key] || null;
     const { entry, event } = applyProbeToEntry(prev || target, probe, nowMs);
     // 记录里的 pt/phone/partition 以账号树最新值为准（账号可能改名）
     entry.pt = target.pt;
     entry.phone = target.phone;
     entry.partition = target.partition;
     entry.accountName = target.accountName;
-    state.accounts[target.partition] = entry;
+    state.accounts[key] = entry;
     if (event) {
       events.push({ type: event, ...target, reason: entry.lastReason });
     }
@@ -218,7 +226,8 @@ function buildGuiDeps({ focusMainWindow } = {}) {
         for (const row of rows) {
           if (!row || !row.partition) continue;
           const reason = String(row.reason || "");
-          map.set(row.partition, {
+          map.set(loginCheckKey(row), {
+            verificationPending: row.verificationPending,
             // 「查询失败:」前缀是探测异常而非判定结论，按探测失败计
             ok: !reason.startsWith("查询失败"),
             loggedIn: Boolean(row.loggedIn),
@@ -232,13 +241,14 @@ function buildGuiDeps({ focusMainWindow } = {}) {
         try {
           const verdict = await probeLogin(account.record);
           const reason = String((verdict && verdict.reason) || "");
-          map.set(account.partition, {
+          map.set(loginCheckKey(account), {
+            verificationPending: verdict?.verificationPending,
             ok: !reason.startsWith("查询失败"),
             loggedIn: Boolean(verdict && verdict.loggedIn),
             reason,
           });
         } catch (e) {
-          map.set(account.partition, {
+          map.set(loginCheckKey(account), {
             ok: false,
             reason: (e && e.message) || String(e),
           });

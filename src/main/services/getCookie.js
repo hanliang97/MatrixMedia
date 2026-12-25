@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import { evaluateLoginCookies } from "../../shared/loginState.js";
 import { probeSphSession } from "./sphAuthProbe.js";
+import { getXhsLoginVerdict } from "./accountLoginCheck.js";
 
 /**
  * 登录态读取（GUI 徽标 / accountLoginFlag 的数据源）。
@@ -144,6 +145,12 @@ export default function () {
         /* ignore */
       }
     };
+
+    // 小红书验证记录已跨进程共享，直接按浏览器读取，避免旧 Cookie 或同分区另一模式覆盖结论。
+    if (args.pt === "小红书") {
+      safeReply(buildReply(args, getXhsLoginVerdict(args)));
+      return;
+    }
 
     // 1) 子进程读磁盘真实登录态：CLI 登录写盘后 GUI 内存副本是旧的
     if (!freshLoginStateDisabled()) {

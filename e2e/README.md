@@ -53,7 +53,7 @@ node e2e/run.js --phone 123456 --video /path/to/test.mp4
 
 ## 流程（每平台）
 
-1. 预检 `cli accounts --json`：该平台未登录则跳过（`--force` 强行执行）；
+1. 预检 `cli accounts --json`。指定 `--phone` 时只检查该账号，否则选择平台上首个已登录账号。小红书使用桌面端保存的浏览器模式和验证结果；待验证、未登录或找不到匹配账号时分别说明原因并跳过。账号查询失败时停止测试。
 2. `cli publish --draft` 真实上传并点存草稿（窗口默认隐藏）；
 3. 解析 CLI 回执 JSON + `[publish]` 诊断行 + 新增失败截图 + pushData 记录；
 4. 交互模式下询问人工核对：后台草稿箱里是否真的有这条草稿（y/n/s）；

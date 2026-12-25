@@ -694,7 +694,7 @@ matrixmedia cli history --json --days 7`,
         },
         {
           file: "src/renderer/utils/openLoginWindow.js",
-          desc: "打开登录窗口工具，一般无需修改",
+          desc: "用于打开账号后台，一般无需修改",
         },
       ],
       cliFiles: [

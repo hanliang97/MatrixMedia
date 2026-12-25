@@ -284,21 +284,21 @@
               size="mini"
               type="text"
               class="verify-button"
+              :loading="data.checking"
               @click.stop="verifyLogin(data)"
               >验证登录</el-button
             >
           </template>
           <template v-else>
             <span>{{ accountDisplayLabel(data) }}</span>
-            <span
+            <LoginCheckStatus
               class="login-state"
-              :style="{ color: data.loggedIn ? 'green' : 'red' }"
-            >
-              <span v-if="data.loggedIn" class="login-ok" @click="reLogin(data)"
-                >登录√</span
-              >
-              <span v-else @click="reLogin(data)">❌重新登录</span>
-            </span>
+              compact
+              :partition="buildAccountPartitionOf(data, data.pt)"
+              @verify="verifyAccountLogin(data)"
+              @backend="openAccountBackend(data)"
+              @login="reLogin(data)"
+            />
             <span v-if="data.coverRequired" class="cover-required-hint">请选择百家号封面图片</span>
           </template>
         </span>
@@ -335,22 +335,18 @@ import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
 import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
-import openLoginWindow from "@/utils/openLoginWindow";
+import { openAccountBackend } from "@/utils/openLoginWindow";
 import { articleAssetPath, buildArticleRepublishState } from "@/utils/articleRepublish";
 import AiGenerateButton from "@/components/ai/AiGenerateButton.vue";
 import {
   accountDisplayLabel,
-  accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
   recordAccountNameOf,
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
-import {
-  setAccountLoginFlag,
-  clearAccountLoginFlag,
-  isAccountLoginFlagSet,
-} from "@/utils/accountLoginFlag";
+import LoginCheckStatus from "@/components/LoginCheckStatus.vue";
+import { verifyGroupLogin, verifyAccountLogin, confirmPublishLogin } from "@/utils/verifyAccountLogin";
 import {
   formatMarkdownImageInsert,
   countArticleTitleLength,
@@ -392,7 +388,7 @@ function formatTags(tags) {
 }
 
 export default {
-  components: { AiGenerateButton },
+  components: { AiGenerateButton, LoginCheckStatus },
   name: "LocalArticlePublish",
   data() {
     return {
@@ -432,7 +428,6 @@ export default {
       showLoginDialog: false,
       loginData: {},
       treeData: [],
-      taskHandlers: new Map(),
       republishContext: null,
       defaultProps: {
         children: "children",
@@ -507,23 +502,9 @@ export default {
       if (!needed) this.gzhHintCollapsed = false;
     },
   },
-  mounted() {
-    this._onGetCookieDone = (event, data) => {
-      const { taskId } = data;
-      const handler = this.taskHandlers.get(taskId);
-      if (handler) {
-        handler(data);
-        this.taskHandlers.delete(taskId);
-      }
-    };
-    ipcRenderer.on("getCookie-done", this._onGetCookieDone);
-  },
-  beforeDestroy() {
-    if (this._onGetCookieDone) {
-      ipcRenderer.removeListener("getCookie-done", this._onGetCookieDone);
-    }
-  },
   methods: {
+    openAccountBackend,
+    buildAccountPartitionOf,
     fileBaseName,
     rememberTargets() {
       this.checkedKeys = this.$refs.tree.getCheckedKeys(true);
@@ -928,7 +909,6 @@ export default {
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
-              const flagName = accountLoginFlagNameOf(child.meta, child.meta.pt);
               return {
                 id: `${child.meta.pt}:${child.meta.id}`,
                 pt: child.meta.pt,
@@ -938,15 +918,6 @@ export default {
                 accountKey: recordAccountKeyOf(child.meta),
                 date: child.meta.date,
                 url: child.meta.url,
-                loggedIn: (() => {
-                  if (isAccountLoginFlagSet(flagName)) return true;
-                  const cookies = document.cookie.split(";");
-                  for (const c of cookies) {
-                    const [key, value] = c.trim().split("=");
-                    if (key == flagName && value == "true") return true;
-                  }
-                  return false;
-                })(),
               };
             });
           return {
@@ -958,48 +929,8 @@ export default {
         .filter((group) => group.children.length > 0);
     },
 
-    verifyLogin(parent) {
-      const children = parent.children || [];
-      children.forEach((child) => {
-        this.checkLoginStatus(child);
-      });
-    },
-
-    checkLoginStatus(i) {
-      const taskId = Date.now() + Math.random();
-      const partition = buildAccountPartitionOf(i, i.pt);
-      ipcRenderer.send("getCookie", {
-        taskId,
-        partition,
-        url: i.url,
-        pt: i.pt,
-        name: accountLoginFlagNameOf(i, i.pt),
-      });
-      this.taskHandlers.set(taskId, (data) => {
-        const flagName = data.flagName || accountLoginFlagNameOf(i, i.pt);
-        if (data.success) {
-          if (data.result) {
-            setAccountLoginFlag(flagName, data.loginExpiresAtMs);
-            try {
-              document.cookie = data.result;
-            } catch (e) {
-              /* file:// 打包页面对 document.cookie 限制严格，已用 localStorage */
-            }
-          } else {
-            clearAccountLoginFlag(flagName);
-          }
-        } else {
-          clearAccountLoginFlag(flagName);
-          console.error(
-            `[${recordAccountKeyOf(i)}${i.pt}] 登录状态失败:`,
-            data.error
-          );
-        }
-      });
-      setTimeout(() => {
-        this.loadAccounts();
-      }, 1000);
-    },
+    verifyLogin: verifyGroupLogin,
+    verifyAccountLogin,
 
     hideLoginDialog() {
       this.showLoginDialog = false;
@@ -1008,21 +939,8 @@ export default {
       }, 1000);
     },
 
-    async reLogin(item) {
-      const partition = buildAccountPartitionOf(item, item.pt);
-      try {
-        const result = await openLoginWindow({ ...item, partition });
-        if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
-        } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
-        }
-      } catch (e) {
-        this.$message.error("打开登录窗口失败：" + (e && e.message ? e.message : e));
-      }
-      setTimeout(() => {
-        if (typeof this.loadAccounts === "function") this.loadAccounts();
-      }, 2000);
+    reLogin(item) {
+      return openAccountBackend(item, { login: true });
     },
 
     resolveRepublishCheckedKeys(failedTargets = []) {
@@ -1187,6 +1105,7 @@ export default {
       const scheduledAtMs = this.scheduledPublish
         ? moment(scheduledAtText, "YYYY-MM-DD HH:mm:ss", true).valueOf()
         : null;
+      if (!await confirmPublishLogin(this, platforms)) return;
       const scheduledWritePromises = [];
       let submitted = 0;
 
@@ -1393,8 +1312,9 @@ export default {
   margin-left: 5px;
 }
 
-.login-ok {
-  padding-left: 10px;
-  cursor: pointer;
+:deep(.el-tree-node__content) {
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
 }
 </style>

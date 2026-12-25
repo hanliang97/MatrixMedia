@@ -1,6 +1,6 @@
 "use strict";
 
-// 开发模式回归。运行 node scripts/test-ledger-ui.js，另支持 --empty 或 --cli。
+// 开发模式回归。运行 node scripts/test-ledger-ui.js，另支持 --empty、--login 或 --cli。
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -8,6 +8,7 @@ const { run, useTestPaths } = require("./fixtures/ledger-dev.cjs");
 const { HTTP_ORIGIN } = require("../src/shared/serverConfig.cjs");
 
 if (!process.versions.electron) {
+  if (process.argv.includes("--login")) process.env.MM_LEDGER_UI_LOGIN = "1";
   run({ script: __filename, cli: process.argv.includes("--cli"), empty: process.argv.includes("--empty") })
     .catch(error => { console.error(error); process.exitCode = 1; });
 } else if (process.argv.includes("cli")) {
@@ -16,6 +17,12 @@ if (!process.versions.electron) {
 } else {
   const { app, session, dialog, ipcMain, BrowserWindow } = require("electron");
   const profile = useTestPaths();
+  if (process.env.MM_LEDGER_UI_LOGIN) {
+    const file = path.join(profile.paths.documents, "MatrixMedia/data/account/2026-12-16.json");
+    const accounts = JSON.parse(fs.readFileSync(file, "utf8"));
+    accounts.forEach((account, i) => { account.id = "fixture-" + i; account.url = "https://example.org/"; });
+    fs.writeFileSync(file, JSON.stringify(accounts));
+  }
   const devOrigin = "http://localhost:" + process.env.PORT;
   BrowserWindow.prototype.show = () => {};
   app.on("browser-window-created", (_, win) => {
@@ -44,12 +51,23 @@ if (!process.versions.electron) {
   };
   // 只在这个独立 GUI 测试实例中替换采集入口，防止创建真实平台窗口。
   const calls = [];
+  const loginWindows = [];
+  const loginChecks = [];
   let hold = false;
   let finish;
   let ledgerRows;
   let cancellations = 0;
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, fn) => {
+    if (channel === "account:verify-login") return handle(channel, (event, args) => {
+      loginChecks.push(args.partition);
+      return fn(event, args);
+    });
+    if (channel === "open-account-login-window") return handle(channel, (_event, args) => {
+      if (process.env.MM_LEDGER_UI_LOGIN && loginWindows.length && args.recheck && args.pt === "小红书") return fn(_event, args);
+      loginWindows.push(args);
+      return { ok: true };
+    });
     if (channel === "stats:ledger") ledgerRows = fn;
     if (channel === "check-for-updates") return handle(channel, () => ({ hasUpdate: false }));
     if (channel === "stats:cancel") return handle(channel, () => {
@@ -126,6 +144,116 @@ if (!process.versions.electron) {
       return;
     }
     await wait(rows+"===5");
+    const choose = async text => {
+      const exp = "Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(el=>el.offsetWidth && el.innerText===" + JSON.stringify(text) + ")";
+      await wait("!!" + exp);
+      await js(exp + ".click()");
+      await pause(350);
+    };
+    const addSample = async pt => {
+      await js("Array.from(document.querySelectorAll('button')).find(el=>el.innerText.includes('添加媒体账号')).click()");
+      await wait("!!document.querySelector('.add-account-dialog input')");
+      assert.ok(!await js("document.querySelector('.add-account-dialog').innerText.includes('账号主页')"));
+      await click(".add-account-dialog .el-select input");
+      await choose("工作室");
+      await click(".add-account-dialog .el-form-item:nth-child(3) input");
+      await choose(pt);
+      await js("(()=>{const input=document.querySelector('.add-account-dialog input[maxlength=\"50\"]'); input.value='新建样本'; input.dispatchEvent(new Event('input',{bubbles:true}))})()");
+      await click(".add-account-dialog .el-dialog__footer .el-button--primary");
+    };
+    if (process.env.MM_LEDGER_UI_LOGIN) {
+      await click(".main-nav .el-menu-item:nth-child(3)");
+      await wait("!!document.querySelector('.account-manager-page')");
+      await addSample("小红书");
+      await wait("document.querySelector('.account-header')?.innerText.includes('小红书')");
+      assert.equal(loginWindows[0].partition, "persist:新建样本小红书");
+      const xhs = session.fromPartition(loginWindows[0].partition);
+      const xhsHome = loginWindows[0].url;
+      let xhsPage = "发布笔记<br>笔记管理<br>小红书号：demo_001<br>平台公告";
+      let visits = 0;
+      xhs.webRequest.onBeforeRequest({ urls: ["http://*/*"] }, (_details, done) => done({ cancel: true }));
+      assert.ok(xhs.protocol.interceptStringProtocol("https", (request, done) => {
+        if (request.url !== xhsHome) return done({ error: -3 });
+        visits++;
+        done({ mimeType: "text/html", data: "<meta charset=utf-8>" + xhsPage });
+      }));
+      await click(".login-check .el-button");
+      await wait("!!document.querySelector('.login-invalid')");
+      assert.equal(visits, 0, "小红书空分区不访问后台");
+      // 仅有一项 Cookie，并且不在首页路径下。两次验证都必须以新加载的页面为准。
+      await xhs.cookies.set({ url: xhsHome, path: "/api", name: "galaxy_creator_session_id", value: "fixture" });
+      await click(".login-check .el-button");
+      await wait("!!document.querySelector('.login-ok')");
+      assert.equal(visits, 1);
+      await pause(1000);
+      await shot("xhs-verified");
+      // 截图中的操作路径。保留真实分区、读写、账号选择和发布前校验，所有平台请求均为本地模拟。
+      await click(".main-nav .el-menu-item:nth-child(2)");
+      const video = "document.querySelector('.video-manager-page').__vue__.$refs.localPublishRef";
+      await wait("!!document.querySelector('.video-manager-page')?.__vue__?.$refs?.localPublishRef");
+      await js("(()=>{const v=" + video + ";v.loadAccounts(); v.platformVisible=true;})()");
+      const leaf = label => "Array.from(document.querySelectorAll('.platform-leaf-main')).find(el=>el.innerText.includes('" + label + "'))";
+      const testRow = leaf("图纸研究所");
+      const xhsRow = leaf("新建样本");
+      await wait("!!" + testRow + "?.querySelector('.verify-one')");
+      await wait("!!" + xhsRow + "?.querySelector('.login-ok')");
+      await js("(()=>{const v=" + video + ";v.localFilePath='C:/fixture.mp4';v.form.bt1='测试标题';" +
+        "v.$refs.tree.setCheckedKeys(v.treeData.flatMap(g=>g.children).filter(c=>['B2','新建样本'].includes(c.accountKey)).map(c=>c.id));v.onTreeCheck()})()");
+      const selection = video + ".$refs.tree.getCheckedKeys(true)";
+      const checked = await js(selection);
+      assert.equal(checked.length, 2);
+      await pause(1200);
+      await shot("verify-button");
+      const before = loginChecks.length;
+      await js(testRow + ".querySelector('.verify-one').click()");
+      await wait("!!" + testRow + "?.querySelector('.login-invalid')");
+      assert.deepEqual(await js(selection), checked);
+      assert.deepEqual(loginChecks.slice(before), ["persist:B2抖音"]);
+      await pause(1100);
+      await shot("single-login");
+      await js(video + ".onPlatformNext()");
+      await pause(450);
+      await js("void " + video + ".handleBatchPublish()");
+      await wait("document.querySelector('.el-message-box__message')?.innerText.includes('图纸研究所')");
+      assert.ok(!await js("document.querySelector('.el-message-box__message').innerText.includes('新建样本')"));
+      await pause(1200);
+      await shot("blocked-login");
+      await click(".el-message-box__btns .el-button--primary");
+      await wait(video + ".platformVisible && !" + video + ".publishing");
+      assert.deepEqual(loginChecks.slice(before), ["persist:B2抖音", "persist:B2抖音"]);
+      assert.equal(await js(video + ".form.bt1"), "测试标题");
+      assert.deepEqual(await js(selection), checked);
+      await js(video + ".platformVisible=false");
+      await pause(450);
+      const article = "document.querySelector('.video-manager-page').__vue__.$refs.articlePublishRef";
+      await js("(()=>{const a=" + article + ";a.articlePlatform='知乎';a.loadAccounts();a.platformVisible=true;})()");
+      await wait("!!document.querySelector('.login-state .verify-one')");
+      await click(".login-state .verify-one");
+      await wait("!!document.querySelector('.login-state .login-invalid')");
+      assert.equal(loginChecks.at(-1), "persist:D知乎");
+      assert.deepEqual(await js(article + ".$refs.tree.getCheckedKeys(true)"), []);
+      await js(article + ".platformVisible=false");
+      await pause(450);
+      await click(".main-nav .el-menu-item:nth-child(3)");
+      await wait("!!document.querySelector('.login-check .login-ok')");
+      assert.equal(visits, 1);
+      console.log("✓ 单账号按钮、整批拦截、只补验未通过的账号、保留勾选与内容、跨页同步");
+      xhsPage = "扫码登录";
+      await click(".login-check .el-button");
+      await wait("!!document.querySelector('.login-invalid')");
+      assert.equal(visits, 2);
+      const beforeRelogin = loginChecks.length;
+      await click(".login-check .login-invalid button");
+      xhsPage = "发布笔记<br>笔记管理<br>小红书号：demo_001";
+      await xhs.cookies.set({ url: xhsHome, name: "customer-sso-sid", value: "fixture", path: "/" });
+      await wait("!!document.querySelector('.login-check .login-ok')");
+      assert.equal(loginChecks.length, beforeRelogin, "登录窗口确认后自动复验，无需再次点击");
+      console.log("✓ 图文单账号验证、重新登录自动复验通过");
+      console.log("✓ 小红书空分区直接判未登录，Cookie 不齐时识别创作中心和扫码页");
+      fs.writeFileSync(path.join(profile.root,"ui-pass"),"ok");
+      app.exit(0);
+      return;
+    }
     assert.equal(await js("document.querySelectorAll('.ledger .actions .el-button').length"), 3);
     assert.ok(partitions.has("persist:B2抖音"));
     assert.match(await js("document.querySelector('.ledger td.plays small').innerText"), /累计\s*·\s*平台看板/);
@@ -288,25 +416,14 @@ if (!process.versions.electron) {
     await wait(rows + "===5");
     hold = false;
     console.log("✓ 趋势、台账和分组共享进度，防重复点击，跨页停止，完成后自动刷新，异常后解锁");
-    // 通过现有表单新增一个纯本地账号，验证台账入口不跳转登录页。
-    await js("Array.from(document.querySelectorAll('button')).find(el=>el.innerText.includes('添加媒体账号')).click()");
-    await wait("!!document.querySelector('.add-account-dialog input')");
-    assert.ok(!await js("document.querySelector('.add-account-dialog').innerText.includes('账号主页')"));
-    await click(".add-account-dialog .el-select input");
-    const choose = async text => {
-      const exp = "Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(el=>el.offsetWidth && el.innerText===" + JSON.stringify(text) + ")";
-      await wait("!!" + exp);
-      await js(exp + ".click()");
-      await pause(350);
-    };
-    await choose("工作室");
-    await click(".add-account-dialog .el-form-item:nth-child(3) input");
-    await choose("快手");
-    await js("(()=>{const input=document.querySelector('.add-account-dialog input[maxlength=\"50\"]'); input.value='新建样本'; input.dispatchEvent(new Event('input',{bubbles:true}))})()");
-    await click(".add-account-dialog .el-dialog__footer .el-button--primary");
+    // 拦截独立窗口的打开请求，主界面仍应停留在台账。
+    await addSample("快手");
     await wait(rows+"===6 && document.querySelector('.ledger tbody').innerText.includes('新建样本')");
     await pause(600);
     assert.equal(await js("location.hash"),"#/data-stats");
+    assert.equal(loginWindows.length, 1);
+    assert.equal(loginWindows[0].partition, "persist:新建样本快手");
+    assert.equal(loginWindows[0].url, "https://cp.kuaishou.com/profile");
     const dir = path.join(profile.paths.documents, "MatrixMedia", "data", "account");
     const saved = fs.readdirSync(dir).flatMap(f => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
     assert.equal(saved.filter(a => a.accountName === "新建样本" && a.pt === "快手").length, 1);
@@ -315,6 +432,42 @@ if (!process.versions.electron) {
     assert.ok(!fs.existsSync(path.join(profile.paths.userData, "data-stats/migration-index.json")));
     assert.ok(!fs.existsSync(path.join(profile.paths.userData, "data-stats-ledger/migration-index.json")));
     assert.ok(!fs.existsSync(path.join(profile.paths.sessionData, "Partitions")));
+    await click(".main-nav .el-menu-item:nth-child(3)");
+    await wait("!!document.querySelector('.account-manager-page')");
+    await addSample("哔哩哔哩");
+    await wait("document.querySelector('.account-header')?.innerText.includes('哔哩哔哩')");
+    await pause(500);
+    assert.equal(loginWindows.length, 2, "普通切页不弹窗，新增只弹一次");
+    assert.equal(loginWindows[1].partition, "persist:新建样本哔哩哔哩");
+    assert.equal(loginWindows[1].phone, "工作室-新建样本");
+    const bili = session.fromPartition(loginWindows[1].partition);
+    let requests = 0;
+    bili.webRequest.onBeforeRequest((_details, done) => { requests++; done({ cancel: true }); });
+    await click(".login-check .el-button");
+    await wait("document.querySelector('.login-invalid')?.innerText.includes('未登录')");
+    assert.equal(requests, 0, "空分区应直接显示未登录");
+    // 隐藏窗口绘制有延迟，切换到宽屏检查未登录操作区，等新尺寸的帧绘制完毕。
+    win.setSize(1200, 800);
+    await pause(1000);
+    await shot("login-required");
+    await click(".login-invalid button");
+    assert.equal(loginWindows.length, 3);
+    assert.deepEqual(loginWindows[2], { ...loginWindows[1], recheck: true });
+    // 仅在独立测试分区提供模拟的创作中心，保留上面的外网拦截。
+    const home = loginWindows[1].url;
+    await bili.cookies.set({ url: home, name: "SESSDATA", value: "fixture", path: "/" });
+    bili.protocol.interceptStringProtocol("https", (request, done) => {
+      if (request.url === home) return done({ mimeType: "text/html", data: "<meta charset=utf-8>成为UP主的第 17 天" });
+      if (request.url === new URL("/x/web/data/index/stat", home).href) {
+        return done({ mimeType: "application/json", data: JSON.stringify({ code: 0, data: { total_fans: 0 } }) });
+      }
+      done({ error: -3 });
+    });
+    await click(".login-check .el-button");
+    await wait("document.querySelector('.login-ok')?.innerText.includes('已登录')");
+    await pause(1000);
+    await shot("login-verified");
+    console.log("✓ 台账与媒体页新增均打开一次登录窗，空分区显示未登录，模拟 B 站登录后验证通过");
     fs.writeFileSync(path.join(profile.root,"ui-pass"),"ok");
     console.log("✓ Electron 台账、全部/逐行/筛选/明细同步、筛选排序、明细、返回、双 CSV 保存、空状态、趋势切换");
     app.exit(0);
@@ -327,6 +480,6 @@ if (!process.versions.electron) {
       if (win.webContents.getURL().startsWith(devOrigin + "/") && !win.webContents.getURL().includes("/static/")) exercise(win).catch(stop);
     });
   });
-  setTimeout(()=>stop(Error("未完成台账 UI 检查")),40000);
+  setTimeout(()=>stop(Error("未完成台账 UI 检查")),51000);
   require(profile.entry);
 }

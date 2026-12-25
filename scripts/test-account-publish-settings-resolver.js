@@ -58,6 +58,7 @@ module.exports = { changeData, __setStore: setStore };
         phone: "13800138000",
         pt: "小红书",
         defaultPublishToDraft: true,
+        useRealBrowser: true,
       },
       {
         phone: "13900139000",
@@ -86,35 +87,35 @@ module.exports = { changeData, __setStore: setStore };
     pt: "小红书",
     requestDraftMode: false,
   });
-  assert.deepStrictEqual(m1, { publishMode: "draft", publishToDraft: true });
+  assert.deepStrictEqual(m1, { publishMode: "draft", publishToDraft: true, useRealBrowser: true });
 
   const m2 = resolveAccountPublishMode({
     phone: "13900139000",
     pt: "抖音",
     requestDraftMode: false,
   });
-  assert.deepStrictEqual(m2, { publishMode: "publish", publishToDraft: false });
+  assert.deepStrictEqual(m2, { publishMode: "publish", publishToDraft: false, useRealBrowser: false });
 
   const m3 = resolveAccountPublishMode({
     phone: "13900139000",
     pt: "抖音",
     requestDraftMode: true,
   });
-  assert.deepStrictEqual(m3, { publishMode: "draft", publishToDraft: true });
+  assert.deepStrictEqual(m3, { publishMode: "draft", publishToDraft: true, useRealBrowser: false });
 
   const m4 = resolveAccountPublishMode({
     phone: "13700000000",
     pt: "小红书",
     requestDraftMode: true,
   });
-  assert.deepStrictEqual(m4, { publishMode: "draft", publishToDraft: true });
+  assert.deepStrictEqual(m4, { publishMode: "draft", publishToDraft: true, useRealBrowser: false });
 
   const m5 = resolveAccountPublishMode({
     phone: "13800138000-主号",
     pt: "小红书",
     requestDraftMode: false,
   });
-  assert.deepStrictEqual(m5, { publishMode: "draft", publishToDraft: true });
+  assert.deepStrictEqual(m5, m1);
 
   __setStore({});
   const m6 = resolveAccountPublishMode({
@@ -122,7 +123,7 @@ module.exports = { changeData, __setStore: setStore };
     pt: "小红书",
     requestDraftMode: false,
   });
-  assert.deepStrictEqual(m6, { publishMode: "publish", publishToDraft: false });
+  assert.deepStrictEqual(m6, { publishMode: "publish", publishToDraft: false, useRealBrowser: false });
 
   console.log("test-account-publish-settings-resolver passed");
 })().catch((e) => {
