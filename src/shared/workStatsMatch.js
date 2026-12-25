@@ -30,7 +30,7 @@ export function matchesVideoTitle(platform, expected, work) {
 /**
  * 在作品列表中按标题查找对应作品（列表默认按发布时间倒序）：
  * 1) 优先精确匹配归一化后的 w.title 或 w.itemTitle；
- * 2) 若查询串不少于 4 个 Unicode 码点，回退边界感知前缀匹配：
+ * 2) 若查询串不少于 4 个 Unicode 码点，仅对缺少有效 itemTitle 的作品尝试前缀匹配：
  *    w.title 以 query 开头，且紧随其后为字符串末尾、空白或 '#'，
  *    避免短词（如 "AI"）误匹配 "AI工具..."。
  */
@@ -66,7 +66,7 @@ export function findWorkByTitle(works, queryTitle) {
   // 前缀匹配同样可能命中多条（不同作品共用同一标题前缀），
   // 命中多条时无法确定是哪一条，返回 null 而不是随便取第一条（#162）。
   const boundaryMatches = list.filter((w) => {
-    if (!w) return false;
+    if (!w || normalizeWorkTitle(w.itemTitle)) return false;
     const wt = normalizeWorkTitle(w.title);
     if (!wt.startsWith(query)) return false;
     if (wt.length === query.length) return true;
