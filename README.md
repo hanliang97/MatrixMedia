@@ -273,10 +273,10 @@ matrixmedia cli publish-article -p gzh --phone 账号名 --file ./article.docx -
 matrixmedia cli accounts --json
 matrixmedia cli history --json --days 7
 
-# 数据统计按账号保存，请替换示例中的账号键、统计账号 ID 或唯一账号名
-matrixmedia cli stats-sync -p sph --account-key A1
+# 数据统计：同一账号先采集，再读快照 / 查刚采集的作品（替换示例账号 ID）
+matrixmedia cli stats-sync -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
 matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
-matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "视频完整标题"
+matrixmedia cli stats-work -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef --title "刚采集的视频完整标题"
 
 # 评论互动：拉评论 → dry-run 校验 → 人工核准后真发
 matrixmedia cli comments -p ks --phone 123

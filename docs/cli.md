@@ -387,10 +387,12 @@ GUI 和 CLI 共用系统文档下的 `MatrixMedia/data/account` 账号清单和�
 以下示例中的账号键、ID、分组名和标题均为占位值，使用时替换为当前账号的实际值。
 
 ```bash
-matrixmedia cli stats-sync -p sph --account-key A1
+matrixmedia cli stats-sync -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
 matrixmedia cli stats -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef
-matrixmedia cli stats-work -p sph --phone "工作室-主号" --title "完整视频标题"
+matrixmedia cli stats-work -p sph --account-id ledger_01234567-89ab-cdef-0123-456789abcdef --title "刚采集的视频完整标题"
 ```
+
+将最后一条命令的标题替换为此次采集到的作品完整标题；三个命令须使用同一统计账号 ID 和平台，避免读取其他账号的旧快照。
 
 ## 评论互动命令（comments / comments-reply / comments-probe）
 
