@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 测试视频 fixture：ffmpeg 生成 6 秒 720x1280 竖屏测试卡（含静音音轨）。
+ * 测试视频 fixture：ffmpeg 生成 6 秒测试卡（含静音音轨），头条用横屏以显示存草稿按钮。
  * 体积极小（<200KB），走真实上传链路但不会占用平台空间配额。
  *
  * 编码器按 libx264 → h264_videotoolbox → mpeg4 依次回退，
@@ -18,11 +18,11 @@ const ENCODER_FALLBACKS = [
   ["-c:v", "mpeg4", "-q:v", "5"],
 ];
 
-function generateWithFallback(ffmpegPath, outPath) {
+function generateWithFallback(ffmpegPath, outPath, landscape) {
   const baseArgs = [
     "-y",
     "-f", "lavfi",
-    "-i", "testsrc2=size=720x1280:rate=24:duration=6",
+    "-i", `testsrc2=size=${landscape ? "1280x720" : "720x1280"}:rate=24:duration=6`,
     "-f", "lavfi",
     "-i", "anullsrc=r=44100:cl=mono",
     "-shortest",
@@ -49,7 +49,7 @@ function generateWithFallback(ffmpegPath, outPath) {
   );
 }
 
-function ensureVideo({ ffmpegPath, outPath, force = false }) {
+function ensureVideo({ ffmpegPath, outPath, force = false, landscape = false }) {
   if (!ffmpegPath) {
     throw new Error(
       "未找到 ffmpeg，无法生成测试视频。请安装 ffmpeg，或用 --video 指定一个已有 mp4 文件"
@@ -57,7 +57,7 @@ function ensureVideo({ ffmpegPath, outPath, force = false }) {
   }
   if (fs.existsSync(outPath) && !force) return outPath;
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const encoder = generateWithFallback(ffmpegPath, outPath);
+  const encoder = generateWithFallback(ffmpegPath, outPath, landscape);
   console.log(`已生成测试视频（编码器 ${encoder}）: ${outPath}`);
   return outPath;
 }

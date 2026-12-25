@@ -1,5 +1,20 @@
-function shouldSaveToutiaoDraft({ requestedDraft, hasTagSelector }) {
-  return Boolean(requestedDraft && hasTagSelector);
+// 在页面内一次完成确认和点击。草稿入口缺失、不可用或文案不明确时直接停止。
+function clickToutiaoDraftButton() {
+  const footer = document.querySelector(".video-batch-footer");
+  if (!footer) return false;
+  const candidates = footer.querySelectorAll('button, [role="button"], .m-button, .draft');
+  for (const button of candidates) {
+    const text = String(button.innerText || "").replace(/\s+/g, "");
+    if (text !== "存草稿" && text !== "保存草稿") continue;
+    if (button.closest('.submit, .cannot-click, [disabled], [aria-disabled="true"]')) continue;
+    const rect = button.getBoundingClientRect();
+    const style = window.getComputedStyle(button);
+    if (!rect.width || !rect.height || style.visibility !== "visible" ||
+        style.display === "none" || style.pointerEvents === "none") continue;
+    button.click();
+    return true;
+  }
+  return false;
 }
 
 function getToutiaoCoverMode({ hasTagSelector }) {
@@ -59,5 +74,5 @@ module.exports = {
   isToutiaoProgressComplete,
   shouldRetryToutiaoProgressMissing,
   shouldClickToutiaoCoverClip,
-  shouldSaveToutiaoDraft,
+  clickToutiaoDraftButton,
 };
