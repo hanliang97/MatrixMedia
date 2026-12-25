@@ -2,6 +2,7 @@
 
 require("@babel/register")({
   extensions: [".js"],
+  presets: [["@babel/preset-env", { targets: { node: "20" }, modules: "commonjs" }]],
   ignore: [/node_modules/],
 });
 
@@ -147,6 +148,14 @@ assert.strictEqual(
 
   const missing = full.slice(0, 3);
   assert.strictEqual(evaluateLoginCookies("小红书", missing, NOW).loggedIn, false);
+  const session = full.map(({ name, value }) => ({ name, value }));
+  assert.deepStrictEqual(evaluateLoginCookies("小红书", session, NOW), {
+    loggedIn: true, reason: "", expireMs: null,
+  });
+  session[1] = full[1];
+  assert.strictEqual(evaluateLoginCookies("小红书", session, NOW).expireMs, (FUTURE + 1) * 1000);
+  session[2].expirationDate = NOW / 1000;
+  assert.strictEqual(evaluateLoginCookies("小红书", session, NOW).loggedIn, false);
 }
 
 /* 10) 未知平台 / 空输入不炸 */

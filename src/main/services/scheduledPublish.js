@@ -131,6 +131,7 @@ export function buildTaskPayloadFromRecord(record) {
     useragent: record.useragent || cfg.useragent,
     partition: record.partition,
     filePath: record.filePath,
+    useRealBrowser: Boolean(record.useRealBrowser),
     pt: record.pt,
     phone: record.phone,
     date: record.date,
@@ -285,6 +286,7 @@ async function executeScheduledRecordAsync(record) {
       ...record,
       filePath: publishFilePath,
     });
+    taskPayload.scheduledTask = true;
     taskPayload.recordId = record.id;
     taskPayload.recordDate = record.date;
     const taskId = taskPayload.taskId;
@@ -306,7 +308,15 @@ async function executeScheduledRecordAsync(record) {
           if (publishSettled) return;
           if (payload && payload.taskId != null && payload.taskId !== taskId)
             return;
-          if (channel === "puppeteerFile-done") {
+          if (payload?.loginCheckBlocked) {
+            const status = payload.loginRequired ? "login_required" : "failed";
+            const message = payload.message;
+            updateRecord(record, {
+              publishStatus: status, lastPublishMessage: message,
+              publishFailCount: Number(record.publishFailCount || 0) + 1, lastPublishAt: Date.now(),
+            });
+            finish();
+          } else if (channel === "puppeteerFile-done") {
             finishScheduledRecord(record, payload);
             finish();
           } else if (channel === "puppeteer-noLogin") {

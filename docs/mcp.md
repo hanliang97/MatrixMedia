@@ -230,6 +230,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 ## 登录说明
 
+发布工具沿用 CLI 的[发布前登录验证](./cli.md#发布前登录验证)。有效期最长 72 小时，缺少有效记录时会先在线验证。小红书按账号保存的浏览器设置验证，请在对应的浏览器中登录。
+
 - 所有平台均需在 **GUI 中完成登录**后再通过 MCP 发布（`publish_video` / `publish_article`）。
 - MCP 通过 stdio 通信。公众号的 `show: true` 会在运行矩媒的电脑上显示微信窗口，需要图形桌面。
 - 抖音 / 视频号可通过 CLI `cli login` 在终端完成扫码，MCP 会复用同一 session partition。

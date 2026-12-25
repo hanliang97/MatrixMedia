@@ -109,6 +109,7 @@ async function main() {
   };
   global.__mmFailureQueueHarness = harness;
   const stubs = new Map([
+    ["./accountLoginCheck.js", "exports.checkPublishLogin = async () => null; exports.invalidateLogin = () => {};"],
     ["electron", "module.exports = global.__mmFailureQueueHarness;"],
     ["puppeteer-core", "module.exports = { core: true };"],
     ["./upLoad/ttArticle.js", "module.exports = global.__mmFailureQueueHarness.finishArticle;"],
@@ -118,6 +119,7 @@ async function main() {
     ["./Type", "module.exports = { '哔哩哔哩': global.__mmFailureQueueHarness.fail, '百家号文章': global.__mmFailureQueueHarness.failNoRetry, '公众号文章': global.__mmFailureQueueHarness.finishArticle };"],
     ["./proxyConfig.js", "exports.applyAccountProxyForTask = async () => ({ applied: false });"],
     ["./upLoad/xhsChrome.js", "module.exports = async () => {};"],
+    ["./xhsAccountBrowser.js", "exports.xhsBrowser = async () => global.__mmFailureQueueHarness.chrome;"],
   ]);
   await build({
     entryPoints: {
@@ -133,7 +135,7 @@ async function main() {
       }));
     } }],
   });
-  const { runPuppeteerTask } = require(path.join(outDir, "puppeteerFile.js"));
+  const { runPuppeteerTask, cancelPuppeteerTaskById } = require(path.join(outDir, "puppeteerFile.js"));
   harness.replyPublishFailure = require(path.join(outDir, "publishOutcome.js")).replyPublishFailure;
   global.setTimeout = (fn, ms) => {
     const timer = { fn, ms, cleared: false };
@@ -170,6 +172,7 @@ async function main() {
     }, { reply: (channel, payload) => replies.push({ channel, payload }) },
     () => { finished++; });
     for (let i = 0; i < 30; i++) {
+      await new Promise(resolve => setImmediate(resolve));
       const index = timers.findIndex((timer) => !timer.cleared && timer.ms <= 3000);
       if (index < 0) break;
       const timer = timers.splice(index, 1)[0];
@@ -213,6 +216,7 @@ async function main() {
     }
     assert.deepStrictEqual(starts, ["abnormal"], "等待中的任务不提前启动计时");
     for (let i = 0; i < 10; i++) {
+      await new Promise(resolve => setImmediate(resolve));
       const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
       if (index < 0) break;
       await timers.splice(index, 1)[0].fn();
@@ -233,6 +237,7 @@ async function main() {
       }, { reply: (channel, payload) => replies.push({ channel, payload }) },
       () => { finished++; });
       for (let i = 0; i < 5 && finished < target; i++) {
+        await new Promise(resolve => setImmediate(resolve));
         const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
         if (index < 0) break;
         await timers.splice(index, 1)[0].fn();
@@ -248,6 +253,33 @@ async function main() {
         assert.strictEqual(harness.windowOptions.webPreferences.partition, "persist:test公众号");
       }
     }
+    // 共享浏览器中取消上传，仅释放本次发布页，不能占用用户的空白页或中断登录页。
+    const chromeSteps = [];
+    let release;
+    harness.chrome = {
+      async newPage() {
+        chromeSteps.push("new");
+        return {
+          goto: () => new Promise(resolve => { release = resolve; }),
+          async close() { chromeSteps.push("close"); release(); },
+        };
+      },
+    };
+    const cancelled = [];
+    runPuppeteerTask({
+      taskId: "cancel-chrome", pt: "小红书", partition: "persist:test小红书",
+      useRealBrowser: true, textType: "local", data: {}, url: "https://creator.xiaohongshu.com/publish/publish",
+    }, { reply: (channel, payload) => cancelled.push(payload) });
+    for (let i = 0; i < 5 && !release; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      const index = timers.findIndex(timer => !timer.cleared && timer.ms <= 3000);
+      if (index < 0) break;
+      await timers.splice(index, 1)[0].fn();
+    }
+    cancelPuppeteerTaskById("cancel-chrome", "取消上传");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(chromeSteps, ["new", "close"]);
+    assert.deepStrictEqual(cancelled.map(payload => payload.interrupted), [true]);
     console.log("test-publish-failure-queue: 全部断言通过");
   } finally {
     global.setTimeout = originalSetTimeout;

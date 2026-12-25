@@ -18,6 +18,7 @@ import {
   guessFileNameFromUrl,
 } from "./resolvePublishFile";
 import { resolveAccountPublishMode } from "./accountPublishSettingsResolver.js";
+import { checkPublishLogin } from "./accountLoginCheck.js";
 import { resolveTaskPartition } from "./accountLookup.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
@@ -195,6 +196,16 @@ export async function runSingleFilePublish(
   }
 }
 
+// 批量预检和实际提交共用同一份账号配置，避免验证与发布落到不同的浏览器。
+function resolveVideoAccount(v) {
+  const pt = v.platform;
+  const partition = resolveTaskPartition({ partition: v.partition, phone: v.phone, pt });
+  const phone = derivePhoneForRecord({ ...v, partition });
+  const mode = resolveAccountPublishMode({ phone, pt, partition, requestDraftMode: Boolean(v.draft) });
+  const useRealBrowser = pt === "小红书" && Boolean(v.useRealBrowser ?? mode.useRealBrowser);
+  return { pt, phone, partition, useRealBrowser, mode };
+}
+
 async function runSingleFilePublishInner(
   v,
   cfg,
@@ -209,21 +220,9 @@ async function runSingleFilePublishInner(
   },
   options = {}
 ) {
-  // 新分组模型：CLI/HTTP 传入的 partition 可能仍按历史「phone 前缀」规则拼出，
-  // 这里按账号记录的 accountKey 重算标准 partition（未命中记录时原样保留）
-  v.partition = resolveTaskPartition({
-    partition: v.partition,
-    phone: v.phone,
-    pt: v.platform,
-  });
-
-  // 结合「请求显式 draft」与账号「默认发布到草稿」设置，算出最终发布模式
-  const effectivePublishMode = resolveAccountPublishMode({
-    phone: derivePhoneForRecord(v),
-    pt: v.platform,
-    partition: v.partition,
-    requestDraftMode: Boolean(v.draft),
-  });
+  const account = options.account || resolveVideoAccount(v);
+  const effectivePublishMode = account.mode;
+  v = { ...v, partition: account.partition };
   const schedule = resolveVideoSchedule({ ...v, draft: effectivePublishMode.publishToDraft });
   if (!schedule.ok) return { exitCode: 2, status: "failed", message: schedule.error };
 
@@ -258,9 +257,14 @@ async function runSingleFilePublishInner(
     filePath: resolvedFile,
     remoteFileUrl: isRemotePublishFile(sourceFile) ? sourceFile : "",
     pt: v.platform,
-    useRealBrowser: Boolean(v.useRealBrowser),
+    useRealBrowser: account.useRealBrowser,
   };
 
+  const blocked = await checkPublishLogin(taskPayload, true);
+  if (blocked) return {
+    exitCode: blocked.loginRequired ? 5 : 3, status: blocked.loginRequired ? "login_required" : "failed",
+    loginRequired: blocked.loginRequired, id: null, message: blocked.message,
+  };
   const taskId = taskPayload.taskId;
   const recordDate = todayYmd();
   const selectedFile = isRemotePublishFile(sourceFile)
@@ -294,6 +298,7 @@ async function runSingleFilePublishInner(
     useragent: cfg.useragent,
     phone: derivePhoneForRecord(v),
     partition: v.partition,
+    useRealBrowser: taskPayload.useRealBrowser,
     url: cfg.listIndex,
     uploadUrl: cfg.upload,
     date: recordDate,
@@ -661,6 +666,21 @@ export async function runMultiPlatformPublish(parsedList) {
     };
   }
 
+  // HTTP 多平台请求必须先整批通过，不能等首个平台入队后才发现其余账号未登录。
+  const accounts = new Map();
+  for (const item of parsedList) {
+    const account = resolveVideoAccount(item);
+    accounts.set(item, account);
+    const blocked = await checkPublishLogin(account, true);
+    if (blocked) return {
+      success: false, exitCode: blocked.loginRequired ? 5 : 3,
+      status: blocked.loginRequired ? "login_required" : "failed",
+      loginRequired: blocked.loginRequired,
+      message: account.pt + "：" + blocked.message + "，本批次未提交",
+      total: parsedList.length, succeeded: 0, failed: parsedList.length, results: [],
+    };
+  }
+
   const sourceFile = String(parsedList[0].file || "").trim();
   const allScheduled = parsedList.every((item) => resolveVideoSchedule(item).mode === "local");
   const deferRemoteDownload = allScheduled && isRemotePublishFile(sourceFile);
@@ -715,6 +735,7 @@ export async function runMultiPlatformPublish(parsedList) {
       let result;
       try {
         result = await runSingleFilePublish(item, fileContext, {
+          account: accounts.get(item),
           waitForResult: false,
           onDone: release,
         });

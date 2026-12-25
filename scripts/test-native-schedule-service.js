@@ -27,7 +27,7 @@ const request = {
   publishAt: "2090-01-02 13:45:00", preferNativeSchedule: true,
 };
 
-function harness(autoReply) {
+function harness(autoReply, checkPublishLogin = async () => null) {
   const tasks = [], records = [], updates = [], timers = new Map();
   let downloads = 0, cleanups = 0, timerSeq = 0;
   const context = {
@@ -35,14 +35,16 @@ function harness(autoReply) {
     fs, path, resolveVideoSchedule, resolvePublishCompletion, normalizeCreativeStatement,
     normalizeVideoMetadata, findExistingScheduled,
     emitActivityEvent: () => {},
-    ptConfig: Object.fromEntries(["抖音", "视频号", "快手"].map(pt => [pt, { upload: "about:blank", listIndex: "about:blank" }])),
+    checkPublishLogin,
+    ptConfig: Object.fromEntries(["抖音", "视频号", "快手", "小红书"].map(pt => [pt, { upload: "about:blank", listIndex: "about:blank" }])),
     console: { log() {}, warn() {}, error() {} },
     CLI_PUBLISH_TIMEOUT_MS: 2100000,
     isRemotePublishFile: file => /^https?:/.test(file),
     guessFileNameFromUrl: () => "video.mp4",
     resolvePublishFile: async () => { downloads++; return { localPath: "/fixture/video.mp4", cleanup: () => cleanups++ }; },
     resolveTaskPartition: v => v.partition,
-    resolveAccountPublishMode: v => ({ publishMode: v.requestDraftMode ? "draft" : "publish", publishToDraft: v.requestDraftMode }),
+    resolveAccountPublishMode: v => ({ publishMode: v.requestDraftMode ? "draft" : "publish",
+      publishToDraft: v.requestDraftMode, useRealBrowser: v.pt === "小红书" }),
     createScheduledRecord: (item, at) => ({ ...item, scheduledTask: true, publishStatus: "scheduled", scheduledPublishAt: new Date(at).getTime(), scheduledPublishAtText: at }),
     changeData: ({ type, item }) => {
       if (type === "get") return { success: true, data: { today: records } };
@@ -71,6 +73,30 @@ function harness(autoReply) {
 }
 
 (async () => {
+  {
+    const checks = [];
+    const h = harness({ status: true }, async account => {
+      if (account.pt === "小红书") checks.push(account.useRealBrowser);
+      return null;
+    });
+    const xhs = { ...request, platform: "小红书", partition: "persist:unit小红书", preferNativeSchedule: false };
+    const result = await h.api.runMultiPlatformPublish([xhs, { ...request, preferNativeSchedule: false }]);
+    assert.equal(result.exitCode, 0);
+    assert.equal(h.records.find(row => row.pt === "小红书").useRealBrowser, true);
+    await h.api.runSingleFilePublish({ ...xhs, publishAt: null });
+    assert.equal(h.tasks[0].data.useRealBrowser, true);
+    assert.deepEqual(checks, [true, true, true], "批量预检、定时任务与立即发布使用同一账号的 Chrome 配置");
+  }
+  {
+    const h = harness(null, async account => account.pt === "快手" ? { loginRequired: true, message: "需登录" } : null);
+    const r = await h.api.runMultiPlatformPublish([{ ...request }, { ...request, platform: "快手" }]);
+    assert.equal(r.exitCode, 5);
+    assert.equal(r.failed, 2);
+    assert.equal(h.tasks.length + h.records.length, 0, "只要一个账号未通过，整批不得入队或创建定时任务");
+    const scheduled = await h.api.runSingleFilePublish({ ...request, platform: "快手" });
+    assert.equal(scheduled.exitCode, 5);
+    assert.equal(h.records.length, 0);
+  }
   {
     const publishWorkUrl = "https://www.douyin.com/video/7612345678901234018";
     const h = harness({ status: true, publishVerified: true, publishWorkUrl });

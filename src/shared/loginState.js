@@ -61,16 +61,18 @@ export function evaluateLoginCookies(platform, cookies, nowMs = Date.now()) {
     for (const c of list) {
       if (!XHS_LOGIN_COOKIE_NAMES.includes(c.name) || !c.value) continue;
       const exp = getCookieExpireMs(c);
-      if (exp == null || exp <= nowMs) continue;
+      // 会话 Cookie 没有 expirationDate，浏览器仍持有时可以参与判定。
+      if (exp != null && exp <= nowMs) continue;
       hits.set(c.name, exp);
     }
     if (!XHS_LOGIN_COOKIE_NAMES.every(name => hits.has(name))) {
       return { loggedIn: false, reason: "登录 cookie 不完整或已过期", expireMs: null };
     }
+    const expirations = [...hits.values()].filter(exp => exp != null);
     return {
       loggedIn: true,
       reason: "",
-      expireMs: Math.min(...hits.values()),
+      expireMs: expirations.length ? Math.min(...expirations) : null,
     };
   }
 

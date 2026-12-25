@@ -163,7 +163,7 @@ export default installWindowNavigationGuard;
  * 同时拦下页面发起的外部协议跳转（如抖音页面的 bytedance:// 唤起客户端）：
  * 交给系统后，电脑没装对应软件时 Windows 会弹「没有可打开此链接的应用」。
  * @param {Electron.BrowserWindow} win
- * @param {(url: string) => boolean} [openInPlace] 指定需要在当前发布窗口内打开的同站页面
+ * @param {(url: string) => boolean} [openInPlace] 指定需要在当前窗口内打开的同站页面
  */
 export function installSameSitePopupPolicy(win, openInPlace) {
   if (!win || !win.webContents) return;
@@ -172,6 +172,8 @@ export function installSameSitePopupPolicy(win, openInPlace) {
     webContents.setWindowOpenHandler(({ url }) => {
       if (!isSameSitePopupAllowed(webContents.getURL(), url)) return { action: "deny" };
       if (!openInPlace || !openInPlace(url)) return { action: "allow" };
+      // 同页重复开窗只拦截，避免重新加载后再次触发相同的弹窗。
+      if (webContents.getURL() === url) return { action: "deny" };
       // 等创建弹窗的事件结束后再导航，保留原窗口的任务绑定和取消处理。
       setImmediate(() => {
         if (!win.isDestroyed()) win.loadURL(url).catch(() => {});
