@@ -337,7 +337,7 @@ matrixmedia cli history --kind video --days 30 --export-csv videos.csv
 
 `--kind` 可选 `article` 或 `video`，省略时同时查询两类。默认读取最近 7 个日期文件，最多 50 条，`--all` 仅解除日期限制。补查与导出使用相同的筛选和条数限制。`--refresh-links` 使用账号已有登录态补查作品链接及审核结果，不重发、不改变发布时间。已确认的作品不增加成功次数。公众号待核对记录可按上文规则恢复成功状态。平台只显示部分历史、标题不符或时间证据不足都会影响匹配。
 
-`--export-csv` 接受新文件路径或 `auto`（保存到文档目录的 `MatrixMedia/exports`）。不会覆盖同名文件。与 `--json` 同用时返回 `{filePath, recordCount}`，普通历史查询仍返回数组。CSV 每个平台账号一行，末两列为作品链接和审核状态，UTF-8 带 BOM。未审核通过的作品链接留空。
+`--export-csv` 接受新文件路径或 `auto`（保存到文档目录的 `MatrixMedia/exports`）。不会覆盖同名文件。与 `--json` 同用时返回 `{filePath, recordCount}`，普通历史查询仍返回数组。CSV 每个平台账号一行，末两列为作品链接和审核状态，UTF-8 带 BOM。未审核通过的作品链接留空。导出条数少于匹配条数时，会在 stderr 提示未导出条数及建议的 `--limit`。
 
 历史 JSON 的 `kind` 区分视频和文章，`status` 保留发布结果，`reviewStatus` 可为 `pending`、`approved`、`rejected`。单条链接结果见 `workLinkStatus`，视频仍保留兼容字段 `videoLinkStatus`。
 

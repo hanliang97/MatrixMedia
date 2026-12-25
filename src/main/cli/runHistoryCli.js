@@ -206,6 +206,13 @@ export function runHistoryCli(options) {
     }
     console.log(options.json ? JSON.stringify({ filePath: target, recordCount }) :
       `已导出 ${recordCount} 条发布记录到 ${target}`);
+    // 上限（默认 50）截断时不能让用户误以为「刚好这么多条」（#213）
+    if (rows.length > recordCount) {
+      console.error(
+        `匹配 ${rows.length} 条，已导出 ${recordCount} 条，另有 ${rows.length - recordCount} 条未导出。` +
+        `要导出全部匹配记录，请加 --limit ${rows.length}`
+      );
+    }
     printFailedDatesNotice(failedDates);
     return 0;
   }
