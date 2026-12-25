@@ -358,12 +358,14 @@ curl -X POST http://127.0.0.1:30088/publish \
 | GET | `/stats?phone=<分组或账号名>&pt=<平台>[&accountKey=<账号键>]` | 读本地快照中的账号数据 |
 | POST | `/stats/sync` | 主动采集：`{"phone":"123","pt":"blbl","accountKey":"账号键"}`（`accountKey` 可选） |
 | GET | `/stats/work?phone=<分组或账号名>&pt=<平台>&title=<标题>[&accountKey=<账号键>]` | 按完整标题查视频发布数据 |
+| GET | `/stats/work?phone=<分组或账号名>&pt=<平台>&workId=<作品ID>[&accountKey=<账号键>]` | 按作品 ID 精确查视频发布数据（与 `title` 二选一） |
 
 三个接口均从当前平台的启用账号中匹配，停用账号不参与判断。`phone` 必填，可用唯一分组名或完整账号名。同组有多个同平台账号时，可附上 `accountKey` 指定登录身份。提供 `accountKey` 后优先按该键匹配，空值或匹配失败时不会回退到 `phone`。接口按稳定账号 ID 读取台账快照，未迁移的旧分组数据不会自动计入。
 
 - 平台支持短码（`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`）或中文名
 - 必须提供当前 GUI 的 `X-Matrix-Token`。以下示例从本机环境变量读取，勿将其写入脚本或提交到版本库。
 - `POST /stats/sync` 和 `GET /stats` 都返回 `overview`、`workCount`、`lastSuccessAt`、`metricMeta` 和 `collection`。各项指标应结合来源、范围和完整性使用，部分作品合计不计入累计。
+- `GET /stats/work` 的 `title` 与 `workId` 二选一：两个都给或都不给返回 `400`；ID 不存在或在本库重复时返回 `success=false`，不会回退到标题查询。同一账号有同名视频时只能按 `workId` 区分。
 
 ```bash
 curl -H "X-Matrix-Token: $MATRIX_TOKEN" "http://127.0.0.1:30088/stats?phone=123&pt=blbl"
