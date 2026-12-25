@@ -116,6 +116,29 @@ const CASES = [
     assert(findWorkByTitle([{ workId: "G", title: "x" }], "") === null, "空查询应返回 null");
     assert(findWorkByTitle([{ workId: "G", title: "x" }], "   ") === null, "空白查询应返回 null");
   }],
+
+  // #209 回归：有短标题的记录不能参与拼接串前缀匹配，
+  // 否则查《周末探店》会命中《周末探店 第二集》并拿到它的播放量。
+  ["有短标题的作品不参与前缀匹配（#209）", () => {
+    const works = [
+      { workId: "S2", title: "周末探店 第二集 这家店真不错 #探店", itemTitle: "周末探店 第二集", play: 9831 },
+    ];
+    const hit = findWorkByTitle(works, "周末探店");
+    assert(hit === null, `查《周末探店》应返回 null，实际命中 ${hit && hit.workId}（play=${hit && hit.play}）`);
+  }],
+
+  ["无短标题的旧记录仍可前缀命中（#209）", () => {
+    const works = [
+      { workId: "S2", title: "周末探店 第二集 这家店真不错 #探店", itemTitle: "周末探店 第二集", play: 9831 },
+      { workId: "S1", title: "周末探店 第一次来打卡", itemTitle: "", play: 318 },
+    ];
+    const hit = findWorkByTitle(works, "周末探店");
+    assert(hit && hit.workId === "S1", `应命中 S1，实际 ${hit && hit.workId}`);
+    assert(hit.play === 318, `播放量应为 318，实际 ${hit.play}`);
+    // 查完整短标题仍要能拿到第二集
+    const hit2 = findWorkByTitle(works, "周末探店 第二集");
+    assert(hit2 && hit2.workId === "S2", `完整标题应命中 S2，实际 ${hit2 && hit2.workId}`);
+  }],
 ];
 
 console.log("test-work-title-match:");
