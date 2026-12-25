@@ -103,6 +103,18 @@ async function test() {
     p.check();
   }
 
+  // #84：一个选项的全文与另一个选项的首行相同，不能依赖回读排除误选。
+  for (const names of [["春季\n2026", "春季 2026\n3个作品"], ["春季 2026\n3个作品", "春季\n2026"]]) {
+    const p = fixture(native(names.map(name => "<option>" + name + "</option>").join("")));
+    const field = p.doc.querySelector("select");
+    let changes = 0;
+    field.onchange = () => changes++;
+    await assert.rejects(selectBjhCollection(p, { collection: "春季 2026" }),
+      err => err.noRetry && /首行/.test(err.message));
+    assert.equal(changes, 0);
+    assert.equal(field.selectedIndex, 0);
+    p.check();
+  }
   const combo = '<input readonly role="combobox" placeholder="请选择合集" aria-controls="items">' +
     '<div role="listbox" id="wrong"><div role="option">旅行</div></div>' +
     '<div role="listbox" id="items" hidden><div role="option">旅行</div></div>';

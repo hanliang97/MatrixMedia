@@ -51,13 +51,18 @@ export function bjhPickerStep(action, target) {
   if (options.some(el => Number(el.getAttribute("aria-setsize")) > options.length)) {
     return { error: "合集列表未完整加载，无法排除重名" };
   }
-  const matches = options.filter(el => {
+  const optionText = el => {
     const title = el.querySelector(".cheetah-select-item-option-content");
-    return clean((title || el).textContent) === target;
-  });
+    return (title || el).textContent || "";
+  };
+  const matches = options.filter(el => clean(optionText(el)) === target);
   if (matches.length > 1) return { error: "存在同名合集，无法唯一选择" };
   if (!matches.length) return { pending: true };
   const match = matches[0];
+  // 首行只用于拦截歧义，绝不作为选择依据。
+  if (options.some(el => el !== match && clean(optionText(el).trim().split(/[\r\n]/, 1)[0]) === target)) {
+    return { error: "另一合集首行与目标同名，无法唯一选择" };
+  }
   if (match.matches(":disabled, [aria-disabled=true]")) return { error: "目标合集不可用" };
   if (native) {
     field.selectedIndex = match.index;
