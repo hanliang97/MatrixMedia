@@ -135,6 +135,12 @@ export function buildAccountPartitionOf(recordOrPhone, pt) {
   return "persist:" + key + String(pt || "");
 }
 
+// 查询和巡检小红书时与 GUI 一样按账号身份取验证记录，历史分组的分区可能已经过时。
+export function loginPartitionOf(account) {
+  if (account.pt === "小红书" && account.accountKey) return buildAccountPartitionOf(account, account.pt);
+  return String(account.partition || "").trim() || buildAccountPartitionOf(account, account.pt);
+}
+
 /**
  * 账号在某平台的登录状态 flag 名（localStorage / document.cookie 共用）。
  * @param {object|string} recordOrPhone

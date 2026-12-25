@@ -57,7 +57,7 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | Tool              | 底层 CLI                  | 说明                                           |
 | ----------------- | ------------------------- | ---------------------------------------------- |
-| `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
+| `list_accounts`   | `cli accounts --json`     | 列出本机账号及登录状态，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金、百家号、头条、知乎或公众号文章（后台任务，支持平台对应的 Word 导入） |
@@ -80,6 +80,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 > 此前版本通过 `notifications/progress` 汇报进度并阻塞至上传完成，现已改为上述后台任务模式。
 
 ### list_accounts
+
+传入 `{"platform":"xhs"}` 可查询小红书账号。结果按 `useRealBrowser` 区分内置窗口和 Chrome，沿用 [CLI 登录验证记录](./cli.md#发布前登录验证)。若 `verificationPending` 为 `true`，请先查看 `reason`，此时尚不能判定账号已掉线。
 
 | 参数       | 必填 | 说明                                                                              |
 | ---------- | ---- | --------------------------------------------------------------------------------- |

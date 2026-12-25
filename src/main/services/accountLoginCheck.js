@@ -43,6 +43,27 @@ export function getLoginCheck(key) {
   }
 }
 
+// 账号列表也会在启动和巡检时读取。只读当前浏览器的验证结论，不能借用另一种
+// 浏览器的登录态，或用局部 Cookie 覆盖后台验证结果、延长有效期。
+export function getXhsLoginVerdict(account) {
+  const record = getLoginCheck(loginCheckKey(account));
+  if (record?.status === "valid") {
+    return { loggedIn: true, reason: "", expireMs: record.expiresAt };
+  }
+  if (record?.status === "invalid") {
+    return { loggedIn: false, reason: "登录已失效，请重新登录", expireMs: null };
+  }
+  const reasons = {
+    expired: "登录验证已过期，请重新验证",
+    checking: "正在验证登录",
+    error: "无法确认登录状态，请重新验证",
+  };
+  return {
+    loggedIn: false, verificationPending: true, expireMs: null,
+    reason: reasons[record?.status] || "尚未验证，请在账号管理中验证登录",
+  };
+}
+
 function save(key, record) {
   try {
     const file = recordPath(key);

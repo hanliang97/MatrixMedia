@@ -45,7 +45,7 @@
 - **支持平台**：Windows、macOS、CLI。
 - **CLI 登录**：目前支持**抖音**与**视频号**（终端二维码；抖音另支持 puppeteer 无头）。
 - **CLI 发布**：**8 个平台**已完整自动化——抖音、快手、百家号、哔哩哔哩、头条、视频号、小红书、番茄视频。`file` 支持本地路径或 `http(s)` 远程 URL（自动下载，上传后清理临时文件）。
-- **CLI 查询**：`cli accounts` 实时检测登录态，`cli history` 查看本机发布记录。
+- **CLI 查询**：`cli accounts` 查看账号登录状态，`cli history` 查看本机发布记录。
 - **CLI 评论互动**：`cli comments` 拉取已发布作品评论（抖音/快手/视频号），`cli comments-reply` 回复评论（默认 dry-run，`--execute` 真发，全程台账）。
 - **HTTP API**：GUI 启动后可通过 `POST http://127.0.0.1:30088/publish` 由其它程序触发发布（见 [docs/http-api.md](./docs/http-api.md) 或应用内「项目详情」页）。
 
@@ -235,7 +235,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | `cli login`           | **抖音**（`-p dy`）、**视频号**（`-p sph`）                                   | 终端二维码扫码登录                                             |
 | `cli publish`         | **8 个已自动化平台**（`dy \| tt \| ks \| blbl \| bjh \| sph \| xhs \| fqsp`） | 发布视频（本地路径或 http(s) URL，与 GUI「本地视频发布」等价） |
 | `cli publish-article` | **掘金、头条、百家号、知乎、公众号**（`juejin` / `tt` / `bjh` / `zhihu` / `gzh`） | 发布掘金文章、头条/百家号 Word 文章、知乎 DOCX（支持封面和创作声明）或公众号 Word 文章 |
-| `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出所有账号并实时检测 cookie 登录态                           |
+| `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出账号及登录状态，支持按平台筛选                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
 | `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
 | `cli stats-sync`      | 同上                                                                          | 主动采集该账号最新数据并写入快照（需 GUI 已登录）              |
@@ -243,7 +243,7 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | `cli comments`        | 抖音、快手、视频号                                                            | 拉取已发布作品的评论列表（只读，归一化 JSON）                  |
 | `cli comments-reply`  | 同上                                                                          | 回复评论（默认 dry-run 校验，`--execute` 真发，写台账）        |
 
-> **非 CLI 登录平台的登录怎么办？** 当前 CLI 登录已实现抖音与视频号；其它平台**先在 GUI 完成一次登录**即可——CLI 通过同一 `persist:<phone><平台>` session partition 读取 cookie，后续 `cli publish` / `cli accounts` 会自动复用登录态。登录态过期时 `cli accounts` 会报 `cookie 已过期`，此时回到 GUI 重登一次即可。
+> **非 CLI 登录平台的登录怎么办？** CLI 支持抖音与视频号登录。其他平台请先在桌面端登录。小红书还需在对应账号点击「验证登录」。用 `cli accounts -p xhs --json` 可以查看当前浏览器模式的[验证结果](./docs/cli.md#发布前登录验证)。
 
 常用示例：
 
