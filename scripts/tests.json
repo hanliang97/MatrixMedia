@@ -468,6 +468,11 @@
       "file": "scripts/test-stale-publish-reconcile.js"
     },
     {
+      "name": "stats-help",
+      "file": "scripts/test-stats-help.js",
+      "description": "统计命令帮助：三条 CLI 命令各显示对应功能说明"
+    },
+    {
       "name": "stats-work-title",
       "file": "scripts/test-stats-work-title.js",
       "description": "作品统计按标题查询：归一化后的匹配优先级、空查询与 Unicode 前缀边界"
