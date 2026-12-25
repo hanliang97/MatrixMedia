@@ -32,6 +32,11 @@
       "description": "内置 HTTP 身份校验、账号目录兼容和定时发布参数"
     },
     {
+      "name": "bjh-collection",
+      "file": "scripts/test-bjh-collection.js",
+      "description": "百家号视频合集精确选择和提交前回读（可选 DOM 用例需 jsdom@24，#84）"
+    },
+    {
       "name": "route-module-key",
       "file": "scripts/test-route-module-key.js",
       "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"

@@ -77,7 +77,11 @@ function parseFlags(argv) {
     else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--confirm-draft") out.confirmDraft = true;
     else if (a === "--video") out.video = argv[++i];
-    else if (a === "--phone") out.phone = argv[++i];
+    else if (a === "--collection") {
+      const name = (argv[++i] || "").trim();
+      if (!name || name.startsWith("-")) throw new Error("--collection 缺少合集名称");
+      out.collection = name;
+    } else if (a === "--phone") out.phone = argv[++i];
     else if (a === "--show") out.show = true;
     else if (a === "--timeout") out.timeout = Number(argv[++i]) || 300;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -112,6 +116,7 @@ function usage() {
   --rebuild                dev 模式下强制重新构建 dist（默认仅在产物缺失/过期时构建）
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
+  --collection <名称>      百家号视频草稿测试指定已有合集（仅 -p bjh）
   --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
   --timeout <秒>           单平台超时，默认 300
@@ -222,6 +227,9 @@ async function main() {
   }
   if (article && flags.video) throw new Error("头条文章测试不能同时传入 --video");
   if (article && !fs.statSync(article).isFile()) throw new Error("--article 需要测试文档路径");
+  if (flags.collection && (codes.length !== 1 || codes[0] !== "bjh")) {
+    throw new Error("--collection 草稿验证仅限 -p bjh");
+  }
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
   const ffmpegPath = articleOnly || article ? "" : detectFfmpeg();
   const managePages = articleOnly ? {} : await loadPlatformManagePages();
@@ -372,6 +380,7 @@ async function main() {
       "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
       ...(spec.tags ? ["--tags", spec.tags] : []),
       ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
+      ...(flags.collection ? ["--collection", flags.collection] : []),
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
       ...(flags.show ? ["--show"] : []),
       "--draft",
