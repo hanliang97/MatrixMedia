@@ -387,6 +387,45 @@ export const SPH_PUBLISH_VERIFY_TIMEOUT_MS = 90000;
 export const SPH_PUBLISH_VERIFY_INTERVAL_MS = 5000;
 const SPH_PUBLISH_VERIFY_SINCE_MARGIN_MS = 5 * 60 * 1000;
 
+/** 平台 post_list 的 description 会被截断（实测只回前 20 字） */
+const SPH_PLATFORM_TRUNCATE_LEN = 20;
+/** 平台文本短于这个长度时不做「期望串包含平台串」的反向匹配，避免极短文本误命中 */
+const SPH_MIN_PLATFORM_TEXT_LEN = 10;
+
+/**
+ * 期望文本是否命中平台返回文本（双向容忍）：
+ * 1) 平台串包含完整期望串（没被截断的正常情况）；
+ * 2) 平台串是期望串的子串（平台截断到前 20 字、或去掉了话题后缀），
+ *    要求平台串 ≥10 字，避免「泡脚水」这类极短文本误命中；
+ * 3) 平台串包含期望串前 20 字（平台在截断文本前后带了别的内容）。
+ */
+function sphTextHit(platformText, expectedText) {
+  if (!platformText || !expectedText) return false;
+  if (platformText.includes(expectedText)) return true;
+  if (Array.from(platformText).length < SPH_MIN_PLATFORM_TEXT_LEN) return false;
+  return (
+    expectedText.includes(platformText) ||
+    platformText.includes(head(expectedText, SPH_PLATFORM_TRUNCATE_LEN))
+  );
+}
+
+/**
+ * 作品列表里的一条记录是否就是本次发布（纯函数，便于单测）。
+ * expected 形如 { shortTitle, description, legacyText }（已归一化），
+ * platformItem 形如 { id, shortTitle, description, createTime }。
+ */
+export function matchSphPublishItem(expected, platformItem, sinceFloor) {
+  if (!platformItem || Number(platformItem.createTime) < sinceFloor) return false;
+  const shortTitle = normalizeForCompare(platformItem.shortTitle).replace(/#/g, "");
+  const description = normalizeForCompare(platformItem.description).replace(/#/g, "");
+  const displayTitle = shortTitle || description;
+  return (
+    sphTextHit(shortTitle, expected.shortTitle) ||
+    sphTextHit(description, expected.description) ||
+    sphTextHit(displayTitle, expected.legacyText)
+  );
+}
+
 export async function verifySphPublishLanded(
   page,
   expectedText,
@@ -452,18 +491,8 @@ export async function verifySphPublishLanded(
       })()`)
       .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
     if (r.ok) {
-      const hit = (r.items || []).find(
-        (w) => {
-          if (w.createTime < sinceFloor) return false;
-          const shortTitle = normalizeForCompare(w.shortTitle).replace(/#/g, "");
-          const description = normalizeForCompare(w.description).replace(/#/g, "");
-          const displayTitle = shortTitle || description;
-          return (
-            (expected.shortTitle && shortTitle.includes(expected.shortTitle)) ||
-            (expected.description && description.includes(expected.description)) ||
-            (expected.legacyText && displayTitle.includes(expected.legacyText))
-          );
-        }
+      const hit = (r.items || []).find((w) =>
+        matchSphPublishItem(expected, w, sinceFloor)
       );
       if (hit) {
         const displayTitle = hit.shortTitle || hit.description;

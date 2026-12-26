@@ -426,40 +426,73 @@ export default async function (page, data, window, event) {
     // 默认值是文件名前缀，需要先清空。
     // 注意：不要用 page.evaluate + selection API，打包压缩后局部变量会被改名
     // 导致 "ReferenceError: r is not defined"。这里全部走 puppeteer 原生 API。
-    await titleHandle.focus();
-    // 三连击 = 选中当前段落（contenteditable 里等价于全选这一段）
-    await titleHandle.click({ clickCount: 3 });
-    await page.waitForTimeout(100);
-    // 兜底再来一次 Ctrl/Cmd+A 全选
-    const isMac = process.platform === "darwin";
-    await page.keyboard.down(isMac ? "Meta" : "Control");
-    await page.keyboard.press("KeyA");
-    await page.keyboard.up(isMac ? "Meta" : "Control");
-    await page.waitForTimeout(80);
-    await page.keyboard.press("Backspace");
-    await page.waitForTimeout(150);
-    // 再兜底：如果还有残留文字（个别情况下选区清不掉），直接通过 element.evaluate
-    // 把 textContent 置空（绑定到 handle，无需 selector，避免压缩问题）。
-    try {
-      const remain = await titleHandle.evaluate(function (el) {
-        return (el.textContent || "").trim();
+    const expectedTitle = String(data.data.title || data.data.bt1 || "").trim();
+    const readTitle = () =>
+      titleHandle.evaluate(function (el) {
+        return String(el.textContent || "").replace(/\s+/g, " ").trim();
       });
+    // 清空后必须确认真的空了再输入：contenteditable 由框架托管，
+    // 选区清不掉时会残留文件名，输入后变成「文件名+标题」（用户实测踩过）。
+    const clearTitle = async () => {
+      await titleHandle.focus();
+      // 三连击 = 选中当前段落（contenteditable 里等价于全选这一段）
+      await titleHandle.click({ clickCount: 3 });
+      await page.waitForTimeout(100);
+      // 兜底再来一次 Ctrl/Cmd+A 全选
+      const isMac = process.platform === "darwin";
+      await page.keyboard.down(isMac ? "Meta" : "Control");
+      await page.keyboard.press("KeyA");
+      await page.keyboard.up(isMac ? "Meta" : "Control");
+      await page.waitForTimeout(80);
+      await page.keyboard.press("Backspace");
+      await page.waitForTimeout(150);
+      // 再兜底：仍残留就直接把 textContent 置空（绑定 handle，不走 selector，
+      // 避免打包压缩后引用改名变量）。
+      const remain = await readTitle();
       if (remain) {
         await titleHandle.evaluate(function (el) {
           el.textContent = "";
           el.dispatchEvent(new Event("input", { bubbles: true }));
         });
+        // 等框架把清空同步进内部状态，再重新聚焦
+        await page.waitForTimeout(150);
         await titleHandle.focus();
       }
-    } catch (_) {
-      /* 忽略兜底失败 */
+    };
+    // 清空 → 输入 → 回读，最多 3 轮。带着错误标题发布比报错中止更糟。
+    let lastRead = "";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await clearTitle();
+      if (expectedTitle) {
+        await page.keyboard.type(expectedTitle, { delay: 50 });
+      }
+      await page.waitForTimeout(200);
+      lastRead = await readTitle();
+      if (lastRead === expectedTitle) break;
+      console.warn(
+        `[bjh] 标题回读不符（第 ${attempt} 次）：期望「${expectedTitle.slice(0, 30)}」，实际「${lastRead.slice(0, 40)}」`
+      );
     }
-    await page.keyboard.type(data.data.title || data.data.bt1 || "", {
-      delay: 50,
-    });
-    console.log("[bjh] 标题已输入");
+    if (lastRead !== expectedTitle) {
+      throw new Error(
+        `百家号标题未能正确写入：期望「${expectedTitle.slice(0, 40)}」，实际「${lastRead.slice(0, 40)}」，已中止发布以免带错标题`
+      );
+    }
+    console.log("[bjh] 标题已输入并回读校验通过");
   } catch (err) {
     console.error("[bjh] 标题处理失败:", err?.message || err);
+    // 标题错了不能继续发布（原来只打日志就往下走，会把文件名当标题发出去）。
+    // 直接走失败回执而不是往上抛：外层没有兜底 catch，抛出去会变成「无回执」，
+    // 记录会永远停在「发布中」，作者也拿不到明确原因。
+    await replyPublishFailure({
+      page,
+      data,
+      window,
+      event,
+      message: `百家号标题写入失败，已中止发布：${err?.message || err}`,
+      closeWindow: false,
+    });
+    return;
   }
 
   // 标题/地址填完后立即选择创作声明（必须声明）
