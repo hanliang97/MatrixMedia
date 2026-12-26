@@ -179,6 +179,45 @@ function listScheduledRecords() {
   return rows;
 }
 
+/**
+ * 按 date + id 从磁盘重新读一条记录（不存在返回 null）。
+ *
+ * 定时器的闭包里拿的是「创建时」的 record 快照，排队期间用户可能已经删掉这条任务。
+ * cancelScheduledRecord 只能清掉**本进程**内存里的定时器，跨进程（CLI / HTTP 删的）
+ * 或刷新循环重建的定时器它都清不掉，所以真正要发布的那一刻必须以磁盘为准。
+ */
+function readScheduledRecordFromDisk(date, id) {
+  const result = changeData({
+    fileName: "pushData",
+    type: "get",
+    item: { page: 1, pageSize: 10000 },
+  });
+  const data = (result && result.data) || {};
+  const targetDate = String(date || "");
+  const targetId = String(id);
+  for (const key of Object.keys(data)) {
+    if (targetDate && key !== targetDate) continue;
+    const hit = (data[key] || []).find((item) => item && String(item.id) === targetId);
+    if (hit) return { ...hit, date: hit.date || key };
+  }
+  return null;
+}
+
+/**
+ * 定时任务此刻是否仍该发布。
+ * 判据以磁盘为准：记录已删、状态已不是 scheduled、或不再标记为定时任务都算取消。
+ * @returns {{ ok: boolean, reason?: string }}
+ */
+export function shouldStillPublishScheduledRecord(date, id) {
+  const fresh = readScheduledRecordFromDisk(date, id);
+  if (!fresh) return { ok: false, reason: "记录已删除" };
+  if (fresh.scheduledTask !== true) return { ok: false, reason: "记录已不再是定时任务" };
+  if (fresh.publishStatus !== "scheduled") {
+    return { ok: false, reason: `记录状态已变为 ${fresh.publishStatus}` };
+  }
+  return { ok: true };
+}
+
 function finishScheduledRecord(record, payload) {
   if (payload && payload.skipped) {
     updateRecord(record, {
@@ -227,6 +266,17 @@ function executeScheduledRecord(record) {
 
 async function executeScheduledRecordAsync(record) {
   if (!record || !record.id) return;
+
+  // 发布前落盘复核：定时器闭包里的 record 是创建时的快照，排队期间用户可能已删掉
+  // 这条任务。#146 只在删除时清了本进程内存定时器，跨进程删除（CLI / HTTP）和
+  // 刷新循环重建的定时器它都清不掉，不复核就会对已删除的任务发起发布。
+  const verdict = shouldStillPublishScheduledRecord(record.date, record.id);
+  if (!verdict.ok) {
+    console.log(
+      `[scheduled] 跳过已取消的定时任务 ${record.date || ""}:${record.id}（${verdict.reason}）`
+    );
+    return;
+  }
 
   let cleanupDownload = null;
   let publishFilePath = record.filePath;
@@ -361,6 +411,15 @@ export function schedulePublishRecord(record, nowMs = Date.now()) {
   const timer = setTimeout(() => {
     scheduledTimers.delete(key);
     if (Number(record.scheduledPublishAt) > Date.now()) {
+      // 分段续期前同样要落盘复核：超过 24h 的任务会拆成多段，
+      // 若记录在上一段等待期间被删掉，这里用闭包快照重建定时器会让它复活。
+      const still = shouldStillPublishScheduledRecord(record.date, record.id);
+      if (!still.ok) {
+        console.log(
+          `[scheduled] 停止续期已取消的定时任务 ${record.date || ""}:${record.id}（${still.reason}）`
+        );
+        return;
+      }
       schedulePublishRecord(record);
       return;
     }
