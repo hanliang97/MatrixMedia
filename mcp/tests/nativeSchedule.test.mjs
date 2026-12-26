@@ -83,6 +83,19 @@ test('unconfirmed native receipt stays needs_attention and is not called a draft
   });
 });
 
+test('MCP keeps the full Kuaishou region and POI in one draft argument', async () => {
+  const address = '广东省/广州市/天河区|天河公园';
+  await withCliReceipt({ resultStatus: 'draft' }, 0, async readArgs => {
+    await handlePublishVideo({
+      platform: 'ks', phone: 'test-account', file: '/test/video.mp4',
+      title: 'location contract', address, draft: true,
+    });
+    const argv = await readArgs();
+    assert.equal(argv[argv.indexOf('--address') + 1], address);
+    assert.ok(argv.includes('--draft'));
+  });
+});
+
 test('local scheduling still omits the native flag', async () => {
   await withCliReceipt({ scheduled: true, publishAt: args.publishAt, message: '等待定时发布' }, 0,
     async readArgs => {

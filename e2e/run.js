@@ -31,7 +31,12 @@ const {
   isDevRunnerRunning,
   isDistStale,
 } = require("./lib/config");
-const { DEFAULT_PLATFORMS, CASES, resolvePlatformCodes } = require("./lib/platforms");
+const {
+  DEFAULT_PLATFORMS,
+  CASES,
+  resolvePlatformCodes,
+  buildDraftPublishArgs,
+} = require("./lib/platforms");
 const {
   runCli,
   parseReceipt,
@@ -48,6 +53,7 @@ function parseFlags(argv) {
     platforms: DEFAULT_PLATFORMS.join(","),
     video: "",
     phone: "",
+    address: "",
     show: false,
     timeout: 300,
     yes: false,
@@ -78,7 +84,20 @@ function parseFlags(argv) {
     else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--confirm-draft") out.confirmDraft = true;
     else if (a === "--video") out.video = argv[++i];
-    else if (a === "--phone") out.phone = argv[++i];
+    else if (a === "--phone") {
+      const value = argv[++i];
+      if (!value || !value.trim() || value.trim().startsWith("-")) {
+        throw new Error("--phone 必须提供完整账号标识");
+      }
+      out.phone = value.trim();
+    }
+    else if (a === "--address" || a.startsWith("--address=")) {
+      const value = a === "--address" ? argv[++i] : a.slice("--address=".length);
+      if (!value || !value.trim() || value.trim().startsWith("-")) {
+        throw new Error("--address 必须提供非空地点名称");
+      }
+      out.address = value.trim();
+    }
     else if (a === "--show") out.show = true;
     else if (a === "--timeout") out.timeout = Number(argv[++i]) || 300;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -113,7 +132,8 @@ function usage() {
   --rebuild                dev 模式下强制重新构建 dist（默认仅在产物缺失/过期时构建）
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
-  --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
+  --address <POI>          抖音 / 快手 / 视频号的位置关键词；抖音与商品挂车冲突，快手支持 地区路径|POI
+  --phone <分组>           按 cli accounts 的完整 phone 匹配（省略则取该平台首个已登录账号）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
   --timeout <秒>           单平台超时，默认 300
   --yes, -y                非交互：跳过「后台草稿人工核对」
@@ -353,22 +373,16 @@ async function main() {
     }
 
     const marker = `MM-E2E-${runId}-${code}`;
-    const cliArgs = article ? [
-      "publish-article", "-p", code, "--file", article, "-t", marker,
-      ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
-      "--draft",
-    ] : [
-      "publish",
-      "-p", code,
-      "-f", code === "tt" && ttVideo ? ttVideo : video,
-      "-t", `${marker} 标题`,
-      "--description", `${marker} MatrixMedia 草稿模式 e2e 校验（issue #42），确认后可删除`,
-      ...(spec.tags ? ["--tags", spec.tags] : []),
-      ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
-      ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
-      ...(flags.show ? ["--show"] : []),
-      "--draft",
-    ];
+    const cliArgs = buildDraftPublishArgs({
+      code,
+      video: code === "tt" && ttVideo ? ttVideo : video,
+      article,
+      marker,
+      phone: phoneForRun,
+      spec,
+      address: flags.address,
+      show: flags.show,
+    });
 
     if (flags.dryRun) {
       result.result = "SKIPPED_DRYRUN";
@@ -454,7 +468,7 @@ async function main() {
       appVersion,
       video,
       ...(ttVideo && ttVideo !== video ? { ttVideo } : {}),
-      ...(article ? { article } : {}),
+      ...(article ? { article } : { address: flags.address }),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
     },
@@ -469,7 +483,7 @@ async function main() {
   return failed.length ? 1 : 0;
 }
 
-module.exports = { classify };
+module.exports = { parseFlags, classify };
 if (require.main === module) {
   main()
     .then((code) => process.exit(code))

@@ -19,7 +19,7 @@
    免 electron-builder 打包。源码有更新或产物缺失时 e2e 会自动跑 `yarn build:dir`
    （`--skip-build` 跳过，`--rebuild` 强制）。若 `yarn dev` 正在运行会自动跳过构建
    并复用当前 dist（两者会争用 dist 与 5858 调试端口，跑 e2e 前建议先停掉 dev）；
-2. 目标平台账号已登录（`cli accounts` 可查），账号分组用 `--phone` 透传；
+2. 目标平台账号已登录（`cli accounts` 可查），指定账号时用 `--phone` 传入 `cli accounts` 返回的完整 phone，同平台其他账号已登录不算通过；
 3. 生成测试视频需要 ffmpeg。头条使用横屏测试卡，其他平台使用竖屏测试卡。也可以用 `--video` 指定已有 mp4。头条页面没有可用的存草稿按钮时应停止，禁止改点发布。
 4. **运行产物必须包含 #42 修复**（回执带 `draftVerified` 字段）。旧产物仍可跑，
    但结果会标记为 `LEGACY_SUCCESS`（回报成功但无法自动确认）；
@@ -47,6 +47,12 @@ node e2e/run.js --dry-run
 # 指定账号分组与已有视频
 node e2e/run.js --phone 123456 --video /path/to/test.mp4
 ```
+
+位置验证示例：`node e2e/run.js -p dy,ks,sph --address "广东省/广州市/天河区|天河公园" --yes`。快手按地区搜索，抖音和视频号只使用地点名称。请选用三个平台均可唯一匹配的名称。无登录账号时会跳过，不代表草稿已保存。
+
+快手带位置的草稿会对照网页保存和回读的文案、视频及地点编号。首次回读为空时最多重开一次投稿页，不点「继续编辑」（可能重置位置）。退出码 4 表示待人工核对，请勿自动重传。
+
+离线回归可运行 `node scripts/test-video-location-dom.js`（可用 `MATRIXMEDIA_TEST_BROWSER_EXECUTABLE` 指定 Chromium 路径）和 `node scripts/run-tests.js ks-draft-location`。样例模拟列表、点击事件和草稿响应，不访问平台。
 
 每个平台生成带唯一标记的标题（`MM-E2E-<runId>-<平台>`），便于在后台草稿箱中
 定位与事后清理。**e2e 会在真实账号产生草稿，跑完后请到各平台草稿箱手动删除。**

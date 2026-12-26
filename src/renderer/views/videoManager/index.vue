@@ -960,6 +960,8 @@ export default {
           partition: record.partition,
           accountKey: recordAccountKeyOf(record),
           description: metadata.description,
+          address: String(record.address || "").trim(),
+          publishOptions: record.publishOptions,
           shortTitle: metadata.shortTitle,
           tags: metadata.tags,
           publishAttemptCount: Number(record.publishAttemptCount) || 1,
@@ -1063,18 +1065,11 @@ export default {
         donePayload.selectedFile || this.getFileName(donePayload.filePath);
       const pt = donePayload.pt;
       // 账号身份：partition 优先，回退 accountKey（再回退历史 phone 前缀）
-      const payloadPartition = String(donePayload.partition || "");
-      const payloadKey = recordAccountKeyOf(donePayload);
-      const sameAccount = (sub) => {
-        if (
-          payloadPartition &&
-          String(sub.partition || "") &&
-          sub.pt === pt
-        ) {
-          return canonicalAccountPartition(sub.partition, pt) === canonicalAccountPartition(payloadPartition, pt);
-        }
-        return recordAccountKeyOf(sub) === payloadKey;
-      };
+      const byId = donePayload.recordId != null;
+      const payloadPartition = byId ? "" : canonicalAccountPartition(donePayload.partition, pt);
+      const payloadKey = byId ? "" : recordAccountKeyOf(donePayload);
+      // 同一素材可能同时有新旧记录，先找精确分区，遍历完再回退旧账号键。
+      let fallback = null;
       const dateKeys = Object.keys(this.dataList || {});
       for (const dateKey of dateKeys) {
         const dayRows = this.dataList[dateKey] || [];
@@ -1082,7 +1077,7 @@ export default {
           const details = row.showAlltype || [];
           for (const sub of details) {
             // 只给本轮任务回写结果。同名文件、跨天重发和旧窗口的迟到回执不能写错记录。
-            if (donePayload.recordId != null) {
+            if (byId) {
               if (sub.id === donePayload.recordId &&
                   dateKey === donePayload.recordDate &&
                   sub.publishTaskId === donePayload.taskId) {
@@ -1090,7 +1085,6 @@ export default {
               }
               continue;
             }
-            const subPhone = sameAccount(sub);
             if (textType === "article") {
               if (
                 sub.textType === "article" &&
@@ -1102,18 +1096,24 @@ export default {
               continue;
             }
             if (
+              !sub.scheduledTask &&
               sub.textType === textType &&
               sub.pt === pt &&
               sub.textOtherName === textOtherName &&
-              sub.selectedFile === selectedFile &&
-              subPhone
+              sub.selectedFile === selectedFile
             ) {
-              return { date: dateKey, row: sub };
+              if (payloadPartition && sub.partition) {
+                if (canonicalAccountPartition(sub.partition, pt) === payloadPartition) {
+                  return { date: dateKey, row: sub };
+                }
+              } else if (!fallback && payloadKey && recordAccountKeyOf(sub) === payloadKey) {
+                fallback = { date: dateKey, row: sub };
+              }
             }
           }
         }
       }
-      return null;
+      return fallback;
     },
     async syncPublishProgress(donePayload) {
       if (!donePayload || !["local", "article"].includes(donePayload.textType))

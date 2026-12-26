@@ -26,6 +26,10 @@ export function getPublishAttemptLimit(data, defaultLimit = 5) {
   if (data && (data.nativeScheduleAt || data.scheduleMode === "native")) return 1;
   if (isXhsPlatform(data && data.pt)) return 1;
   const platform = String((data && data.pt) || "");
+  // 地点未匹配或回显不一致需要人工核对，重新上传无法消除同名歧义。
+  if (["抖音", "快手", "视频号"].includes(platform) && String(data.data?.address || "").trim()) {
+    return 1;
+  }
   const link = data && data.publishOptions && data.publishOptions.link;
   // 挂车失败需要用户核对商品/权限；重开窗口重传既不能修复输入，
   // 也无法排除前次点击已生效。仅限制抖快显式开启的商品任务。

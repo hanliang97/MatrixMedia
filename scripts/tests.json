@@ -280,6 +280,11 @@
       "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："
     },
     {
+      "name": "ks-draft-location",
+      "file": "scripts/test-ks-draft-location.js",
+      "description": "快手草稿地点：自动保存与重新读取的稿件、地点 ID 核对及监听清理"
+    },
+    {
       "name": "ks-no-download",
       "file": "scripts/test-ks-no-download.js",
       "description": "快手禁下载参数单元测试（不依赖 Electron / 平台页面）："
@@ -532,6 +537,21 @@
       "name": "video-metadata-tags",
       "file": "scripts/test-video-metadata-tags.js",
       "description": "验证视频元数据文本拼接的话题上限处理："
+    },
+    {
+      "name": "e2e-login-preflight",
+      "file": "scripts/test-e2e-login-preflight.js",
+      "description": "草稿 e2e 登录预检：无账号和未登录平台跳过，--force 保持可覆盖"
+    },
+    {
+      "name": "e2e-location-args",
+      "file": "scripts/test-e2e-location-args.js",
+      "description": "草稿 e2e 将 --address 正确透传至目标平台 CLI 参数"
+    },
+    {
+      "name": "video-location",
+      "file": "scripts/test-video-location.js",
+      "description": "发布位置参数校验、地点唯一性和 Puppeteer DOM 注入回归"
     },
     {
       "name": "window-navigation-guard",

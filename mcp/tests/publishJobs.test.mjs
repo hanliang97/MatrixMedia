@@ -58,11 +58,12 @@ function startServer(env) {
   };
 }
 
-async function fakeBin(dir, { sleepMs, exitCode = 0, stdout, stderr }) {
+async function fakeBin(dir, { sleepMs, exitCode = 0, stdout, stderr, argsFile }) {
   const counter = path.join(dir, 'count.txt');
   const source = `const fs = require('fs');
 const c = ${JSON.stringify(counter)};
 fs.writeFileSync(c, String((fs.existsSync(c) ? Number(fs.readFileSync(c, 'utf8')) : 0) + 1));
+${argsFile ? `fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)));` : ''}
 setTimeout(() => {
   ${stdout ? `console.log(${JSON.stringify(JSON.stringify(stdout))});` : ''}
   ${stderr ? `console.error(${JSON.stringify(stderr)});` : ''}
@@ -102,6 +103,49 @@ test('slow publish returns a jobId, dedupes retries, and resolves via get_publis
     assert.equal(done.status, 'success');
     assert.equal(done.message, '上传成功');
     assert.equal(await readFile(counter, 'utf8'), '1', 'CLI must run only once');
+  } finally {
+    srv.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish_video forwards the exact address value to the CLI runner', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mm-address-'));
+  const argsFile = path.join(dir, 'args.json');
+  const { bin } = await fakeBin(dir, {
+    sleepMs: 10,
+    stdout: { resultStatus: 'success', message: '已保存草稿' },
+    argsFile,
+  });
+  const srv = startServer({ MATRIXMEDIA_BIN: bin, MATRIXMEDIA_INLINE_WAIT_MS: '5000' });
+  try {
+    await srv.init();
+    const tools = await srv.request('tools/list', {});
+    const publish = tools.result.tools.find(t => t.name === 'publish_video');
+    assert.match(publish.inputSchema.properties.address.description, /exact POI/);
+
+    const address = '天河公园';
+    const res = await srv.call('publish_video', {
+      ...videoArgs,
+      platform: 'ks',
+      address,
+      draft: true,
+    });
+    assert.equal(res.isError, false, res.body);
+    const cliArgs = JSON.parse(await readFile(argsFile, 'utf8'));
+    const addressIndex = cliArgs.indexOf('--address');
+    assert.notEqual(addressIndex, -1);
+    assert.equal(cliArgs[addressIndex + 1], address);
+    assert.ok(cliArgs.includes('--draft'));
+
+    const conflict = await srv.call('publish_video', {
+      ...videoArgs,
+      address: '天河公园',
+      dyProductUrl: 'https://haohuo.jinritemai.com/item/123',
+    });
+    assert.equal(conflict.isError, true);
+    assert.match(conflict.body, /location cannot be combined/);
+    assert.equal(await readFile(path.join(dir, 'count.txt'), 'utf8'), '1', 'conflict must stop before the CLI runner');
   } finally {
     srv.close();
     await rm(dir, { recursive: true, force: true });

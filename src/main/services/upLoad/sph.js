@@ -38,6 +38,7 @@ import {
 } from "./uploadTimeouts.js";
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
 import { normalizeForCompare } from "./textReadback.js";
+import { selectLocationPoi } from "./locationPoi.js";
 import {
   readPageUrl,
   readPageText,
@@ -720,6 +721,9 @@ async function publishSphVideo(page, data, window, event, native = null) {
         `描述未写入（期望含「${head(text.description)}」，回读校验失败）`
       );
     }
+
+    const address = String((data.data && data.data.address) || "").trim();
+    if (address) await selectLocationPoi(page, "视频号", address);
 
     const shortTitle = text.shortTitle;
     if (shortTitle) {

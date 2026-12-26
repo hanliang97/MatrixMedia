@@ -3,6 +3,8 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const moment = require("moment"); // 引入日期处理库
+const { buildAccountPartitionOf } = require("../../shared/accountIdentity.js");
+const { canonicalAccountPartition } = require("../../shared/accountPartition.js");
 const { initialWorkLink, linkNextAt, canVerifyGzhSubmission, retryDelays } = require("../../shared/publishedWorkLink.js");
 const { recordZhihuStatement } = require("../../shared/zhihuStatement.js");
 const { recordGzhStatement, recordGzhMassNotify } = require("../../shared/gzhStatement.js");
@@ -99,6 +101,13 @@ function articleTagsValue(item) {
   return recordValue(item.bq || item.tags);
 }
 
+// 同账号跨分组共享登录态。旧记录缺分区时用 accountKey 或历史 phone 前缀还原。
+function pushDataPartition(item) {
+  const partition = recordValue(item.partition).trim();
+  if (partition) return canonicalAccountPartition(partition, item.pt);
+  return item.accountKey || item.phone ? buildAccountPartitionOf(item, item.pt) : "";
+}
+
 function isSamePushDataRecord(existingItem, newItem) {
   if (
     existingItem.textOtherName !== newItem.textOtherName ||
@@ -123,10 +132,8 @@ function isSamePushDataRecord(existingItem, newItem) {
     );
   }
 
-  // 视频重发只合并同一账号的同一素材，分组中可以有多个同平台账号。
-  const account = item => item.partition || item.accountKey || item.phone || "";
   return existingItem.selectedFile === newItem.selectedFile &&
-    account(existingItem) === account(newItem);
+    pushDataPartition(existingItem) === pushDataPartition(newItem);
 }
 
 // 核心 CRUD
