@@ -355,6 +355,32 @@ async function main() {
     assert.strictEqual(runtime.hasTaskForPartition("persist:来福视频号"), false);
   }
 
+  // 小红书同一分区两种浏览器的结论独立，待验证不能累计为掉线。
+  {
+    const xhs = { pt: "小红书", accountKey: "示例", phone: "工作室-示例", partition: "persist:旧分组小红书" };
+    const key = "persist:示例小红书";
+    const chrome = "chrome:" + key;
+    const xhsDeps = {
+      ...deps,
+      listAccounts: () => [xhs, { ...xhs, phone: "另一个组-示例" }, { ...xhs, useRealBrowser: true }],
+      probeAccounts: async targets => {
+        assert.equal(targets.length, 2);
+        return new Map([
+          [key, { ok: true, loggedIn: true }],
+          [chrome, { ok: true, loggedIn: false, verificationPending: true, reason: "尚未验证" }],
+        ]);
+      },
+    };
+    for (let i = 0; i < 3; i++) {
+      const result = await runHealthCheckRound({ ...xhsDeps, nowMs: tick() });
+      assert.equal(result.events.length, 0);
+    }
+    assert.equal(entryOf(key).lastStatus, "valid");
+    assert.equal(entryOf(chrome).lastStatus, "unknown");
+    assert.equal(entryOf(chrome).consecutiveFails, 0);
+    assert.equal(entryOf(chrome).partition, key);
+  }
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   console.log("test-login-health-check passed");
 }

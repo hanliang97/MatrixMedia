@@ -38,6 +38,64 @@ buildSync({
 const { replyPublishOutcome } = require(outcomeBundle);
 const { resolvePublishCompletion } = require(resultBundle);
 
+// 执行实际的头条视频入口和页脚操作。只模拟上传、封面、页面与回执，验证分支不会串到公开发布。
+async function testToutiaoDraft() {
+  const vm = require("vm");
+  const source = fs.readFileSync(path.join(root, "src/main/services/upLoad/tt.js"), "utf8");
+  const footer = source.slice(source.indexOf("async function clickToutiaoFooterAction"), source.indexOf("async function setToutiaoCover"));
+  const main = source.slice(source.indexOf("export default async function")).replace("export default", "");
+  const { clickToutiaoDraftButton } = require("../src/main/services/upLoad/ttPublishMode.js");
+  async function run(mode, horizontal, draftText, blocked = false) {
+    const clicks = [];
+    const button = (innerText, unavailable) => ({
+      innerText, closest: () => unavailable, getBoundingClientRect: () => ({ width: 40, height: 20 }),
+      click: () => clicks.push(innerText),
+    });
+    const buttons = [button("发布", false)];
+    if (draftText) buttons.push(button(draftText, blocked));
+    const page = {
+      waitForSelector() {}, waitForTimeout() {}, $$: () => [{ uploadFile() {} }],
+      $: () => ({ click() {} }), keyboard: { press() {}, type() {} },
+      evaluate: fn => vm.runInNewContext("(" + fn.toString() + ")()", {
+        document: { querySelector: () => ({ querySelectorAll: () => buttons }) },
+        window: { getComputedStyle: () => ({ visibility: "visible" }) },
+      }),
+    };
+    const replies = [];
+    const handler = vm.runInNewContext(footer + "\n(" + main + ")", {
+      path, console: { log() {}, error() {}, warn() {} }, clickToutiaoDraftButton,
+      selectTtCreativeStatement() {}, waitForToutiaoUploadProgressComplete() {},
+      detectToutiaoHorizontal: () => horizontal, openToutiaoCoverDialog() {}, setToutiaoCover() {},
+      dumpToutiaoPublishFooterState() {}, waitForToutiaoPublishFooterReady() {}, readPageUrl() {},
+      clickReadyElement: (_, selector) => clicks.push(selector),
+      replyPublishFailure: payload => replies.push(payload), replyPublishOutcome: payload => replies.push(payload),
+      getErrorMessage: error => error.message,
+    });
+    await handler(page, { ...mode, data: {}, filePath: "fixture.mp4" }, {}, {});
+    assert.strictEqual(replies.length, 1);
+    return { clicks, receipt: replies[0] };
+  }
+  for (const mode of [{ publishMode: "draft" }, { publishToDraft: true }]) {
+    for (const horizontal of [false, true]) {
+      for (const [label, blocked] of [["", false], ["发布", false], ["保存草稿", true]]) {
+        const { clicks, receipt } = await run(mode, horizontal, label, blocked);
+        assert.deepStrictEqual(clicks, []);
+        assert.strictEqual(receipt.extraPayload.noRetry, true);
+        assert.match(receipt.message, /未点击发布/);
+      }
+      const draft = await run(mode, horizontal, "存草稿");
+      assert.deepStrictEqual(draft.clicks, ["存草稿"]);
+      assert.strictEqual(draft.receipt.isDraftMode, true);
+    }
+  }
+  assert.deepStrictEqual((await run({ publishMode: "publish" }, false, "")).clicks, [".video-batch-footer .submit"]);
+  const { classify } = require("../e2e/run.js");
+  const result = receipt => classify({ r: { code: 0 }, receipt, hasVerifyLogic: true });
+  assert.strictEqual(result({ publishMode: "publish", resultStatus: "success" }), "UNEXPECTED_PUBLISH");
+  assert.strictEqual(result({ draftUrlUnchanged: true }), "NEEDS_ATTENTION");
+  assert.strictEqual(result({ publishMode: "draft", draftVerified: true }), "PASS_VERIFIED");
+}
+
 function createPage(urls) {
   let i = 0;
   return {
@@ -84,6 +142,7 @@ function createSignalPage(urls, full, overlay) {
 }
 
 (async () => {
+  await testToutiaoDraft();
   // 1. 地址未变化 → 发布异常
   {
     const page = createPage(["https://x.com/publish", "https://x.com/publish"]);

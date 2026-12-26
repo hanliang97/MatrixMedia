@@ -6,7 +6,6 @@ import { addExtra } from "puppeteer-extra";
 import pie from "puppeteer-in-electron";
 import { installSameSitePopupPolicy } from "./windowNavigationGuard.js";
 import path from "path";
-import fs from "fs";
 import publishToutiaoArticle from "./upLoad/ttArticle.js";
 import Type from "./Type";
 import { UPLOAD_WINDOW_AUTO_CLOSE_MS } from "./upLoad/uploadTimeouts.js";
@@ -17,7 +16,8 @@ import {
   getPublishAttemptLimit,
   isXhsPlatform,
 } from "../../shared/xhsPublishPolicy.js";
-import { resolveChromePath } from "./chromeConfig.js";
+import { checkPublishLogin, invalidateLogin } from "./accountLoginCheck.js";
+import { xhsBrowser } from "./xhsAccountBrowser.js";
 import xhsChromeHandler from "./upLoad/xhsChrome.js";
 import { isNewGzhEditor, isPlatformLoginUrl } from "../../shared/platformPageState.js";
 import {
@@ -29,6 +29,7 @@ import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { capturePublishFailureScreenshot } from "./upLoad/failureScreenshot.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { emitActivityEvent } from "./activityEvents.js";
+import { trackPublishTask } from "./publishReconcile.js";
 import {
   getBjhArticleCoverPath,
   getBjhArticleTitle,
@@ -36,10 +37,9 @@ import {
 } from "../../shared/articleContent.js";
 
 /**
- * 活动中心埋点（仅事件上报，不改变任务行为/回执/退出码）：
- * 登录态巡检等内部任务（pt 带「状态/登录」后缀）不进活动中心。
+ * 仅实际发布任务需要验证和上报活动，避免内部登录态巡检触发验证。
  */
-function shouldReportActivity(data) {
+function isPublishTask(data) {
   const pt = String((data && data.pt) || "");
   if (!pt) return false;
   return !pt.includes("状态") && !pt.includes("登录");
@@ -60,11 +60,16 @@ function activityBaseOf(data) {
 
 /** 包装 transport：终态回执（done/noLogin）透传前同步上报活动中心 */
 function wrapActivityTransport(data, transport) {
-  if (!shouldReportActivity(data)) return transport;
+  if (!isPublishTask(data)) return transport;
   if (!transport || typeof transport.reply !== "function") return transport;
   return {
+    onStart: transport.onStart,
     reply(channel, ...args) {
       try {
+        // 重试耗尽也可能发送 noLogin，仅平台明确报告失效时撤销验证。
+        if (channel === "puppeteerFile-done" && args[0]?.loginRequired === true && !args[0].loginCheckBlocked) {
+          invalidateLogin(data);
+        }
         if (channel === "puppeteerFile-done") {
           const payload = args[0] || {};
           const status = payload.skipped
@@ -167,15 +172,36 @@ export function createIpcTransport(ipcEvent) {
 }
 
 export function createPuppeteerTaskRuntime({ runTask }) {
-  const taskQueue = [];
-  let taskBusy = false;
-  let activeTask = null;
+  // 两类发布各自串行。未指定类型的旧视频任务和状态查询沿用原队列。
+  const video = { queue: [], active: null };
+  const article = { queue: [], active: null };
+  const lanes = [video, article];
 
-  const processNextTask = () => {
-    if (taskBusy) return;
-    const next = taskQueue.shift();
+  const notifyFinish = (task) => {
+    try {
+      if (typeof task.userOnFinish === "function") task.userOnFinish();
+    } catch (error) {
+      console.error("发布结束回调失败:", error);
+    }
+  };
+  const replyFailure = (task, message, interrupted = false) => {
+    try {
+      task.transport.reply("puppeteerFile-done", {
+        ...task.data, status: false, message, ...(interrupted ? { interrupted } : {}),
+      });
+    } catch (error) {
+      console.error("发送发布失败回执失败:", error);
+    }
+  };
+  const cancelQueued = (task, reason) => {
+    replyFailure(task, reason, true);
+    notifyFinish(task);
+  };
+
+  const processNextTask = (lane) => {
+    if (lane.active) return;
+    const next = lane.queue.shift();
     if (!next) return;
-    taskBusy = true;
     let cancelHandler = null;
     let doneCalled = false;
     const runtimeTask = {
@@ -187,25 +213,34 @@ export function createPuppeteerTaskRuntime({ runTask }) {
     const queueDone = () => {
       if (doneCalled) return;
       doneCalled = true;
-      try {
-        if (typeof next.userOnFinish === "function") {
-          next.userOnFinish();
-        }
-      } finally {
-        if (activeTask === runtimeTask) activeTask = null;
-        taskBusy = false;
-        processNextTask();
-      }
+      notifyFinish(next);
+      lane.active = null;
+      processNextTask(lane);
+    };
+    const failTask = (error) => {
+      if (doneCalled) return;
+      replyFailure(next, error?.message || "发布任务执行失败");
+      queueDone();
     };
     runtimeTask.cancel = (reason) => {
-      if (typeof cancelHandler === "function") {
-        cancelHandler(reason);
-      } else {
-        queueDone();
+      try {
+        if (typeof cancelHandler === "function") cancelHandler(reason);
+        else {
+          replyFailure(next, reason, true);
+          queueDone();
+        }
+      } catch (error) {
+        failTask(error);
       }
     };
-    activeTask = runtimeTask;
-    runTask(runtimeTask, queueDone);
+    lane.active = runtimeTask;
+    try {
+      runtimeTask.transport?.onStart?.();
+      // doUpload 返回只表示已安排开窗，真正结束由回执或取消触发。
+      Promise.resolve(runTask(runtimeTask, queueDone)).catch(failTask);
+    } catch (error) {
+      failTask(error);
+    }
   };
 
   const partitionOfTaskData = (data) =>
@@ -218,8 +253,9 @@ export function createPuppeteerTaskRuntime({ runTask }) {
 
   return {
     enqueueTask(data, transport, userOnFinish) {
-      taskQueue.push({ data, transport, userOnFinish });
-      processNextTask();
+      const lane = data?.textType === "article" ? article : video;
+      lane.queue.push({ data, transport, userOnFinish });
+      processNextTask(lane);
     },
     /**
      * 只读查询：某 partition 是否有排队中 / 执行中的任务。
@@ -228,24 +264,19 @@ export function createPuppeteerTaskRuntime({ runTask }) {
     hasTaskForPartition(partition) {
       const target = String(partition || "");
       if (!target) return false;
-      if (
-        activeTask &&
-        taskBusy &&
-        partitionOfTaskData(activeTask.data) === target
-      ) {
-        return true;
-      }
-      return taskQueue.some(
-        (item) => partitionOfTaskData(item && item.data) === target
+      return lanes.some(({ active, queue }) =>
+        partitionOfTaskData(active?.data) === target ||
+        queue.some((item) => partitionOfTaskData(item.data) === target)
       );
     },
     cancelPuppeteerTasks(reason = "上传任务已主动中断") {
-      const queued = taskQueue.length;
-      taskQueue.splice(0, taskQueue.length);
-      const active = activeTask && taskBusy ? 1 : 0;
-      if (activeTask && taskBusy) {
-        activeTask.cancel(reason);
-      }
+      // 先清空两边的等待项，避免取消执行中任务时同步启动下一项。
+      const removed = lanes.flatMap((lane) => lane.queue.splice(0));
+      const running = lanes.map((lane) => lane.active).filter(Boolean);
+      const queued = removed.length;
+      const active = running.length;
+      for (const task of running) task.cancel(reason);
+      for (const task of removed) cancelQueued(task, reason);
       return {
         active,
         queued,
@@ -256,44 +287,23 @@ export function createPuppeteerTaskRuntime({ runTask }) {
       if (taskId == null) {
         return { cancelled: false, scope: "none" };
       }
-      if (
-        activeTask &&
-        taskBusy &&
-        activeTask.data &&
-        activeTask.data.taskId === taskId
-      ) {
-        activeTask.cancel(reason);
-        return { cancelled: true, scope: "active" };
-      }
-      const idx = taskQueue.findIndex(
-        (item) => item && item.data && item.data.taskId === taskId
-      );
-      if (idx !== -1) {
-        const [removed] = taskQueue.splice(idx, 1);
-        try {
-          if (removed && removed.transport && typeof removed.transport.reply === "function") {
-            removed.transport.reply("puppeteerFile-done", {
-              ...(removed.data || {}),
-              status: false,
-              interrupted: true,
-              message: reason,
-            });
-          }
-        } catch (_) {}
-        try {
-          if (removed && typeof removed.userOnFinish === "function") {
-            removed.userOnFinish();
-          }
-        } catch (_) {}
+      for (const { active, queue } of lanes) {
+        if (active?.data?.taskId === taskId) {
+          active.cancel(reason);
+          return { cancelled: true, scope: "active" };
+        }
+        const idx = queue.findIndex((item) => item.data?.taskId === taskId);
+        if (idx < 0) continue;
+        cancelQueued(queue.splice(idx, 1)[0], reason);
         return { cancelled: true, scope: "queued" };
       }
       return { cancelled: false, scope: "none" };
     },
     getQueueSize() {
-      return taskQueue.length;
+      return video.queue.length + article.queue.length;
     },
     isBusy() {
-      return taskBusy;
+      return lanes.some((lane) => lane.active !== null);
     },
   };
 }
@@ -301,7 +311,7 @@ export function createPuppeteerTaskRuntime({ runTask }) {
 const puppeteerTaskRuntime = createPuppeteerTaskRuntime({
   runTask(task, queueDone) {
     // 活动中心：任务真正开始执行时上报（排队期间不上报，避免虚假「执行中」）
-    if (shouldReportActivity(task.data)) {
+    if (isPublishTask(task.data)) {
       emitActivityEvent({
         kind: "started",
         ...activityBaseOf(task.data),
@@ -309,15 +319,19 @@ const puppeteerTaskRuntime = createPuppeteerTaskRuntime({
         message: "发布任务开始执行",
       });
     }
-    doUpload(task.data, task.transport, queueDone, task);
+    return doUpload(task.data, task.transport, queueDone, task);
   },
 });
 
 function enqueueTask(data, transport, userOnFinish) {
+  const untrack = trackPublishTask(data);
   puppeteerTaskRuntime.enqueueTask(
     data,
     wrapActivityTransport(data, transport),
-    userOnFinish
+    () => {
+      untrack();
+      if (typeof userOnFinish === "function") userOnFinish();
+    }
   );
 }
 
@@ -330,11 +344,6 @@ export function cancelPuppeteerTaskById(taskId, reason) {
 }
 
 let openPublishWindows = new Set();
-
-// 跟踪小红书真实 Chrome 浏览器实例，
-// 避免重新发布时因 userDataDir 被上一次的 Chrome 锁定而打开 about:blank。
-let _lastXhsRealChromeBrowser = null;
-let _lastXhsRealChromePid = null;
 
 export function hasActivePublishTasks() {
   return (
@@ -449,7 +458,7 @@ function isExpectedPublishUrl(data, currentUrl) {
  */
 export function registerPuppeteerIpc() {
   ipcMain.on("puppeteerFile", async (event, args) => {
-    enqueueTask(args, createIpcTransport(event));
+    enqueueTask({ ...args, manualLoginCheck: true }, createIpcTransport(event));
   });
   ipcMain.on("puppeteerFile:cancelAll", (event, args = {}) => {
     const result = cancelPuppeteerTasks(args.reason);
@@ -473,7 +482,7 @@ export function registerPuppeteerIpc() {
 /**
  * CLI 或其它主进程代码直接调用，与 IPC 共用同一套上传逻辑
  * @param {object} data 与 `ipcRenderer.send("puppeteerFile", data)` 相同结构
- * @param {{ reply: (channel: string, ...args: any[]) => void }} transport
+ * @param {{ reply: (channel: string, ...args: any[]) => void, onStart?: () => void }} transport
  * @param {() => void} [onFinish] 任务结束时回调（如视频队列）
  */
 export function runPuppeteerTask(data, transport, onFinish) {
@@ -528,6 +537,26 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     data.partition,
     String(data.pt || "").replace(/状态$/, "")
   );
+  if (isPublishTask(data)) {
+    let cancelled = false;
+    runtimeTask.setCancelHandler(reason => {
+      cancelled = true;
+      try {
+        transport.reply("puppeteerFile-done", { ...data, status: false, interrupted: true, message: reason });
+      } finally { queueDone(); }
+    });
+    const blocked = await checkPublishLogin(data, !data.manualLoginCheck);
+    if (cancelled) return;
+    if (blocked) {
+      const payload = { ...data, ...blocked, status: false };
+      if (data.scheduledTask) payload.message = "定时任务已暂停，本次未发布。" + blocked.message;
+      try {
+        if (blocked.loginRequired) transport.reply("puppeteer-noLogin", payload);
+        transport.reply("puppeteerFile-done", payload);
+      } finally { queueDone(); }
+      return;
+    }
+  }
   const isXhsTask = isXhsPlatform(data.pt);
   if (data.nativeScheduleAt || data.scheduleMode === "native") {
     try {
@@ -555,11 +584,13 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
   let activeBrowser = null;
   let activeWin = null;
   let activePage = null;
+  let chromePublishPage = null;
   let autoCloseTimer = null;
   let actionCheckTimer = null;
   const retryDelay = 1000;
 
   const safeReply = (channel, payload) => {
+    if (finished) return false;
     try {
       transport.reply(channel, payload);
       return true;
@@ -606,32 +637,41 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     if (win && !win.isDestroyed()) win.close();
   };
 
-  const createAttemptTransport = () => ({
+  const createAttemptTransport = (win) => ({
     reply(channel, ...args) {
-      if (finished) return false;
+      if (finished || (win && win !== activeWin)) return false;
       const payload = args[0];
+      if (channel !== "puppeteerFile-done") return transport.reply(channel, ...args);
       if (
-        channel === "puppeteerFile-done" &&
         payload &&
-        payload.status === false
+        payload.status === false &&
+        !payload.skipped && !payload.publishAbnormal
       ) {
         const err = new Error(payload.message || "平台上传失败");
         err._mmUploadFailurePayload = payload;
         throw err;
       }
-      const ok =
-        channel === "puppeteerFile-done" &&
-        payload &&
-        payload.status === true &&
-        !payload.skipped;
-      const replied = transport.reply(channel, ...args);
-      if (ok) finishOnce();
+      // 包括发布异常在内的终态只交付一次。即使接收端已关闭，也不能重试提交。
+      const replied = safeReply(channel, payload);
+      finishOnce();
       return replied;
     },
   });
 
-  // 小红书 + 真实 Chrome 浏览器发布（替代 Electron BrowserWindow）
-  let _xhsRealChromeFallback = false;
+  // 平台脚本正常返回却未回执时，提交结果未知，禁止再开窗重传。
+  const finishWithoutReceipt = (win) => {
+    if (finished || (win && win !== activeWin)) return;
+    const draft = data.publishMode === "draft" || data.publishToDraft === true;
+    safeReply("puppeteerFile-done", {
+      ...data, status: true, needsAttention: true, noRetry: true,
+      ...(draft
+        ? { outcome: "draft_unverified", draftVerified: false, draftUnverified: true }
+        : { outcome: "publish_abnormal", publishAbnormal: true }),
+      message: "平台处理结束但未收到结果，请到平台核对，避免重复提交",
+    });
+    finishOnce();
+    if (win && data.closeWindowAfterPublish !== false) closePublishWinProgrammatically(win);
+  };
 
   /**
    * 任务终结前截一张发布页，作为失败原因的证据。
@@ -654,212 +694,54 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
 
   const runXhsRealChrome = async () => {
     if (finished) return;
-    let realBrowser = null;
-
-    // 使用独立的持久化 userDataDir：
-    // - 不能用用户真实 Chrome 目录（Chrome 禁止默认目录开 remote-debugging）
-    // - 不能用临时目录（每次丢失登录态）
-    // - 用 app userData 下的固定目录，首次登录后 cookie 持久保存，后续发布自动复用
-    const chromeDataDir = path.join(
-      app.getPath("userData"),
-      "chrome-xhs-profile"
-    );
-
     try {
-      // 1. 获取 Chrome 路径
-      const chromePath = resolveChromePath();
-      if (!chromePath) {
-        console.error(
-          "[xhs-chrome] 未找到 Chrome 浏览器，回退到 Electron 窗口模式"
-        );
-        _xhsRealChromeFallback = true;
-        return createWindowAndAttempt();
+      const browser = await xhsBrowser(data.partition);
+      if (finished) return;
+      // 仅操作本任务创建的标签页。账号后台或另一次验证可能也有尚未导航的空白页。
+      const page = await browser.newPage();
+      if (finished) {
+        await page.close().catch(() => {});
+        return;
       }
-      console.log("[xhs-chrome] 使用 Chrome:", chromePath);
-
-      // 2. 代理配置
-      await applyAccountProxyForTask({
-        partition: data.partition,
-        phone: data.phone,
-        pt: data.pt,
-      });
-
-      // 2.5 关闭上一次遗留的 Chrome 实例，释放 userDataDir 的 profile 锁。
-      //     否则 puppeteerCore.launch 会因 profile 被占而打开 about:blank。
-      if (_lastXhsRealChromePid) {
-        console.log(
-          "[xhs-chrome] 检测到上次遗留的 Chrome 进程 PID=" +
-            _lastXhsRealChromePid +
-            "，先关闭..."
-        );
-        try {
-          process.kill(_lastXhsRealChromePid);
-        } catch (e) {
-          console.warn(
-            "[xhs-chrome] 关闭上次 Chrome 进程失败（可能已退出）:",
-            e?.message || e
-          );
-        }
-        _lastXhsRealChromePid = null;
-        _lastXhsRealChromeBrowser = null;
-        // 等待 Chrome 进程完全退出并释放 profile 锁
-        await new Promise((r) => setTimeout(r, 1500));
+      chromePublishPage = page;
+      await page.goto(data.url, { waitUntil: "domcontentloaded", timeout: 60000 });
+      if (finished) return;
+      const current = new URL(page.url());
+      if (current.origin !== "https://creator.xiaohongshu.com" || !current.pathname.startsWith("/publish/")) {
+        const loginRequired = isPlatformLoginUrl(data.pt, current.href);
+        const payload = { ...data, status: false, loginRequired,
+          message: loginRequired ? "小红书登录已失效，请重新登录" : "未能打开小红书发布页，请重试" };
+        if (loginRequired) safeReply("puppeteer-noLogin", payload);
+        safeReply("puppeteerFile-done", payload);
+        finishOnce();
+        return;
       }
-      // 兜底：即使没有保存 PID（用户手动关了 Chrome 但锁文件未清理），
-      // 也尝试删除 SingletonLock 文件，防止 Chrome 启动后无法使用该 profile。
-      try {
-        const lockFile = path.join(chromeDataDir, "SingletonLock");
-        if (fs.existsSync(lockFile)) {
-          fs.unlinkSync(lockFile);
-          console.log("[xhs-chrome] 已清理残留的 SingletonLock 文件");
-        }
-      } catch (e) {
-        console.warn("[xhs-chrome] 清理 SingletonLock 失败:", e?.message || e);
-      }
-
-      // 3. 启动真实 Chrome
-      //    关键：ignoreDefaultArgs: ['--enable-automation'] 去掉自动化标志，
-      //    否则页面顶部会出现「Chrome 正受到自动测试软件的控制」横幅，
-      //    小红书检测到后直接 401 拒绝登录态。
-      realBrowser = await puppeteerCore.launch({
-        executablePath: chromePath,
-        headless: false,
-        userDataDir: chromeDataDir,
-        ignoreDefaultArgs: ["--enable-automation"],
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-blink-features=AutomationControlled",
-          "--no-first-run",
-          "--no-default-browser-check",
-        ],
-        defaultViewport: { width: 1300, height: 800 },
-        protocolTimeout: DEVTOOLS_PROTOCOL_TIMEOUT_MS,
-      });
-
-      // 4. 创建 page 并注入反检测脚本
-      const page =
-        (await realBrowser.pages())[0] || (await realBrowser.newPage());
-
-      // 注入反自动化检测（在页面 JS 执行前生效）
-      await page.evaluateOnNewDocument(() => {
-        // 抹掉 webdriver 标记
-        Object.defineProperty(navigator, "webdriver", { get: () => false });
-        // 补全 window.chrome
-        if (!window.chrome) window.chrome = {};
-        window.chrome.runtime = window.chrome.runtime || {};
-      });
-
-      // 5. 导航到发布页
-      console.log("[xhs-chrome] 导航到发布页:", data.url);
-      await page.goto(data.url, {
-        waitUntil: "domcontentloaded",
-        timeout: 60000,
-      });
-
-      // 6. 检测登录状态：如果被重定向到登录页，提示用户登录
-      const LOGIN_WAIT_TIMEOUT = 5 * 60 * 1000;
-      const LOGIN_CHECK_INTERVAL = 2000;
-      const isOnPublishPage = (url) =>
-        url && url.includes("creator.xiaohongshu.com/publish");
-
-      let currentUrl = page.url();
-      if (!isOnPublishPage(currentUrl)) {
-        console.log(
-          "[xhs-chrome] 未在发布页，可能未登录，当前 URL:",
-          currentUrl
-        );
-
-        // 弹窗提醒用户去浏览器登录
-        dialog
-          .showMessageBox({
-            type: "info",
-            title: "小红书 - 真实浏览器登录",
-            message: "请在 Chrome 浏览器中登录小红书",
-            detail:
-              "首次使用真实浏览器发布需要登录一次小红书创作者平台。\n登录成功后将自动继续发布，后续不再需要重复登录。\n\n最多等待 5 分钟。",
-            buttons: ["知道了"],
-            noLink: true,
-          })
-          .catch(() => {});
-
-        // 轮询等待用户登录
-        const loginStartTime = Date.now();
-        let loggedIn = false;
-        while (Date.now() - loginStartTime < LOGIN_WAIT_TIMEOUT) {
-          await new Promise((r) => setTimeout(r, LOGIN_CHECK_INTERVAL));
+      // 共用连接由账号窗口管理，单次任务结束时保留浏览器和其他标签页。
+      // Chrome 适配器会自行处理异常，直接转发失败回执，避免被当作没有回执的提交。
+      await xhsChromeHandler(page, data, { disconnect() {} }, {
+        reply(channel, payload) {
           if (finished) return;
-          try {
-            currentUrl = page.url();
-          } catch (_) {
-            continue;
-          }
-          if (isOnPublishPage(currentUrl)) {
-            loggedIn = true;
-            console.log("[xhs-chrome] 用户已登录，到达发布页");
-            break;
-          }
-          // 登录后到了创作者中心但不在发布页，帮用户跳转
-          if (
-            currentUrl.includes("creator.xiaohongshu.com") &&
-            !currentUrl.includes("/login")
-          ) {
-            console.log("[xhs-chrome] 已登录，自动跳转到发布页");
-            try {
-              await page.goto(data.url, {
-                waitUntil: "domcontentloaded",
-                timeout: 30000,
-              });
-              if (isOnPublishPage(page.url())) {
-                loggedIn = true;
-                break;
-              }
-            } catch (_) {}
-          }
-        }
-        if (!loggedIn) {
-          throw new Error("等待登录超时（5 分钟），请登录后重试");
-        }
-        await new Promise((r) => setTimeout(r, 2000));
-      } else {
-        console.log("[xhs-chrome] 浏览器已登录，直接发布");
-      }
-
-      // 7. 执行发布
-      await xhsChromeHandler(page, data, realBrowser, createAttemptTransport());
+          if (channel !== "puppeteerFile-done") return safeReply(channel, payload);
+          if (payload?.loginRequired) safeReply("puppeteer-noLogin", payload);
+          safeReply("puppeteerFile-done", payload);
+          finishOnce();
+        },
+      });
+      finishWithoutReceipt();
     } catch (err) {
-      console.error("[xhs-chrome] 真实浏览器发布失败:", err?.message || err);
+      if (finished) return;
       safeReply("puppeteerFile-done", {
-        ...data,
-        status: false,
-        message: `真实浏览器发布失败: ${err?.message || err}`,
+        ...data, status: false, message: `真实浏览器发布失败: ${err?.message || err}`,
       });
       finishOnce();
-    } finally {
-      // 保存 browser 引用和 Chrome 子进程 PID，下次 runXhsRealChrome 时
-      // 先杀死旧进程释放 userDataDir 的 profile 锁，避免新实例打开 about:blank。
-      // 这里只断开 puppeteer ↔ Chrome 的 DevTools 连接，不杀死 Chrome 进程，
-      // 让用户可以在浏览器中手动完成操作或查看结果。
-      if (realBrowser) {
-        _lastXhsRealChromeBrowser = realBrowser;
-        try {
-          const proc = realBrowser.process();
-          _lastXhsRealChromePid = proc && proc.pid ? proc.pid : null;
-        } catch (_) {
-          _lastXhsRealChromePid = null;
-        }
-        try {
-          realBrowser.disconnect();
-        } catch (_) {}
-      }
     }
   };
 
   const createWindowAndAttempt = async () => {
     if (finished) return;
 
-    // 小红书 + 真实浏览器模式开关（fallback 时跳过，避免循环）
-    if (isXhsTask && data.useRealBrowser && !_xhsRealChromeFallback) {
+    // 只在通过验证的浏览器环境中发布。
+    if (isXhsTask && data.useRealBrowser) {
       return runXhsRealChrome();
     }
 
@@ -888,6 +770,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         phone: data.phone,
         pt: data.pt,
       });
+      if (finished) return;
       if (proxyResult.applied) {
         console.log(
           `[proxy] 发布任务 ${data.partition} 使用代理 ${proxyResult.display}`
@@ -898,6 +781,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       // 公众号首页和编辑器布局，也可能导致头条云端草稿保存失败（7050）。
       if (!loadBeforeConnect) {
         browser = await connectDevTools(app, puppeteer);
+        if (finished) {
+          browser.disconnect();
+          return;
+        }
         activeBrowser = browser;
       }
       const initialShow = isXhsTask
@@ -958,6 +845,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         windowCleaned = true;
         openPublishWindows.delete(win);
         unregisterPublishWindow();
+        if (actionCheckTimer) {
+          clearTimeout(actionCheckTimer);
+          actionCheckTimer = null;
+        }
         if (autoCloseTimer) {
           clearTimeout(autoCloseTimer);
           autoCloseTimer = null;
@@ -1145,6 +1036,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
       });
       if (!loadBeforeConnect) {
         page = await pie.getPage(browser, win);
+        if (finished || activeWin !== win) return;
         activePage = page;
       }
 
@@ -1376,8 +1268,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         }
       }
 
-      if (data.pt.indexOf("视频") !== -1) {
-        // 视频号原来用 page.goto + domcontentloaded，保持不变避免回归。
+      if (data.pt.indexOf("视频") !== -1 || data.pt === "哔哩哔哩") {
+        // B 站投稿页的上传控件可能早于其他资源就绪，避免等待整页 load 卡住选文件。
         await page.goto(data.url, {
           waitUntil: "domcontentloaded",
           timeout: 60000,
@@ -1399,9 +1291,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         activePage = page;
       }
 
+      if (finished || activeWin !== win) return;
       actionCheckTimer = setTimeout(async () => {
         actionCheckTimer = null;
-        if (finished) return;
+        if (finished || activeWin !== win) return;
         try {
           if (!page || typeof page.url !== "function") {
             throw new Error("页面对象不可用");
@@ -1427,12 +1320,13 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
                 status: false,
                 message: `未找到平台处理器: ${data.pt}`,
               });
+              finishOnce();
               if (win && !win.isDestroyed())
                 closePublishWinProgrammatically(win);
-              finishOnce();
               return;
             }
-            await action(page, data, win, createAttemptTransport(), finishOnce);
+            await action(page, data, win, createAttemptTransport(win), finishOnce);
+            finishWithoutReceipt(win);
           } else {
             console.log(
               `尝试${currentAttempt} URL不匹配: ${currentUrl}，关闭窗口并重新尝试`
@@ -1491,7 +1385,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
             }
           }
         } catch (err) {
-          if (finished) return;
+          if (finished || activeWin !== win) return;
           console.log(`尝试${currentAttempt}执行平台逻辑失败:`, err);
           const failurePayload = err && err._mmUploadFailurePayload;
           if (failurePayload && failurePayload.loginRequired === true) {
@@ -1544,6 +1438,7 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         }
       }, 3000);
     } catch (error) {
+      if (finished || (win && activeWin !== win)) return;
       const proxyConfigError =
         error && /代理/.test(String(error.message || error));
       if (proxyConfigError) {
@@ -1614,6 +1509,8 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
     runtimeTask.setCancelHandler((reason) => {
       if (finished) return;
       const message = reason || "上传任务已主动中断";
+      // 断开共享连接会影响同账号的其他页面。只关闭发布页，阻止取消后继续操作表单。
+      if (chromePublishPage) chromePublishPage.close().catch(() => {});
       if (isGzhArticle && data.gzhSubmitAttempted) {
         safeReply("puppeteerFile-done", {
           ...data, status: true, publishAbnormal: true, needsAttention: true, noRetry: true,
@@ -1651,10 +1548,10 @@ async function doUpload(data, transport, queueDone, runtimeTask) {
         interrupted: true,
         message,
       });
+      finishOnce();
       if (activeWin && !activeWin.isDestroyed()) {
         closePublishWinProgrammatically(activeWin);
       }
-      finishOnce();
     });
   }
 

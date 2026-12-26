@@ -6,6 +6,8 @@
 
 **基础地址**：`http://127.0.0.1:30088`
 
+访问 `/changeData`、`/publish` 和统计接口时须携带当前 GUI 签发的 `X-Matrix-Token`，仅有本机来源会被拒绝。示例中的 `$MATRIX_TOKEN` 为本次启动的令牌占位符。独立脚本可通过 CLI 或 MCP 调用。
+
 ## 路由一览
 
 | 方法 | 路径                   | 说明                                              |
@@ -174,7 +176,8 @@
 
 - 参数错误：HTTP `400`
 - 单平台发布失败（如上传/填写失败）：HTTP `200`，但 `success: false`、`exitCode: 3`
-- 登录态失效：HTTP `200`，`success: false`、`status: login_required`、`exitCode: 5`（需重新扫码后重跑）
+- 发布前会检查每个目标账号的[登录验证记录](./cli.md#发布前登录验证)。任一账号验证未通过时，整批不提交，`results` 为空数组，不创建定时任务。
+- 登录态失效时返回 HTTP `200`，`success: false`、`status: login_required`、`exitCode: 5`。暂时无法确认登录时返回 `status: failed`、`exitCode: 3`。
 - 用户手动关闭发布窗口跳过发布：HTTP `200`，`success: false`、`status: skipped`、`exitCode: 6`
 - 视频号链接添加失败但草稿保存成功：HTTP `200`，`success: false`、`status: needs_attention`、`exitCode: 4`
 - 多平台：HTTP 只表示任务是否提交成功，最终结果请查询发布记录
@@ -187,6 +190,7 @@
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -201,6 +205,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "sph",
@@ -247,6 +252,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "platform": "dy",
@@ -260,6 +266,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",
@@ -278,6 +285,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "phone": "13800138000",
@@ -294,6 +302,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 ```bash
 curl -X POST http://127.0.0.1:30088/publish \
+  -H "X-Matrix-Token: $MATRIX_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "file": "/Users/me/video.mp4",
@@ -348,18 +357,20 @@ curl -X POST http://127.0.0.1:30088/publish \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/stats?phone=<分组>&pt=<平台>` | 读本地快照中的账号粉丝数据 |
-| POST | `/stats/sync` | 主动采集：`{"phone":"123","pt":"blbl"}` |
-| GET | `/stats/work?phone=<分组>&pt=<平台>&title=<标题>` | 按完整标题查视频发布数据 |
+| GET | `/stats?phone=<分组或账号名>&pt=<平台>[&accountKey=<账号键>]` | 读本地快照中的账号数据 |
+| POST | `/stats/sync` | 主动采集：`{"phone":"123","pt":"blbl","accountKey":"账号键"}`（`accountKey` 可选） |
+| GET | `/stats/work?phone=<分组或账号名>&pt=<平台>&title=<标题>[&accountKey=<账号键>]` | 按完整标题查视频发布数据 |
+| GET | `/stats/work?phone=<分组或账号名>&pt=<平台>&workId=<作品ID>[&accountKey=<账号键>]` | 按作品 ID 精确查视频发布数据（与 `title` 二选一） |
+
+三个接口均从当前平台的启用账号中匹配，停用账号不参与判断。`phone` 必填，可用唯一分组名或完整账号名。同组有多个同平台账号时，可附上 `accountKey` 指定登录身份。提供 `accountKey` 后优先按该键匹配，空值或匹配失败时不会回退到 `phone`。接口按稳定账号 ID 读取台账快照，未迁移的旧分组数据不会自动计入。
 
 - 平台支持短码（`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`）或中文名
-- 与 `/changeData` 相同守卫：需 `X-Matrix-Token` 头或 localhost/file Origin
-- `POST /stats/sync` 复用 GUI 登录态采集，返回 `overview`（fans/plays/likes/comments/shares/favorites）与 `workCount`
-
-示例：
+- 必须提供当前 GUI 的 `X-Matrix-Token`。以下示例从本机环境变量读取，勿将其写入脚本或提交到版本库。
+- `POST /stats/sync` 和 `GET /stats` 都返回 `overview`、`workCount`、`lastSuccessAt`、`metricMeta` 和 `collection`。各项指标应结合来源、范围和完整性使用，部分作品合计不计入累计。
+- `GET /stats/work` 的 `title` 与 `workId` 二选一：两个都给或都不给返回 `400`；ID 不存在或在本库重复时返回 `success=false`，不会回退到标题查询。同一账号有同名视频时只能按 `workId` 区分。
 
 ```bash
-curl -H "Origin: http://localhost:30088" "http://localhost:30088/stats?phone=123&pt=blbl"
-curl -X POST -H "Content-Type: application/json" -H "Origin: http://localhost:30088" \
-  -d '{"phone":"123","pt":"sph"}' http://localhost:30088/stats/sync
+curl -H "X-Matrix-Token: $MATRIX_TOKEN" "http://127.0.0.1:30088/stats?phone=123&pt=blbl"
+curl -X POST -H "Content-Type: application/json" -H "X-Matrix-Token: $MATRIX_TOKEN" \
+  -d '{"phone":"123","pt":"sph"}' http://127.0.0.1:30088/stats/sync
 ```

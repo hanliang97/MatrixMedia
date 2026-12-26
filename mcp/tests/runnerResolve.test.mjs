@@ -1,14 +1,15 @@
+import { register } from 'node:module';
+register('./mockRuntime.mjs', import.meta.url);
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { createFakeMatrixMedia } from './fakeMatrixMedia.mjs';
+import { resolveMatrixmediaCommand as resolveInstalled } from '../dist/resolveCommand.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { handlePublishVideo } from '../dist/tools/publish.js';
-import { handleListAccounts } from '../dist/tools/accounts.js';
-import { defaultInstallLocations } from '../dist/runner.js';
-import { existsSync } from 'node:fs';
+const { handlePublishVideo } = await import('../dist/tools/publish.js');
+const { handleListAccounts } = await import('../dist/tools/accounts.js');
 
 async function withEnv(vars, fn) {
   const saved = {};
@@ -33,7 +34,15 @@ console.log(JSON.stringify({ resultStatus: 'success', message: 'ok' }));
 `;
   return createFakeMatrixMedia(dir, source, name);
 }
-test('MATRIXMEDIA_BIN is used and publish_video forwards --phone for xhs', async () => {
+test('MATRIXMEDIA_BIN takes precedence over automatic installation discovery', async () => {
+  await withEnv({ MATRIXMEDIA_BIN: process.execPath }, async () => {
+    const resolved = resolveInstalled();
+    assert.equal(resolved.command, process.execPath);
+    assert.deepEqual(resolved.prefixArgs, ['cli']);
+  });
+});
+
+test('fake CLI for publish_video forwards --phone for xhs', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mm-bin-'));
   const argsLog = path.join(dir, 'args.json');
   const bin = await fakeMatrixmedia(dir, argsLog);
@@ -94,9 +103,7 @@ test('publish_video rejects unknown platform', async () => {
   );
 });
 
-const appInstalledHere = defaultInstallLocations().some(p => existsSync(p));
-
-test('missing app yields an actionable install hint', { skip: appInstalledHere && 'MatrixMedia installed at a default location on this machine' }, async () => {
+test('missing app yields an actionable hint', async () => {
   const empty = await mkdtemp(path.join(tmpdir(), 'mm-empty-'));
   try {
     await withEnv(

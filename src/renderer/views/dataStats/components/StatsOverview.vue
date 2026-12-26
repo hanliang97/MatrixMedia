@@ -109,8 +109,6 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .stats-overview {
   display: flex;
   flex-direction: column;
@@ -124,39 +122,39 @@ export default {
 }
 
 .stat-card {
-  background: #ffffff;
-  border: 1px solid $borderColor;
-  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 10px 14px;
 }
 
 .card-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .card-value {
   margin-top: 4px;
   font-size: 20px;
   font-weight: 700;
-  color: #303133;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .card-delta {
   margin-top: 3px;
   font-size: 11px;
-  color: #67c23a;
+  color: var(--ok);
 
   &.down {
-    color: #f56c6c;
+    color: var(--err);
   }
 }
 
 .chart-card {
-  background: #ffffff;
-  border: 1px solid $borderColor;
-  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
 }
 
@@ -170,13 +168,13 @@ export default {
 .chart-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
 }
 
 .chart-foot {
   margin-top: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   text-align: right;
 }
 
@@ -184,7 +182,7 @@ export default {
   padding: 60px 0;
   text-align: center;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
 }
 
 @media (max-width: 1100px) {

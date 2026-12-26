@@ -90,7 +90,7 @@
 </template>
 
 <script>
-import { STATS_METRICS } from "../statsUtils";
+import { STATS_METRICS, buildYTicks, formatCountTick } from "../statsUtils";
 import { PT_ICONS } from "../ptIcons";
 
 const TICK_COUNT = 4;
@@ -137,11 +137,13 @@ export default {
       return this.niceCeil(max || 1);
     },
     yTicks() {
-      const ticks = [];
-      for (let i = 0; i <= TICK_COUNT; i++) {
-        ticks.push((this.yMax / TICK_COUNT) * i);
-      }
-      return ticks;
+      return buildYTicks(this.yMax, TICK_COUNT);
+    },
+    // 坐标轴上界必须取刻度顶，而不是数据 niceCeil：buildYTicks 的顶允许略高于 yMax，
+    // 用 yMax 换算会把顶刻度和它的标签画到绘图区外（#151）。
+    axisMax() {
+      const ticks = this.yTicks;
+      return ticks.length ? ticks[ticks.length - 1] : this.yMax;
     },
     hoverRow() {
       return this.hoverIndex >= 0 ? this.rows[this.hoverIndex] : null;
@@ -197,7 +199,7 @@ export default {
       }));
     },
     yPos(v) {
-      return this.padT + this.innerH * (1 - (v || 0) / this.yMax);
+      return this.padT + this.innerH * (1 - (v || 0) / this.axisMax);
     },
     onMove(e) {
       const rect = e.currentTarget.getBoundingClientRect();
@@ -219,9 +221,7 @@ export default {
       return 10 * pow;
     },
     formatTick(v) {
-      if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1) + "万";
-      if (v >= 1000) return (v / 1000).toFixed(0) + "k";
-      return String(Math.round(v));
+      return formatCountTick(v);
     },
     formatNumber(v) {
       return Number(v || 0).toLocaleString("zh-CN");
@@ -231,8 +231,6 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .platform-bar-chart {
   width: 100%;
 }
@@ -249,7 +247,7 @@ export default {
   display: inline-flex;
   align-items: center;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-2);
   cursor: pointer;
 
   &.off {
@@ -273,26 +271,26 @@ export default {
 }
 
 ::v-deep .grid-line {
-  stroke: #ebeef5;
+  stroke: var(--line);
   stroke-width: 1;
 }
 
 ::v-deep .axis-line {
-  stroke: #dcdfe6;
+  stroke: var(--line);
   stroke-width: 1;
 }
 
 ::v-deep .hover-band {
-  fill: rgba(0, 0, 0, 0.04);
+  fill: var(--acc-soft);
 }
 
 ::v-deep .axis-text {
   font-size: 11px;
-  fill: #909399;
+  fill: var(--text-2);
 }
 
 ::v-deep .platform-label {
-  fill: #606266;
+  fill: var(--text-2);
 }
 
 .chart-tooltip {
@@ -300,10 +298,10 @@ export default {
   top: 16px;
   min-width: 160px;
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.98);
-  border: 1px solid #ebeef5;
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-pop);
   font-size: 12px;
   pointer-events: none;
   z-index: 10;
@@ -311,7 +309,7 @@ export default {
 
 .tip-title {
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
   margin-bottom: 6px;
 }
 
@@ -319,7 +317,7 @@ export default {
   display: flex;
   align-items: center;
   line-height: 20px;
-  color: #606266;
+  color: var(--text-2);
 }
 
 .tip-name {
@@ -328,7 +326,7 @@ export default {
 
 .tip-value {
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
   margin-left: 12px;
   font-variant-numeric: tabular-nums;
 }

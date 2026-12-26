@@ -23,8 +23,33 @@ const {
   closeOtherAccountLoginWindows,
   destroyAccountLoginWindows,
   getAccountLoginWindowByPartition,
+  isJuejinAccountPage,
   registerAccountLoginWindow,
+  shouldSwitchAccountEntry,
 } = require(bundlePath);
+
+const backend = "https://juejin.cn/creator/home";
+const login = "https://juejin.cn/login";
+const editor = "https://juejin.cn/editor/drafts/new";
+assert.ok(isJuejinAccountPage(login));
+assert.ok(isJuejinAccountPage(backend));
+assert.ok(isJuejinAccountPage("https://juejin.cn/"));
+assert.ok(!isJuejinAccountPage(editor));
+assert.ok(!isJuejinAccountPage("https://juejin.cn/post/1"));
+assert.ok(!isJuejinAccountPage("https://example.org/creator"));
+assert.ok(shouldSwitchAccountEntry("掘金", login, backend));
+assert.ok(shouldSwitchAccountEntry("掘金", backend, login));
+assert.ok(!shouldSwitchAccountEntry("掘金", backend, backend));
+assert.ok(!shouldSwitchAccountEntry("掘金", editor, backend));
+assert.ok(shouldSwitchAccountEntry("知乎", "https://www.zhihu.com/signin?next=1",
+  "https://www.zhihu.com/creator"));
+assert.ok(!shouldSwitchAccountEntry("知乎", "https://www.zhihu.com/creator/", "https://www.zhihu.com/creator"));
+assert.ok(shouldSwitchAccountEntry("快手", "https://cp.kuaishou.com/article/manage/video?tab=1",
+  "https://cp.kuaishou.com/profile"));
+assert.ok(shouldSwitchAccountEntry("番茄视频", "https://pugc.yueduwuxian.com/fqvideo/home/video-list",
+  "https://pugc.yueduwuxian.com/fqvideo/home"));
+assert.ok(!shouldSwitchAccountEntry("番茄视频", "https://pugc.yueduwuxian.com/fqvideo/home/publish-video",
+  "https://pugc.yueduwuxian.com/fqvideo/home"));
 
 function createWindow(partition) {
   return {

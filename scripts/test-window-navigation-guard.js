@@ -350,6 +350,25 @@ assert.strictEqual(
   false
 );
 
+// 掘金账号后台发起同页弹窗时既不开第二个窗口，也不能循环刷新原页面。
+{
+  const { isJuejinAccountPage } = require(
+    build("src/main/services/accountLoginWindowManager.js", "accountPopupManager.cjs")
+  );
+  const backend = "https://juejin.cn/creator/home";
+  const login = "https://juejin.cn/login";
+  const account = makeFakeWindow();
+  const navigations = [];
+  account.webContents.getURL = () => backend;
+  account.loadURL = async url => { navigations.push(url); };
+  installSameSitePopupPolicy(account, isJuejinAccountPage);
+  const open = account.webContents.windowOpenHandler;
+  assert.equal(open({ url: backend }).action, "deny");
+  assert.equal(open({ url: login }).action, "deny");
+  assert.equal(open({ url: "https://juejin.cn/editor/drafts/new" }).action, "allow");
+  setImmediate(() => assert.deepStrictEqual(navigations, [login]));
+}
+
 // 平台窗口：外部协议跳转（抖音 bytedance:// 唤起客户端）不交给系统
 {
   const platformWin = makeFakeWindow();

@@ -35,7 +35,6 @@ const {
   DEFAULT_PLATFORMS,
   CASES,
   resolvePlatformCodes,
-  findLoggedInAccount,
   buildDraftPublishArgs,
 } = require("./lib/platforms");
 const {
@@ -44,6 +43,7 @@ const {
   parseAppVersion,
   collectEvidence,
   fetchAccounts,
+  selectPreflightAccount,
 } = require("./lib/cli");
 const { ensureVideo } = require("./lib/video");
 const { consoleTable, writeArtifacts, ATTENTION_RESULTS } = require("./lib/report");
@@ -215,10 +215,10 @@ function classify({ r, receipt, hasVerifyLogic }) {
     return "SKIPPED_USER_CLOSE";
   }
   if (r.code === 0 && receipt) {
+    if (receipt.publishMode === "publish" || receipt.resultStatus === "success") return "UNEXPECTED_PUBLISH";
     if (receipt.draftVerified === true) return "PASS_VERIFIED";
     if (!hasVerifyLogic) return "LEGACY_SUCCESS";
-    if (receipt.draftVerified === false) return "NEEDS_ATTENTION";
-    return "PASS_VERIFIED";
+    return "NEEDS_ATTENTION";
   }
   if (r.code === 4) return "NEEDS_ATTENTION";
   if (r.code === 3 || r.code === 5) return "FAIL";
@@ -309,9 +309,10 @@ async function main() {
   if (!flags.dryRun) {
     console.log("预检：cli accounts --json 查询登录态…");
     const accountsCmd = buildCommand(["accounts", "--json"]);
-    const { accounts, version } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
+    const { accounts, version, raw } = await fetchAccounts(accountsCmd.cmd, accountsCmd.args, {
       cwd: accountsCmd.cwd,
     });
+    if (raw.code !== 0 || raw.timedOut) throw new Error("无法读取账号登录状态，已停止预检");
     appVersion = version;
     preflightAccounts.push(...accounts);
     console.log(`App 版本: ${appVersion || "未知"}`);
@@ -319,16 +320,18 @@ async function main() {
 
   // 文章草稿不生成视频，也不走视频发布入口。
   let video = flags.video;
+  let ttVideo;
   if (article) {
     console.log(`测试文档: ${article}\n`);
   } else if (video) {
     if (!fs.existsSync(video)) throw new Error(`--video 文件不存在: ${video}`);
   } else {
-    video = ensureVideo({
-      ffmpegPath,
-      outPath: path.join(artifactsRoot(), "fixtures", "mm-e2e-720x1280.mp4"),
-      force: flags.refreshFixture,
+    const fixture = landscape => ensureVideo({
+      ffmpegPath, landscape, force: flags.refreshFixture,
+      outPath: path.join(artifactsRoot(), "fixtures", landscape ? "mm-e2e-1280x720.mp4" : "mm-e2e-720x1280.mp4"),
     });
+    if (codes.includes("tt")) ttVideo = fixture(true);
+    video = codes.some(code => code !== "tt") ? fixture(false) : ttVideo;
   }
   if (video) console.log(`测试视频: ${video}\n`);
 
@@ -361,19 +364,18 @@ async function main() {
     results.push(result);
 
     // 登录预检
-    const account = findLoggedInAccount(preflightAccounts, spec.name, flags.phone);
-    if (!flags.dryRun && !flags.force && !account) {
+    const { phone: phoneForRun, skipReason } = selectPreflightAccount(preflightAccounts, spec.name, flags.phone);
+    if (!flags.dryRun && skipReason && !flags.force) {
       result.result = "SKIPPED_NO_LOGIN";
-      result.message = `cli accounts 未找到 ${spec.name} 的已登录账号（--force 可强行执行）`;
+      result.message = `cli accounts 预检：${spec.name} ${skipReason}`;
       console.log(`[${code}] ${result.message}`);
       continue;
     }
 
     const marker = `MM-E2E-${runId}-${code}`;
-    const phoneForRun = flags.phone || (account && account.phone);
     const cliArgs = buildDraftPublishArgs({
       code,
-      video,
+      video: code === "tt" && ttVideo ? ttVideo : video,
       article,
       marker,
       phone: phoneForRun,
@@ -429,7 +431,11 @@ async function main() {
       result.message = tail.join(" | ").slice(0, 300);
     }
 
-    if (!hasVerifyLogic && ["PASS_VERIFIED", "LEGACY_SUCCESS"].includes(result.result)) {
+    if (result.result === "UNEXPECTED_PUBLISH") {
+      console.error(`[${code}] 草稿请求收到公开发布回执，停止后续测试，请立即核对 ${marker}`);
+      break;
+    }
+    if (result.result === "LEGACY_SUCCESS") {
       console.log(
         `[${code}] 提示: 回执无 draftVerified 字段，当前 App (${appVersion || "版本未知"}) 不含 #42 草稿校验逻辑，需重新打包安装后再验证`
       );
@@ -461,6 +467,7 @@ async function main() {
       appBin,
       appVersion,
       video,
+      ...(ttVideo && ttVideo !== video ? { ttVideo } : {}),
       ...(article ? { article } : { address: flags.address }),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
@@ -476,7 +483,7 @@ async function main() {
   return failed.length ? 1 : 0;
 }
 
-module.exports = { parseFlags };
+module.exports = { parseFlags, classify };
 if (require.main === module) {
   main()
     .then((code) => process.exit(code))

@@ -2,22 +2,29 @@ import { validateGzhArticle, validateGzhCover, validateGzhDocument } from "./gzh
 import { publishedGzhPartitions } from "./gzhPublishHint.js";
 import { inspectZhihuFile, checkZhihuCover } from "./zhihuArticleFile.js";
 import { validateToutiaoArticleFile } from "./toutiaoArticleFile.js";
+import { checkArticleAsset, checkWordFiles } from "./articleFileCheck.js";
 import { inspectBjhCoverImage } from "../../shared/bjhCoverImage.js";
 import {
   ipcMain,
   dialog,
   BrowserWindow,
   app as electronApp,
+  session,
   shell,
   safeStorage,
 } from "electron";
 import { spawn } from "child_process";
-import Server from "../server/index";
 
 import { winURL } from "../config/StaticPath";
+import ptConfig from "../config/ptConfig";
+import { LOGIN_COOKIE_RULE, XHS_LOGIN_COOKIE_NAMES } from "../../shared/loginState.js";
+import { buildAccountPartitionOf } from "../../shared/accountIdentity.js";
+import { findAccountRecordFlexible } from "./accountLookup.js";
+import { getLoginCheck, subscribeLoginChecks, verifyLogin } from "./accountLoginCheck.js";
+import { openXhsAccount } from "./xhsAccountBrowser.js";
 import downloadFile from "./downloadFile";
 import { createPublishHistoryExportHandler } from "./publishHistoryExport.js";
-import { registerPuppeteerIpc } from "./puppeteerFile";
+import { isPublishTaskActiveForPartition, registerPuppeteerIpc } from "./puppeteerFile";
 import { registerScheduledPublishIpc } from "./scheduledPublish";
 import { registerSphWindowProductsIpc } from "./sphWindowProducts";
 import { registerSphEntityOptionsIpc } from "./sphEntityOptions";
@@ -32,12 +39,15 @@ import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
 import { resolveBatchFilesSync } from "./batchFileResolve.js";
+import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
 import {
   closeOtherAccountLoginWindows,
   getAccountLoginWindowByPartition,
+  isJuejinAccountPage,
   registerAccountLoginWindow,
+  shouldSwitchAccountEntry,
 } from "./accountLoginWindowManager";
 
 import fs from "fs";
@@ -108,6 +118,23 @@ export default {
       dialog, BrowserWindow, app: electronApp,
     }));
 
+    const ledgerExport = ["账号台账", "作品明细"].map(label =>
+      createPublishHistoryExportHandler({ dialog, BrowserWindow, app: electronApp, label })
+    );
+    const isAppPage = event => isInternalAppUrl(event.senderFrame?.url, {
+      appRoot: electronApp.getAppPath(),
+      devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+    });
+    ipcMain.handle("stats:export-ledger", (event, args = {}) => {
+      if (!isAppPage(event)) return { ok: false, message: "请从台账页面导出" };
+      return ledgerExport[args.works === true ? 1 : 0](event, args);
+    });
+    ipcMain.handle("stats:open-link", async (event, value) => {
+      const url = require("../../shared/ledgerLink.cjs").webLink(value);
+      if (!isAppPage(event) || !url) throw new Error("无效的外部链接");
+      await shell.openExternal(url);
+    });
+
     // puppeteerFile 上传文件发布，获取登录状态
     registerPuppeteerIpc();
     registerScheduledPublishIpc();
@@ -132,6 +159,56 @@ export default {
       }
     });
 
+    ipcMain.handle("account:login-checks", (event, keys) => {
+      if (!isAppPage(event) || !Array.isArray(keys)) return {};
+      subscribeLoginChecks(event.sender);
+      return Object.fromEntries(keys.filter(key => typeof key === "string").map(key => [key, getLoginCheck(key)]));
+    });
+    ipcMain.handle("account:verify-login", async (event, args = {}) => {
+      if (!isAppPage(event)) return null;
+      const { pt, partition, phone, useRealBrowser } = args;
+      if (!ptConfig[pt]?.index || !partition || isPublishTaskActiveForPartition(partition)) return null;
+      const account = findAccountRecordFlexible({ pt, partition, phone });
+      if (!account || buildAccountPartitionOf(account, pt) !== partition) return null;
+      subscribeLoginChecks(event.sender);
+      return verifyLogin({ pt, partition, phone: account.phone, useRealBrowser });
+    });
+
+    // 只监听用户主动打开的登录入口。凭据写入后再在线确认，不在普通切页时触发。
+    const rechecks = new WeakSet();
+    function watchRelogin(win, args) {
+      const { pt, partition, phone, url } = args;
+      if (url !== ptConfig[pt]?.index || rechecks.has(win)) return;
+      rechecks.add(win);
+      const cookies = session.fromPartition(partition).cookies;
+      let timer;
+      let stopped = false;
+      let running = false;
+      const stop = () => {
+        stopped = true;
+        clearTimeout(timer);
+        cookies.removeListener("changed", changed);
+        win.removeListener("closed", closed);
+        rechecks.delete(win);
+      };
+      const check = async () => {
+        if (running) return;
+        running = true;
+        const record = await verifyLogin({ pt, partition, phone });
+        running = false;
+        if (!stopped && record?.status === "valid") stop();
+      };
+      const changed = (_event, cookie, _cause, removed) => {
+        if (running || removed || !(pt === "小红书" ? XHS_LOGIN_COOKIE_NAMES.includes(cookie.name)
+          : LOGIN_COOKIE_RULE[pt]?.(cookie))) return;
+        clearTimeout(timer);
+        timer = setTimeout(check, 1200);
+      };
+      const closed = () => { stop(); check(); };
+      cookies.on("changed", changed);
+      win.once("closed", closed);
+    }
+
     // 账号登录用的独立 BrowserWindow：替代 <webview>，避免小红书等站点
     // 通过 GuestView 指纹 (websectiga / sec_poison_id / window.parent 等) 把会话标红。
     // partition 与视频管理的发布窗口完全一致 (persist:xxx<平台>)，cookie/localStorage
@@ -143,7 +220,9 @@ export default {
       const partition = String((args && args.partition) || "");
       const existingWin = getAccountLoginWindowByPartition(partition);
       if (existingWin) existingWin.close();
-      return runSphChromeLogin({ partition, phone: args && args.phone });
+      const result = await runSphChromeLogin({ partition, phone: args && args.phone });
+      if (result?.ok) await verifyLogin({ pt: "视频号", partition, phone: args.phone });
+      return result;
     });
 
     ipcMain.handle("open-account-login-window", async (_event, args) => {
@@ -181,9 +260,12 @@ export default {
 
       if (existingWin) {
         try {
-          if (refreshedSession) await existingWin.loadURL(url);
+          if (args.recheck) watchRelogin(existingWin, args);
           if (existingWin.isMinimized()) existingWin.restore();
           existingWin.focus();
+          if (refreshedSession || shouldSwitchAccountEntry(args.pt, existingWin.webContents.getURL(), url)) {
+            await existingWin.loadURL(url);
+          }
         } catch (_) {
           /* ignore */
         }
@@ -204,6 +286,7 @@ export default {
         },
       });
       registerAccountLoginWindow(win, partition);
+      if (args.recheck) watchRelogin(win, args);
 
       // 跟视频管理的发布窗口保持一致：强制设置 UA 为 ptConfig[平台].useragent，
       // 不要让站点看到 Electron/x.x.x 字样；扫码登录时种下的 cookie 自然就是
@@ -219,7 +302,9 @@ export default {
       // 平台自己打开的弹窗同源放行（跨域仍拒绝）；
       // 登录页注册 beforeunload 时也不拦关窗（登录窗口没有未保存内容值得保护）
       try {
-        installSameSitePopupPolicy(win);
+        installSameSitePopupPolicy(win, args.pt === "掘金"
+          ? target => isJuejinAccountPage(win.webContents.getURL()) && isJuejinAccountPage(target)
+          : undefined);
         win.webContents.on("will-prevent-unload", (event) => {
           event.preventDefault();
         });
@@ -334,13 +419,9 @@ export default {
       return result.filePaths[0]; // 返回选中的目录路径
     });
 
-    ipcMain.handle("fs:existsSync", async (_event, filePath) => {
-      try {
-        return fs.existsSync(filePath);
-      } catch (_) {
-        return false;
-      }
-    });
+    ipcMain.handle("publish:resolveRepublishVideo", (_event, paths) =>
+      resolveRepublishVideo(Array.isArray(paths) ? paths : [])
+    );
 
     // 发布失败截图：读取为 data URL 展示，或直接打到系统看图程序里打开。
     // 打包后页面是 file://，<img src="C:\..."> 在 Windows 上有盘符/中文转义坑，
@@ -447,97 +528,18 @@ export default {
       return { path: selected, displayName: getChromeDisplayName(selected) };
     });
 
-    // 小红书 + 真实浏览器模式：用 puppeteer-core 启动本机 Chrome 打开登录页
-    // 与发布流程共享同一个 chrome-xhs-profile userDataDir，登录态自动复用
-    let _xhsRealChromeLoginBrowser = null;
-    ipcMain.handle("open-xhs-real-chrome-login", async (_event, args) => {
-      const url = args && args.url;
-      if (!url) return { ok: false, message: "url 必填" };
-
-      // 如果已有打开的 Chrome 实例，尝试 focus
-      if (_xhsRealChromeLoginBrowser) {
-        try {
-          const pages = await _xhsRealChromeLoginBrowser.pages();
-          if (pages && pages.length > 0) {
-            await pages[0].bringToFront();
-            return { ok: true, reused: true };
-          }
-        } catch (_) {
-          // 连接已断开，清理引用
-          _xhsRealChromeLoginBrowser = null;
-        }
+    ipcMain.handle("open-xhs-real-chrome-login", async (event, args = {}) => {
+      const { partition, phone, url, recheck } = args;
+      const pt = "小红书";
+      if (!isAppPage(event) || !partition || ![ptConfig[pt].index, ptConfig[pt].dashboard].includes(url)) {
+        return { ok: false, message: "小红书账号或后台地址无效" };
       }
-
       try {
-        const { resolveChromePath } = await import("./chromeConfig.js");
-        const chromePath = resolveChromePath();
-        if (!chromePath) {
-          return {
-            ok: false,
-            message: "未找到 Chrome 浏览器，请先在发布设置中配置 Chrome 路径",
-          };
-        }
-
-        const path = await import("path");
-        const chromeDataDir = path.default.join(
-          electronApp.getPath("userData"),
-          "chrome-xhs-profile"
-        );
-
-        const puppeteerCore = (await import("puppeteer-core")).default;
-        const { addExtra } = await import("puppeteer-extra");
-        const puppeteer = addExtra(puppeteerCore);
-
-        const browser = await puppeteer.launch({
-          executablePath: chromePath,
-          headless: false,
-          userDataDir: chromeDataDir,
-          ignoreDefaultArgs: ["--enable-automation"],
-          args: [
-            "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-blink-features=AutomationControlled",
-            "--no-first-run",
-            "--no-default-browser-check",
-          ],
-          defaultViewport: null,
-        });
-
-        _xhsRealChromeLoginBrowser = browser;
-
-        // 浏览器关闭时清理引用
-        browser.on("disconnected", () => {
-          if (_xhsRealChromeLoginBrowser === browser) {
-            _xhsRealChromeLoginBrowser = null;
-          }
-        });
-
-        const page = (await browser.pages())[0] || (await browser.newPage());
-
-        // 注入反自动化检测
-        await page.evaluateOnNewDocument(() => {
-          Object.defineProperty(navigator, "webdriver", { get: () => false });
-          if (!window.chrome) window.chrome = {};
-          window.chrome.runtime = window.chrome.runtime || {};
-        });
-
-        await page.goto(url, {
-          waitUntil: "domcontentloaded",
-          timeout: 60000,
-        });
-
-        // 只断开 puppeteer 连接，Chrome 窗口保留给用户操作
-        browser.disconnect();
-        _xhsRealChromeLoginBrowser = null;
-
-        return { ok: true };
-      } catch (err) {
-        _xhsRealChromeLoginBrowser = null;
-        console.error("[xhs-chrome-login] 启动失败:", err?.message || err);
-        return {
-          ok: false,
-          message: "启动真实浏览器失败: " + (err?.message || err),
-        };
+        return await openXhsAccount(partition, url, recheck
+          ? () => verifyLogin({ pt, partition, phone, useRealBrowser: true })
+          : null);
+      } catch (error) {
+        return { ok: false, message: error.message || "启动 Chrome 失败" };
       }
     });
 
@@ -572,8 +574,15 @@ export default {
       return Array.from(publishedGzhPartitions());
     });
 
-    ipcMain.handle("article:checkGzhFiles", (_event, article) => {
+    ipcMain.handle("article:checkDocument", (_event, file) =>
+      checkArticleAsset(file, "文章文档")
+    );
+
+    ipcMain.handle("article:checkGzhFiles", async (_event, article) => {
       try {
+        const issue = await checkArticleAsset(article.articleFilePath, "公众号文档") ||
+          await checkArticleAsset(article.coverPath, "公众号封面");
+        if (issue) return issue;
         validateGzhArticle(article);
         return "";
       } catch (error) {
@@ -624,24 +633,9 @@ export default {
     });
 
     // 先检查本批所有账号用到的文件，避免一个平台已提交后才发现另一个平台缺素材。
-    ipcMain.handle("article:checkWordFiles", (_event, file, targets) => {
-      if (!/\.docx$/i.test(file)) return "请选择 .docx 文档";
-      const valid = (name) => {
-        const stat = fs.statSync(name, { throwIfNoEntry: false });
-        return stat && stat.isFile() && stat.size > 0;
-      };
-      if (!valid(file)) return "文章文档不存在或为空，请重新选择";
-      for (const target of targets) {
-        if (target.pt === "头条") {
-          const doc = validateToutiaoArticleFile(file);
-          if (!doc.ok) return doc.message;
-        }
-        for (const image of target.covers) {
-          if (!valid(image)) return `${target.pt}封面不存在或为空，请重新选择`;
-        }
-      }
-      return "";
-    });
+    ipcMain.handle("article:checkWordFiles", (_event, file, targets) =>
+      checkWordFiles(file, targets)
+    );
 
     ipcMain.handle("dialog:openArticleFile", async (event, kind) => {
       const result = await dialog.showOpenDialog(
@@ -836,24 +830,6 @@ export default {
       }
     });
 
-    ipcMain.handle("statr-server", async () => {
-      try {
-        const serveStatus = await Server.StatrServer();
-        return serveStatus;
-      } catch (error) {
-        const message = error && error.message ? error.message : String(error);
-        dialog.showErrorBox("错误", message);
-        return false;
-      }
-    });
-    ipcMain.handle("stop-server", async (event, arg) => {
-      try {
-        const serveStatus = await Server.StopServer();
-        return serveStatus;
-      } catch (error) {
-        // dialog.showErrorBox("错误", error);
-      }
-    });
     let childWin = null;
     let cidArray = [];
     ipcMain.handle("open-win", (event, arg) => {

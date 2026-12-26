@@ -9,6 +9,8 @@
       width="800px"
       @close="handleMetaClose"
     >
+      <el-alert v-if="fileIssue" class="file-issue" type="warning" :title="fileIssue"
+        @close="fileIssue = ''" />
       <el-form label-width="96px" class="meta-form">
         <el-form-item label="文章类型">
           <el-radio-group v-model="articlePlatform" @change="onArticlePlatformChange">
@@ -25,7 +27,7 @@
         </el-form-item>
         <el-form-item v-if="isGzh" label="Word 文档" required>
           <el-button size="small" @click="selectArticleFile">{{ articleFilePath ? '更换文档' : '选择 Word 文档' }}</el-button>
-          <span class="file-name" :title="articleFilePath">{{ articleFileName }}</span>
+          <span class="file-name">{{ articleFileName }}</span>
           <p class="form-tip">支持 .doc 和 .docx，最大 15 MB。更换文档会按文件名重填标题，并清除旧封面和摘要。</p>
         </el-form-item>
         <el-form-item v-if="isZhihu" label="Word 文档" required>
@@ -90,7 +92,7 @@
             <template v-if="word.ttCoverMode !== 'auto'">
               <div v-for="i in (word.ttCoverMode === 'triple' ? 3 : 1)" :key="'tt-' + i" class="cover-row">
                 <el-button size="mini" @click="chooseWordCover(i - 1, '头条')">选择头条封面{{ i }}</el-button>
-                <span class="file-name" :title="word.ttCovers[i-1]">{{ fileBaseName(word.ttCovers[i-1]) }}</span>
+                <span class="file-name">{{ fileBaseName(word.ttCovers[i-1]) }}</span>
                 <el-button v-if="word.ttCovers[i-1]" type="text" @click="$set(word.ttCovers, i-1, '')">移除</el-button>
               </div>
             </template>
@@ -102,7 +104,7 @@
             </el-radio-group>
             <div v-for="i in (word.coverMode === 'triple' ? 3 : 1)" :key="i" class="cover-row">
               <el-button size="mini" @click="chooseWordCover(i - 1)">选择百家号封面{{ i }}</el-button>
-              <span class="file-name" :title="word.covers[i-1]">{{ fileBaseName(word.covers[i-1]) }}</span>
+              <span class="file-name">{{ fileBaseName(word.covers[i-1]) }}</span>
               <el-button v-if="word.covers[i-1]" type="text" @click="$set(word.covers, i-1, '')">移除</el-button>
             </div>
             <p class="form-tip">百家号按这里选择的封面发布；两平台可以使用不同图片。</p>
@@ -282,21 +284,21 @@
               size="mini"
               type="text"
               class="verify-button"
+              :loading="data.checking"
               @click.stop="verifyLogin(data)"
               >验证登录</el-button
             >
           </template>
           <template v-else>
             <span>{{ accountDisplayLabel(data) }}</span>
-            <span
+            <LoginCheckStatus
               class="login-state"
-              :style="{ color: data.loggedIn ? 'green' : 'red' }"
-            >
-              <span v-if="data.loggedIn" class="login-ok" @click="reLogin(data)"
-                >登录√</span
-              >
-              <span v-else @click="reLogin(data)">❌重新登录</span>
-            </span>
+              compact
+              :partition="buildAccountPartitionOf(data, data.pt)"
+              @verify="verifyAccountLogin(data)"
+              @backend="openAccountBackend(data)"
+              @login="reLogin(data)"
+            />
             <span v-if="data.coverRequired" class="cover-required-hint">请选择百家号封面图片</span>
           </template>
         </span>
@@ -309,6 +311,7 @@
       <div slot="footer" class="dialog-footer">
         <el-alert v-if="wordOnly && !isGzh && !saveAsDraft && !scheduledPublish" type="warning" :closable="false"
           :title="articlePlatform + '文章将公开发布，账号的默认发布到草稿设置仅适用于视频。'" />
+        <p v-if="republishContext && articleFileName && (wordOnly || !form.content.trim())" class="summary">当前文档　{{ articleFileName }}</p>
         <p class="summary">{{ form.title }} · 已选 {{ checkedKeys.length }} 个账号 · {{ isZhihu ? '立即公开发布' : scheduledPublish ? publishAt : saveAsDraft ? '仅保存草稿' : '立即公开发布' }}</p>
         <p v-if="isZhihu" class="summary">创作声明：{{ zhihuStatement }}</p>
         <p v-if="isGzh" class="summary">
@@ -330,23 +333,20 @@
 import { ipcRenderer } from "electron";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
+import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
-import openLoginWindow from "@/utils/openLoginWindow";
-import { buildArticleRepublishState } from "@/utils/articleRepublish";
+import { openAccountBackend } from "@/utils/openLoginWindow";
+import { articleAssetPath, buildArticleRepublishState } from "@/utils/articleRepublish";
 import AiGenerateButton from "@/components/ai/AiGenerateButton.vue";
 import {
   accountDisplayLabel,
-  accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
   recordAccountNameOf,
   recordGroupOf,
 } from "../../shared/accountIdentity.js";
-import {
-  setAccountLoginFlag,
-  clearAccountLoginFlag,
-  isAccountLoginFlagSet,
-} from "@/utils/accountLoginFlag";
+import LoginCheckStatus from "@/components/LoginCheckStatus.vue";
+import { verifyGroupLogin, verifyAccountLogin, confirmPublishLogin } from "@/utils/verifyAccountLogin";
 import {
   formatMarkdownImageInsert,
   countArticleTitleLength,
@@ -388,7 +388,7 @@ function formatTags(tags) {
 }
 
 export default {
-  components: { AiGenerateButton },
+  components: { AiGenerateButton, LoginCheckStatus },
   name: "LocalArticlePublish",
   data() {
     return {
@@ -396,6 +396,7 @@ export default {
       metaVisible: false,
       platformVisible: false,
       articleFilePath: "",
+      fileIssue: "",
       zhihuSourceTitle: null,
       zhihuStatement: ZHIHU_DEFAULT_STATEMENT,
       zhihuStatements: ZHIHU_STATEMENTS,
@@ -427,7 +428,6 @@ export default {
       showLoginDialog: false,
       loginData: {},
       treeData: [],
-      taskHandlers: new Map(),
       republishContext: null,
       defaultProps: {
         children: "children",
@@ -502,23 +502,9 @@ export default {
       if (!needed) this.gzhHintCollapsed = false;
     },
   },
-  mounted() {
-    this._onGetCookieDone = (event, data) => {
-      const { taskId } = data;
-      const handler = this.taskHandlers.get(taskId);
-      if (handler) {
-        handler(data);
-        this.taskHandlers.delete(taskId);
-      }
-    };
-    ipcRenderer.on("getCookie-done", this._onGetCookieDone);
-  },
-  beforeDestroy() {
-    if (this._onGetCookieDone) {
-      ipcRenderer.removeListener("getCookie-done", this._onGetCookieDone);
-    }
-  },
   methods: {
+    openAccountBackend,
+    buildAccountPartitionOf,
     fileBaseName,
     rememberTargets() {
       this.checkedKeys = this.$refs.tree.getCheckedKeys(true);
@@ -537,7 +523,8 @@ export default {
           return;
         }
       }
-      this.$set(pt === "头条" ? this.word.ttCovers : this.word.covers, index, path);
+      this.$set(pt === "头条" ? this.word.ttCovers : this.word.covers, index, articleAssetPath(path));
+      this.fileIssue = "";
     },
     accountDisplayLabel,
     /** AI 生成素材：文章文件名 + 已填的标题 / 正文 / 摘要 / 标签 */
@@ -575,7 +562,7 @@ export default {
       this.metaVisible = true;
     },
 
-    openRepublish(payload = {}) {
+    async openRepublish(payload = {}) {
       const sample = payload.sample || {};
       const state = buildArticleRepublishState(sample);
       this.resetState();
@@ -590,12 +577,14 @@ export default {
       };
       const ttOptions = optionFor("头条");
       const bjhOptions = optionFor("百家号");
+      const coverPaths = paths => [...paths, "", "", ""].slice(0, 3)
+        .map(file => articleAssetPath(file, state.articleFilePath));
       this.word = Object.assign(newWordSettings(), sample.articleOptions, ...options, {
         statements: [...(ttOptions?.statements || [])],
         ttCoverMode: ["single", "triple"].includes(ttOptions?.coverMode) ? ttOptions.coverMode : "auto",
-        ttCovers: [...(ttOptions?.covers || []), "", "", ""].slice(0, 3),
+        ttCovers: coverPaths(ttOptions?.covers || []),
         coverMode: bjhOptions?.coverMode === "triple" ? "triple" : "single",
-        covers: [...(bjhOptions?.covers?.length ? bjhOptions.covers : [state.coverPath]), "", "", ""].slice(0, 3),
+        covers: coverPaths(bjhOptions?.covers?.length ? bjhOptions.covers : [state.coverPath]),
       });
       this.articleFilePath = state.articleFilePath;
       this.zhihuSourceTitle = this.isZhihu ? sample.sourceTitle || "" : null;
@@ -620,8 +609,19 @@ export default {
           ? payload.failedTargets
           : [],
       };
+      // 沿用各平台的文档选择和校验逻辑。取消或校验失败不能退回旧文档继续发布。
+      if (payload.replaceDocument) {
+        let selected = false;
+        try {
+          selected = await this.selectArticleFile();
+        } finally {
+          if (!selected) this.resetState();
+        }
+        if (!selected) return false;
+      }
       this.loadAccounts();
-      if ((this.isWord && this.word.statements.length > 1) || (this.isZhihu && zhihuStatementError(this.zhihuStatement)) ||
+      if ((payload.replaceDocument && this.validateArticleMeta()) ||
+          (this.isWord && this.word.statements.length > 1) || (this.isZhihu && zhihuStatementError(this.zhihuStatement)) ||
           (this.isGzh && !GZH_STATEMENTS.includes(this.gzhStatement))) {
         this.checkedKeys = this.resolveRepublishCheckedKeys(this.republishContext.failedTargets);
         this.platformVisible = false;
@@ -663,6 +663,7 @@ export default {
     },
 
     onArticlePlatformChange() {
+      this.fileIssue = "";
       const previous = this.editorPlatform;
       this.editorCache[previous] = {
         file: this.articleFilePath, title: this.form.title, content: this.form.content,
@@ -694,8 +695,11 @@ export default {
     async selectArticleFile() {
       if (this.isGzh) {
         const doc = await ipcRenderer.invoke("dialog:openGzhFile", "document");
-        if (!doc || !this.isGzh) return;
-        if (doc.error) return this.$message.warning(doc.error);
+        if (!doc || !this.isGzh) return false;
+        if (doc.error || !doc.filePath) {
+          this.$message.warning(doc.error || "请选择有效的公众号文档");
+          return false;
+        }
         if (this.articleFilePath && this.articleFilePath !== doc.filePath) {
           this.coverPath = "";
           this.form.summary = "";
@@ -705,28 +709,40 @@ export default {
         if (this.articleFilePath !== doc.filePath && (this.articleFilePath || !this.form.title.trim())) {
           this.form.title = wordTitle(doc.filePath);
         }
-        this.articleFilePath = doc.filePath;
-        return;
+        this.articleFilePath = articleAssetPath(doc.filePath);
+        this.fileIssue = "";
+        return true;
       }
       if (this.isZhihu) {
         const doc = await ipcRenderer.invoke("dialog:openZhihuFile", "document");
-        if (!doc || !this.isZhihu) return;
-        if (doc.error) return this.$message.warning(doc.error);
+        if (!doc || !this.isZhihu) return false;
+        if (doc.error || !doc.filePath) {
+          this.$message.warning(doc.error || "请选择有效的知乎文档");
+          return false;
+        }
         if (this.articleFilePath && this.articleFilePath !== doc.filePath) this.clearZhihuFile();
         const keepTypedTitle = !this.articleFilePath && this.form.title.trim();
-        this.articleFilePath = doc.filePath;
+        this.articleFilePath = articleAssetPath(doc.filePath);
+        this.fileIssue = "";
         this.zhihuSourceTitle = doc.sourceTitle || "";
         if (!keepTypedTitle) this.form.title = doc.suggestedTitle || doc.title || fileStem(doc.filePath);
-        return;
+        return true;
       }
       const path = await ipcRenderer.invoke("dialog:openArticleFile", this.isWord ? "word" : "juejin");
-      if (!path) return;
-      if (this.isWord && !/\.docx$/i.test(path)) return this.$message.warning("请选择 .docx 文档");
-      this.articleFilePath = path;
+      if (!path) return false;
+      if (this.isWord ? !/\.docx$/i.test(path) : !isSupportedArticleFileExt("掘金", path)) {
+        this.$message.warning(this.isWord ? "请选择 .docx 文档" : "请选择 .md 或 .txt 文档");
+        return false;
+      }
+      const selected = articleAssetPath(path);
+      const changed = selected !== this.articleFilePath;
+      this.articleFilePath = selected;
+      this.fileIssue = "";
       if (this.isWord) {
         this.form.content = "";
-        this.form.title = wordTitle(path);
+        if (changed || !this.form.title.trim()) this.form.title = wordTitle(path);
       } else if (!this.form.title.trim()) this.form.title = fileStem(path);
+      return true;
     },
 
     async selectCoverImage() {
@@ -735,12 +751,14 @@ export default {
         const image = await ipcRenderer.invoke(this.isGzh ? "dialog:openGzhFile" : "dialog:openZhihuFile", "cover");
         if (!image || platform !== this.articlePlatform) return;
         if (image.error) return this.$message.warning(image.error);
-        this.coverPath = image.filePath;
+        this.coverPath = articleAssetPath(image.filePath);
+        this.fileIssue = "";
         return;
       }
       const path = await ipcRenderer.invoke("dialog:openImageFile");
       if (path) {
-        this.coverPath = path;
+        this.coverPath = articleAssetPath(path);
+        this.fileIssue = "";
       }
     },
 
@@ -806,6 +824,7 @@ export default {
     },
 
     onMetaNext() {
+      this.fileIssue = "";
       const error = this.validateArticleMeta();
       if (error) {
         this.$message.warning(error);
@@ -834,6 +853,7 @@ export default {
     },
 
     resetState() {
+      this.fileIssue = "";
       this.articleFilePath = "";
       this.zhihuSourceTitle = null;
       this.zhihuStatement = ZHIHU_DEFAULT_STATEMENT;
@@ -889,7 +909,6 @@ export default {
             )
             .map((child) => {
               // 新分组模型：保留完整 phone 并透传身份字段，登录态按 accountKey 判定
-              const flagName = accountLoginFlagNameOf(child.meta, child.meta.pt);
               return {
                 id: `${child.meta.pt}:${child.meta.id}`,
                 pt: child.meta.pt,
@@ -899,15 +918,6 @@ export default {
                 accountKey: recordAccountKeyOf(child.meta),
                 date: child.meta.date,
                 url: child.meta.url,
-                loggedIn: (() => {
-                  if (isAccountLoginFlagSet(flagName)) return true;
-                  const cookies = document.cookie.split(";");
-                  for (const c of cookies) {
-                    const [key, value] = c.trim().split("=");
-                    if (key == flagName && value == "true") return true;
-                  }
-                  return false;
-                })(),
               };
             });
           return {
@@ -919,48 +929,8 @@ export default {
         .filter((group) => group.children.length > 0);
     },
 
-    verifyLogin(parent) {
-      const children = parent.children || [];
-      children.forEach((child) => {
-        this.checkLoginStatus(child);
-      });
-    },
-
-    checkLoginStatus(i) {
-      const taskId = Date.now() + Math.random();
-      const partition = buildAccountPartitionOf(i, i.pt);
-      ipcRenderer.send("getCookie", {
-        taskId,
-        partition,
-        url: i.url,
-        pt: i.pt,
-        name: accountLoginFlagNameOf(i, i.pt),
-      });
-      this.taskHandlers.set(taskId, (data) => {
-        const flagName = data.flagName || accountLoginFlagNameOf(i, i.pt);
-        if (data.success) {
-          if (data.result) {
-            setAccountLoginFlag(flagName, data.loginExpiresAtMs);
-            try {
-              document.cookie = data.result;
-            } catch (e) {
-              /* file:// 打包页面对 document.cookie 限制严格，已用 localStorage */
-            }
-          } else {
-            clearAccountLoginFlag(flagName);
-          }
-        } else {
-          clearAccountLoginFlag(flagName);
-          console.error(
-            `[${recordAccountKeyOf(i)}${i.pt}] 登录状态失败:`,
-            data.error
-          );
-        }
-      });
-      setTimeout(() => {
-        this.loadAccounts();
-      }, 1000);
-    },
+    verifyLogin: verifyGroupLogin,
+    verifyAccountLogin,
 
     hideLoginDialog() {
       this.showLoginDialog = false;
@@ -969,21 +939,8 @@ export default {
       }, 1000);
     },
 
-    async reLogin(item) {
-      const partition = buildAccountPartitionOf(item, item.pt);
-      try {
-        const result = await openLoginWindow({ ...item, partition });
-        if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
-        } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
-        }
-      } catch (e) {
-        this.$message.error("打开登录窗口失败：" + (e && e.message ? e.message : e));
-      }
-      setTimeout(() => {
-        if (typeof this.loadAccounts === "function") this.loadAccounts();
-      }, 2000);
+    reLogin(item) {
+      return openAccountBackend(item, { login: true });
     },
 
     resolveRepublishCheckedKeys(failedTargets = []) {
@@ -1129,23 +1086,28 @@ export default {
       }
 
       const publishMode = this.saveAsDraft ? "draft" : "publish";
+      let fileIssue;
       if (this.isGzh) {
-        const error = await ipcRenderer.invoke("article:checkGzhFiles", this.buildArticlePayload("公众号").data);
-        if (error) throw new Error(error);
-      }
-      if (this.isWord) {
+        fileIssue = await ipcRenderer.invoke("article:checkGzhFiles", this.buildArticlePayload("公众号").data);
+      } else if (this.isWord) {
         const pts = [...new Set(platforms.map(p => p.pt))];
         validateWordBatch(pts, this.form.title, this.word);
-        const error = await ipcRenderer.invoke("article:checkWordFiles", this.articleFilePath,
+        fileIssue = await ipcRenderer.invoke("article:checkWordFiles", this.articleFilePath,
           pts.map(pt => ({ pt, ...platformOptions(pt, this.word) })));
-        if (error) throw new Error(error);
+      }
+      if (fileIssue) {
+        this.fileIssue = fileIssue;
+        this.goBack();
+        return;
       }
       const currentDate = moment().format("YYYY-MM-DD");
       const scheduledAtText = String(this.publishAt || "").trim();
       const scheduledAtMs = this.scheduledPublish
         ? moment(scheduledAtText, "YYYY-MM-DD HH:mm:ss", true).valueOf()
         : null;
+      if (!await confirmPublishLogin(this, platforms)) return;
       const scheduledWritePromises = [];
+      let submitted = 0;
 
       for (let p of platforms) {
         const article = this.buildArticlePayload(p.pt);
@@ -1174,8 +1136,7 @@ export default {
           continue;
         }
 
-        // JSON 兜底序列化，避免 Vue 响应式代理 / 不可克隆对象触发 IPC 错误
-        ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify({
+        const publishPayload = {
           ...p,
           taskId,
           ...article,
@@ -1186,18 +1147,18 @@ export default {
           useragent: this.ptConfig[p.pt].useragent,
           partition,
           date: currentDate,
-        })));
+        };
 
         const republishRecord = this.findRepublishRecord(p.pt, p);
+        let recordWrite;
         if (republishRecord && republishRecord.id && republishRecord.date) {
           const oldAttempt = Number(republishRecord.publishAttemptCount) || 1;
           let oldRepublish = Number(republishRecord.republishCount);
           if (!Number.isFinite(oldRepublish) || oldRepublish < 0) {
             oldRepublish = Math.max(0, oldAttempt - 1);
           }
-          dataRequest({
+          recordWrite = {
             type: "update",
-            fileName: "pushData",
             item: {
               id: republishRecord.id,
               date: republishRecord.date,
@@ -1225,14 +1186,15 @@ export default {
                 publishMode === "draft" ? "等待保存草稿" : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         } else {
-          dataRequest({
+          recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: this.buildPushRecord(article, p, partition, currentDate),
-          });
+          };
         }
+        if (await submitPublishTask(publishPayload, recordWrite)) submitted++;
+        else this.$message.error(`${p.pt} 发布历史写入失败，已跳过本次文章发布`);
       }
 
       if (this.scheduledPublish) {
@@ -1241,11 +1203,12 @@ export default {
         const failed = results.filter(r => !r || !r.success).length;
         if (failed) throw new Error(`有 ${failed} 个定时任务写入失败，请先核对发布历史`);
       }
+      if (!this.scheduledPublish && !submitted) return;
       const successMessage = this.scheduledPublish
         ? `已创建 ${platforms.length} 个账号定时文章任务`
         : this.saveAsDraft
-        ? `已提交 ${platforms.length} 个账号保存文章草稿`
-        : `已提交 ${platforms.length} 个账号文章发布`;
+        ? `已提交 ${submitted} 个账号保存文章草稿`
+        : `已提交 ${submitted} 个账号文章发布`;
       this.$message.success(successMessage);
       this.platformVisible = false;
       this.resetState();
@@ -1256,6 +1219,7 @@ export default {
 </script>
 
 <style scoped>
+.file-issue { margin-bottom: 12px; overflow-wrap: anywhere; }
 .gzh-hint {
   position: absolute;
   top: 16px;
@@ -1348,8 +1312,9 @@ export default {
   margin-left: 5px;
 }
 
-.login-ok {
-  padding-left: 10px;
-  cursor: pointer;
+:deep(.el-tree-node__content) {
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
 }
 </style>

@@ -15,7 +15,6 @@ const os = require("os");
 const path = require("path");
 const assert = require("assert");
 const Module = require("module");
-const { buildSync } = require("esbuild");
 
 const root = path.join(__dirname, "..");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mm-pushdata-dedupe-"));
@@ -36,17 +35,12 @@ Module._load = function (request, ...rest) {
   return origLoad.call(this, request, ...rest);
 };
 
-// CI 的 Node 20.15 不能直接 require 共享的 ES 模块，与 test-change-data-path 一样先打包。
-const bundle = path.join(tmpRoot, "serverUtils.cjs");
-buildSync({
-  entryPoints: [path.join(root, "src/main/server/utils.js")],
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  outfile: bundle,
-  external: ["electron"],
+// 与作品补链测试使用相同的加载方式，确保服务和测试共享任务登记表。
+require("@babel/register")({
+  extensions: [".js"], ignore: [/node_modules/],
+  presets: [["@babel/preset-env", { targets: { node: "20" }, modules: "commonjs" }]],
 });
-const { changeData } = require(bundle);
+const { changeData } = require(path.join(root, "src/main/server/utils.js"));
 
 function today() {
   const d = new Date();
@@ -106,6 +100,7 @@ function readList() {
     type: "add",
     item: baseRecord({
       title: "标题二",
+      publishTaskId: "before",
       tags: "#乙",
       coverPath: "/tmp/cover_3x4.png",
     }),
@@ -135,7 +130,7 @@ function readList() {
   const add3 = changeData({
     fileName: "pushData",
     type: "add",
-    item: baseRecord({ coverPath: "" }),
+    item: baseRecord({ coverPath: "", publishTaskId: "current" }),
   });
   assert.strictEqual(add3.data.length, 1);
   assert.strictEqual(add3.data[0].coverPath, "");
@@ -189,6 +184,23 @@ function readList() {
   assert.strictEqual(oldPartition[1].id, "a");
   assert.strictEqual(oldPartition[1].address, "新地点");
   assert.deepStrictEqual(oldPartition[2], byKey[2]);
+
+  // 界面读完旧行后用户又发起重发，写入时也必须核对任务。
+  const receipt = taskId => changeData({
+    fileName: "pushData", type: "update", expectedPublishTaskId: taskId,
+    item: { id, date: today(), publishStatus: "abnormal" },
+  });
+  assert.equal(receipt("before").success, false);
+  assert.equal(readList()[0].publishStatus, "publishing");
+  const { trackPublishTask } = require("../src/main/services/publishReconcile.js");
+  const release = trackPublishTask({ recordId: id });
+  const getRow = () => changeData({ fileName: "pushData", type: "get" }).data[today()][0];
+  assert.equal(getRow().publishTaskActive, true);
+  assert.equal(readList()[0].publishTaskActive, undefined, "任务活跃标记不得持久化");
+  release();
+  assert.equal(getRow().publishTaskActive, undefined);
+  assert.equal(receipt("current").success, true);
+  assert.equal(readList()[0].publishStatus, "abnormal");
 
   // 同文档不同声明不能共用回执。老记录未写声明，与明确选「无声明」等价。
   const registerArticle = fields => changeData({

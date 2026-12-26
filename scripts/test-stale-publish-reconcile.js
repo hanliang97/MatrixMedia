@@ -82,6 +82,11 @@ async function main() {
           lastPublishAt: now - 60000,
         },
         {
+          id: "rec-queued",
+          publishStatus: "publishing",
+          lastPublishAt: now - 5 * 60 * 60 * 1000,
+        },
+        {
           id: "rec-orphan-old",
           pt: "快手",
           publishStatus: "publishing",
@@ -158,6 +163,7 @@ async function main() {
       ])
     );
 
+    const release = reconcile.trackPublishTask({ recordId: "rec-queued" });
     const res = reconcile.reconcileStalePushData({
       userDataDir,
       pushDataDir,
@@ -177,6 +183,9 @@ async function main() {
     assert.equal(byId["rec-retried"].publishStatus, "publishing");
     assert.equal(byId["rec-alive"].publishStatus, "publishing");
     assert.equal(byId["rec-orphan-old"].publishStatus, "failed");
+    assert.equal(byId["rec-queued"].publishStatus, "publishing");
+    release();
+    assert.equal(reconcile.reconcileStalePushData({ userDataDir, pushDataDir, nowMs: now }).orphanReconciled, 1);
     assert.equal(byId["rec-fresh"].publishStatus, "publishing");
     assert.equal(byId["rec-no-ts"].publishStatus, "drafting");
 
@@ -250,16 +259,19 @@ async function main() {
       registerCliPublishShutdown((reason, sig) => {
         fs.writeFileSync(${JSON.stringify(markerFile)}, sig + ":" + reason, "utf8");
       });
+      // Windows 的 child.kill 会直接终止进程，用 IPC 在子进程内分发同一信号事件。
+      if (process.platform === "win32") process.once("message", sig => process.emit(sig));
       console.log("READY");
       setInterval(() => {}, 1000);
     `;
     const exitCode = await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ["-e", childCode], {
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: process.platform === "win32" ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
       });
       child.stdout.on("data", (chunk) => {
         if (String(chunk).includes("READY")) {
-          child.kill("SIGTERM");
+          if (process.platform === "win32") child.send("SIGTERM");
+          else child.kill("SIGTERM");
         }
       });
       child.on("error", reject);

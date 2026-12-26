@@ -57,11 +57,14 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | Tool              | 底层 CLI                  | 说明                                           |
 | ----------------- | ------------------------- | ---------------------------------------------- |
-| `list_accounts`   | `cli accounts --json`     | 列出本机已登录账号，支持按平台过滤             |
+| `list_accounts`   | `cli accounts --json`     | 列出本机账号及登录状态，支持按平台过滤             |
 | `list_history`    | `cli history --json`      | 查询本机发布记录，支持按平台/状态/天数过滤     |
 | `publish_video`   | `cli publish ...`         | 发布视频（后台任务，支持草稿和定时发布）       |
 | `publish_article` | `cli publish-article ...` | 发布掘金、百家号、头条、知乎或公众号文章（后台任务，支持平台对应的 Word 导入） |
 | `get_publish_status` | —                      | 查询发布任务进度与结果                         |
+| `get_account_stats` | `cli stats ...`         | 读取台账账号的本地快照 |
+| `sync_account_stats` | `cli stats-sync ...`   | 同步一个启用账号 |
+| `get_work_stats` | `cli stats-work ...`       | 按标题查该账号的作品 |
 
 ### 长任务与 get_publish_status
 
@@ -77,6 +80,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 > 此前版本通过 `notifications/progress` 汇报进度并阻塞至上传完成，现已改为上述后台任务模式。
 
 ### list_accounts
+
+传入 `{"platform":"xhs"}` 可查询小红书账号。结果按 `useRealBrowser` 区分内置窗口和 Chrome，沿用 [CLI 登录验证记录](./cli.md#发布前登录验证)。若 `verificationPending` 为 `true`，请先查看 `reason`，此时尚不能判定账号已掉线。
 
 | 参数       | 必填 | 说明                                                                              |
 | ---------- | ---- | --------------------------------------------------------------------------------- |
@@ -227,6 +232,8 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 ## 登录说明
 
+发布工具沿用 CLI 的[发布前登录验证](./cli.md#发布前登录验证)。有效期最长 72 小时，缺少有效记录时会先在线验证。小红书按账号保存的浏览器设置验证，请在对应的浏览器中登录。
+
 - 所有平台均需在 **GUI 中完成登录**后再通过 MCP 发布（`publish_video` / `publish_article`）。
 - MCP 通过 stdio 通信。公众号的 `show: true` 会在运行矩媒的电脑上显示微信窗口，需要图形桌面。
 - 抖音 / 视频号可通过 CLI `cli login` 在终端完成扫码，MCP 会复用同一 session partition。
@@ -240,13 +247,27 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 | 工具 | 说明 |
 | --- | --- |
-| `get_account_stats` | 读账号粉丝数据（本地快照）：`{phone, platform}` |
-| `sync_account_stats` | 主动采集该账号最新数据：`{phone, platform}` |
-| `get_work_stats` | 按完整标题查视频发布数据（含发布时间、互动数据）：`{phone, platform, title}` |
+| `get_account_stats` | 读取本地最近的账号快照 |
+| `sync_account_stats` | 同步已登录账号并保存数据 |
+| `get_work_stats` | 按标题查单个作品的发布时间与互动数据，另需 `title` |
 
-- `platform` 取值：`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`
-- `phone` 为分组名（GUI「媒体平台管理」中的分组）
-- 数据来自本地快照；没有数据时先调 `sync_account_stats`
+- 三个工具都需要 `platform`，支持 `dy`、`sph`、`blbl`、`bjh`、`tt`、`ks` 和 `xhs`。
+- 三个工具的账号参数按 `account_id`、`account_key`、`phone` 的优先级选择一项。ID 可从「账号台账 → 明细」或回执的 `accountId` 取得。`account_key` 是 MatrixMedia 登录账号键。原有 `phone` 仍可传唯一分组名或完整账号名。多个账号匹配、停用、指定身份不存在、平台不符或归属冲突时返回 `isError=true`，不会改用其他账号。
+- 账号查询与同步返回 `overview`、`metricMeta` 和 `collection`。未知值为 `null`。仅汇总 `scope=lifetime` 且 `complete=true` 的指标，作品合计还需 `collection.paginationComplete=true`。
+- `status` 与台账的账号状态一致。查询成功时，若 `lastAttemptFailed=true`，读到的是上次成功的快照。对照 `lastAttemptAt`、`lastSuccessAt` 和单作品的 `work.updatedAt` 判断时效，单位为毫秒。
+- `get_work_stats` 的 `title` 与 `workId` 二选一：同时给或都不给会报错。同一账号有同名视频时标题查询查不到，只能用 `workId` 精确查某一期。
+
+```json
+{"name":"get_account_stats","arguments":{"platform":"xhs","account_id":"ledger_01234567-89ab-cdef-0123-456789abcdef"}}
+```
+
+```json
+{"name":"get_work_stats","arguments":{"platform":"xhs","account_key":"A1","title":"完整作品标题"}}
+```
+
+```json
+{"name":"get_work_stats","arguments":{"platform":"xhs","account_key":"A1","workId":"9007199254740992"}}
+```
 
 ## 评论互动工具（Comment Tools）
 
@@ -264,24 +285,37 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 
 调用示例（arguments）：
 
+list_comments：拉取快手账号评论（最新 50 条）
+
 ```json
-// list_comments：拉取快手账号评论（最新 50 条）
 { "phone": "13800138000", "platform": "ks", "limit": 50 }
+```
 
-// list_comments：按作品过滤（标题子串或 workId）
+list_comments：按作品过滤（标题子串或 workId）
+
+```json
 { "phone": "13800138000", "platform": "dy", "work": "视频标题片段" }
+```
 
-// reply_comment：dry-run 校验（缺省 confirm=false，不发送）
+reply_comment：dry-run 校验（缺省 confirm=false，不发送）
+
+```json
 { "phone": "13800138000", "platform": "sph",
   "content": "感谢指正！已核对原文。",
   "comment_id": "<评论ID>", "work_id": "export/Uz..." }
+```
 
-// reply_comment：人工核准后真发（单条）
+reply_comment：人工核准后真发（单条）
+
+```json
 { "phone": "13800138000", "platform": "sph",
   "content": "感谢指正！已核对原文。",
   "comment_id": "<评论ID>", "work_id": "export/Uz...", "confirm": true }
+```
 
-// reply_comment：对作品发顶层评论（省略 comment_id，可用于置顶评论场景）
+reply_comment：对作品发顶层评论（省略 comment_id，可用于置顶评论场景）
+
+```json
 { "phone": "13800138000", "platform": "ks",
   "content": "勘误与延伸阅读见评论区置顶", "match_content": "", "work_title": "视频标题片段" }
 ```

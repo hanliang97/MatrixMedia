@@ -176,6 +176,7 @@
 <script>
 import { useAppStore } from "@/store/app";
 import dataRequest from "@/utils/dataRequest";
+import { openAccountBackend } from "@/utils/openLoginWindow";
 import ptConfig from "@/utils/configUrl";
 import { usePermissionStore } from "@/store/permission";
 import { useActivityStore } from "@/store/activity";
@@ -454,19 +455,25 @@ export default {
         return;
       }
 
+      const fromLedger = this.$route.path === "/data-stats";
       const doAdd = () => {
+        const account = {
+          phone: accountName === group ? group : `${group}-${accountName}`,
+          group,
+          accountName,
+          accountKey,
+          pt,
+          url: this.ptConfig[pt].index,
+        };
         dataRequest({
           type: "add",
           fileName: "account",
-          item: {
-            phone: accountName === group ? group : `${group}-${accountName}`,
-            group,
-            accountName,
-            accountKey,
-            pt,
-            url: this.ptConfig[pt].index,
-          },
-        }).then(() => {
+          item: account,
+        }).then((result) => {
+          if (!result || !result.success) {
+            this.$message.error(result?.message || "账号保存失败");
+            return;
+          }
           if (sharedLoginGroup) {
             this.$message({
               type: "success",
@@ -481,6 +488,8 @@ export default {
           }
 
           this.showDialog = false;
+          // 首次登录只跟随保存成功，不能依赖路由刷新或账号页挂载。
+          openAccountBackend(account, { login: true });
           this.pushData = {
             phone: "",
             accountName: "",
@@ -491,6 +500,12 @@ export default {
           usePermissionStore()
             .GenerateRoutes()
             .then(() => {
+              // 台账上方已打开独立登录窗，主界面仍停留在台账。
+              if (fromLedger) {
+                this.refreshAccountMenuIndex();
+                this.$root.$emit("ledger:account-added");
+                return;
+              }
               setTimeout(() => {
                 this.refreshAccountMenuIndex();
                 const accountRoutes = this.$router

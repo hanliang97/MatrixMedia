@@ -271,13 +271,20 @@ assert.equal(
   };
   method(local, "applyRepublishPlatformAddresses").call(form);
   const find = method("views/videoManager/index.vue", "findLocalPublishRecord");
-  const receipt = (rows) => find.call({ dataList: { today: [{ showAlltype: rows }] } }, { ...a, ...media });
+  const receipt = (rows, extra = {}) =>
+    find.call({ dataList: { today: [{ showAlltype: rows }] } }, { ...a, ...media, ...extra });
   assert.deepStrictEqual(
     [form.platformAddresses[a.id], form.platformAddresses[b.id], receipt([recordB, recordA]).row.id],
     ["", "天河公园", a.id],
     "同组账号不能互相继承位置或接收对方的发布回执"
   );
   assert.equal(receipt([recordB]), null);
+  const current = { ...recordA, publishTaskId: 42 };
+  const target = { recordDate: "today", recordId: current.id, taskId: 42 };
+  assert.strictEqual(receipt([legacy, current], target).row, current);
+  assert.equal(receipt([current], { ...target, taskId: 41 }), null, "旧任务不能用账号回退覆盖新地点");
+  assert.equal(receipt([current], { ...target, recordDate: "yesterday" }), null);
+  assert.equal(receipt([current], { ...target, recordId: b.id }), null);
   assert.strictEqual(receipt([legacy, recordA]).row, recordA);
   assert.strictEqual(receipt([legacy]).row, legacy);
   const annotated = { ...recordA, partition: "persist:分组-旧备注抖音" };

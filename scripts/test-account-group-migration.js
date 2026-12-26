@@ -40,6 +40,12 @@ const migration = bundle(
   "src/main/services/accountMigration.js",
   path.join(cache, "migration.js")
 );
+const migrationSource = fs.readFileSync(
+  path.join(root, "src/main/services/accountMigration.js"),
+  "utf8"
+);
+assert.ok(!/data-stats[\s\S]{0,500}split\(["']-["']\)\[0\]/.test(migrationSource),
+  "账号记录启动迁移不应按 phone 前缀移动统计目录");
 const lookup = bundle(
   "src/main/services/accountLookup.js",
   path.join(cache, "lookup.js")
@@ -75,6 +81,15 @@ fs.writeFileSync(
         group: "宠物",
         accountName: "旺财",
         accountKey: "旺财", // 已是新模型（模拟新版本添加的账号）
+      },
+      {
+        phone: "另组-旺财",
+        pt: "抖音",
+        id: "b3",
+        createTime: 11,
+        group: "另组",
+        accountName: "旺财",
+        accountKey: "旺财",
       },
     ],
     null,
@@ -146,6 +161,28 @@ assert.strictEqual(
     pt: "抖音",
   }),
   "persist:旺财抖音"
+);
+assert.strictEqual(
+  lookup.resolveStatsAccountIdentity({ phone: "另组", pt: "抖音", accountKey: "旺财" }).accountKey,
+  "旺财",
+  "同一登录身份跨分组时，身份解析应按 accountKey 去重而不是报多账号歧义"
+);
+
+/* ── 4. 数据统计迁移前注册完整账号清单 ── */
+const registered = [];
+lookup.registerKnownStatsAccounts({
+  registerAccount(account) {
+    registered.push(account);
+    return { accountId: `ledger_${registered.length}` };
+  },
+});
+assert.deepStrictEqual(
+  registered
+    .filter((account) => account.group === "宠物" && account.platform === "抖音")
+    .map((account) => account.accountKey)
+    .sort(),
+  ["宠物", "旺财"],
+  "迁移前必须注册同组同平台的全部身份，避免只看当前请求而误判唯一归属"
 );
 // 老账号重算结果不变
 assert.strictEqual(

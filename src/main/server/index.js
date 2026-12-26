@@ -1,7 +1,7 @@
 /* eslint-disable prefer-promise-reject-errors */
 import app from './server'
 import http from "http";
-const port = process.env.userConfig.BuiltInServerPort
+const { HTTP_PORT: port } = require('../../shared/serverConfig.cjs')
 var server = null
 app.set('port', port)
 

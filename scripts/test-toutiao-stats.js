@@ -143,8 +143,12 @@ async function runCollect(pages) {
     });
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(result.works.length, 0);
-    assert.strictEqual(result.overview.comments, 0);
-    console.log("[通过] 空页终止");
+    assert.strictEqual(result.overview.comments, null, "仍有下一页时不能把未知评论量当作 0");
+    assert.strictEqual(result.collection.paginationComplete, false);
+    const empty = await runCollect({ "0": () => ({ data: [], has_more: false }) });
+    assert.strictEqual(empty.result.overview.comments, 0, "确认没有作品时才能记 0");
+    assert.strictEqual(empty.result.metricMeta.comments.complete, true);
+    console.log("[通过] 空页终止，区分未翻完和实际无作品");
   }
 
   // 5. 首页聚合缺 statistic 时抛错（保持既有行为，别静默写入 0）

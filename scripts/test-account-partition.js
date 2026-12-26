@@ -3,18 +3,25 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const Module = require("module");
 const { buildSync } = require("esbuild");
 const root = path.join(__dirname, "..");
-const cache = path.join(root, "test/.cache");
-fs.mkdirSync(cache, { recursive: true });
+const cache = fs.mkdtempSync(path.join(root, ".mm-account-partition-"));
+process.on("exit", () => fs.rmSync(cache, { recursive: true, force: true }));
 
-// 纯 ESM 共享模块：Node 24 原生 require(ESM) 可直接加载
+// 共享 ESM 源码先打包成 CJS，兼容仓库约定的 Node 20 测试运行时
+const partitionOut = path.join(cache, "account-partition-test.cjs");
+buildSync({
+  entryPoints: [path.join(root, "src/shared/accountPartition.js")],
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  outfile: partitionOut,
+});
 const {
   accountSessionKey,
   buildAccountPartition,
   canonicalAccountPartition,
-} = require("../src/shared/accountPartition.js");
+} = require(partitionOut);
 
 // 依赖 electron 的入口模块：按 test-sph-cookie-session 的惯例 esbuild 打包成 CJS
 // （electron 标记 external，运行时 require("electron") 返回路径字符串，不影响纯函数）

@@ -12,6 +12,22 @@ export function isNewGzhEditor(rawUrl) {
 export function isPlatformLoginUrl(platform, currentUrl) {
   const pt = String(platform || "");
   const rawUrl = String(currentUrl || "");
+  const loginHosts = {
+    小红书: ["creator.xiaohongshu.com", "www.xiaohongshu.com"],
+    掘金: ["juejin.cn"],
+    快手: ["cp.kuaishou.com", "passport.kuaishou.com"],
+    哔哩哔哩: ["member.bilibili.com", "passport.bilibili.com"],
+    头条: ["mp.toutiao.com", "sso.toutiao.com"],
+    百家号: ["baijiahao.baidu.com", "passport.baidu.com"],
+    番茄视频: ["pugc.yueduwuxian.com"],
+  };
+  if (Array.isArray(loginHosts[pt])) {
+    try {
+      const url = new URL(rawUrl);
+      return url.protocol === "https:" && loginHosts[pt].includes(url.hostname) &&
+        /\/(?:login|loginpage|signin|sign-in)(?:[/.]|$)/i.test(url.pathname);
+    } catch (_) { return false; }
+  }
   if (pt === "公众号") {
     try {
       const url = new URL(rawUrl);

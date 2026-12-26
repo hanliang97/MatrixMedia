@@ -24,7 +24,7 @@
           <el-button v-if="managementKind === 'local'" type="primary" plain @click="openDirectoryPublish"
             >目录发布</el-button
           >
-          <el-button v-if="managementKind === 'article'" type="success" @click="openArticlePublish"
+          <el-button v-if="managementKind === 'article'" type="success" :disabled="openingArticle" @click="openArticlePublish"
             >发布文章</el-button
           >
           <el-button plain icon="el-icon-link"
@@ -201,6 +201,7 @@
                 </el-popconfirm>
                 <el-button
                   v-if="canRepublish(scope.row)"
+                  :disabled="openingArticle"
                   type="warning"
                   size="mini"
                   class="mb8"
@@ -269,6 +270,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import { articleDocumentPath } from "@/utils/articleRepublish";
 import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
 import { recordGzhStatement, recordGzhMassNotify } from "../../../shared/gzhStatement.js";
 import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
@@ -303,6 +305,7 @@ export default {
       statusCalss: ".video-card-zQ02ng",
       ptConfig,
       managementKind: "local",
+      openingArticle: false,
       dataList: {},
       exportingHistory: false,
       linkBusy: "",
@@ -565,7 +568,10 @@ export default {
           key: String(idx),
           group: recordGroupOf(item),
           platform: item.pt,
-          partition: item.partition ? canonicalAccountPartition(item.partition, item.pt) : buildAccountPartitionOf(item, item.pt),
+          // 保留原始身份证据，旧发布记录的 phone 前缀可能只是分组名。
+          partition: item.partition || "",
+          accountKey: item.accountKey || undefined,
+          legacyPhone: item.phone || "",
           title: item.title || item.bt || item.textOtherName || "",
           article: item.textType === "article",
           lastPublishAt: item.lastPublishAt || item.createTime,
@@ -744,6 +750,23 @@ export default {
     canRepublish(row) {
       return row && (row.textType === "local" || row.textType === "article");
     },
+    async confirmRepublishFile(kind, filePath) {
+      try {
+        await this.$confirm(`当前${kind}为「${this.getFileName(filePath)}」，是否更换？`, "重新发布", {
+          customClass: "republish-file-confirm",
+          confirmButtonText: `重新选择${kind}`,
+          cancelButtonText: `沿用原${kind}`,
+          distinguishCancelAndClose: true,
+          type: "warning",
+        });
+        return "replace";
+      } catch (action) {
+        if (action === "cancel") return "reuse";
+        if (action !== "close") throw action;
+        this.$message.info("已取消重发。");
+        return "close";
+      }
+    },
     async handleRepublish(row) {
       const details = (row && row.showAlltype) || [];
       if (!details.length) {
@@ -751,47 +774,82 @@ export default {
         return;
       }
       if (row.textType === "article") {
-        const sample = details[0] || {};
-        // 新分组模型：重发目标按 partition / accountKey 标识（同分组同平台
-        // 多账号时 phone 前缀不再唯一）
-        const failedTargets = details.filter(v => this.isPublishFailed(v) && v.publishStatus !== "draft_unverified").map((v) => ({
+        if (this.openingArticle) return;
+        this.openingArticle = true;
+        try {
+          await this.republishArticle(details);
+        } catch (_) {
+          this.$message.error("无法打开文章重发窗口，请重试。");
+        } finally {
+          this.openingArticle = false;
+        }
+        return;
+      }
+      return this.republishVideo(details);
+    },
+    async republishArticle(details) {
+      const sample = details[0] || {};
+      const filePath = articleDocumentPath(sample);
+      // 掘金优先使用正文，已被正文覆盖的附件不参与重发。
+      const inline = sample.pt === "掘金" && String(sample.content ?? sample.data?.content ?? "").trim();
+      let replaceDocument = false;
+      if (!inline) {
+        const issue = filePath
+          ? await ipcRenderer.invoke("article:checkDocument", filePath)
+          : "历史记录缺少文章文档，请重新选择。";
+        if (this.managementKind !== "article") return;
+        if (issue) {
+          this.$message.info(issue);
+          replaceDocument = true;
+        } else {
+          const choice = await this.confirmRepublishFile("文档", filePath);
+          if (choice === "close") return;
+          replaceDocument = choice === "replace";
+        }
+      }
+      // 新分组模型：重发目标按 partition / accountKey 标识（同分组同平台
+      // 多账号时 phone 前缀不再唯一）
+      const failedTargets = details.filter(v => this.isPublishFailed(v) && v.publishStatus !== "draft_unverified").map((v) => ({
+        pt: v.pt,
+        phone: v.phone,
+        partition: v.partition,
+        accountKey: recordAccountKeyOf(v),
+      }));
+      const ok = await this.$refs.articlePublishRef.openRepublish({
+        sample,
+        replaceDocument,
+        records: details.map((v) => ({
+          articleOptions: v.articleOptions,
+          id: v.id,
+          date: v.date,
           pt: v.pt,
           phone: v.phone,
           partition: v.partition,
           accountKey: recordAccountKeyOf(v),
-        }));
-        const ok = this.$refs.articlePublishRef.openRepublish({
-          sample,
-          records: details.map((v) => ({
-            articleOptions: v.articleOptions,
-            id: v.id,
-            date: v.date,
-            pt: v.pt,
-            phone: v.phone,
-            partition: v.partition,
-            accountKey: recordAccountKeyOf(v),
-            publishAttemptCount: Number(v.publishAttemptCount) || 1,
-            republishCount: Number(v.republishCount),
-          })),
-          failedTargets,
-        });
-        if (!ok) return;
-        if (failedTargets.length === 0) {
-          this.$message.info(
-            "未检测到失败平台，已打开发布弹窗，请手动勾选需要重发的平台。"
-          );
-        }
-        return;
+          publishAttemptCount: Number(v.publishAttemptCount) || 1,
+          republishCount: Number(v.republishCount),
+        })),
+        failedTargets,
+      });
+      if (!ok) return;
+      if (failedTargets.length === 0) {
+        this.$message.info(
+          "未检测到失败平台，已打开发布弹窗，请手动勾选需要重发的平台。"
+        );
       }
-      let filePath = details.map((v) => v && v.filePath).find(Boolean);
+    },
+    async republishVideo(details) {
+      const local = await ipcRenderer.invoke(
+        "publish:resolveRepublishVideo",
+        details.map((v) => v && v.filePath)
+      );
+      let filePath = local.filePath;
       const remoteFileUrl = details
         .map((v) => v && v.remoteFileUrl)
         .find(Boolean);
-      const localFileExists =
-        filePath && (await ipcRenderer.invoke("fs:existsSync", filePath));
-      if (!filePath || (!localFileExists && !remoteFileUrl)) {
-        if (!localFileExists && filePath) {
-          this.$message.info("本地视频文件已不存在，请重新选择视频文件。");
+      if (!filePath && !remoteFileUrl) {
+        if (local.missingPath) {
+          this.$message.info(`无法打开视频「${this.getFileName(local.missingPath)}」，请重新选择。`);
         } else {
           this.$message.info("历史记录缺少视频路径，请先重新选择视频文件。");
         }
@@ -800,7 +858,7 @@ export default {
           this.$message.warning("未选择视频文件，已取消重发。");
           return;
         }
-      } else if (!localFileExists && remoteFileUrl) {
+      } else if (!filePath) {
         // 本地文件已删除但有远程 URL，先下载到本地再重发
         try {
           await this.$confirm(
@@ -845,22 +903,9 @@ export default {
           }
         }
       } else {
-        let shouldChooseNewVideo = false;
-        try {
-          await this.$confirm("是否重新选择视频文件后再重发？", "重新发布", {
-            confirmButtonText: "重新选择视频",
-            cancelButtonText: "沿用原视频",
-            distinguishCancelAndClose: true,
-            type: "warning",
-          });
-          shouldChooseNewVideo = true;
-        } catch (action) {
-          if (action === "close") {
-            this.$message.info("已取消重发。");
-            return;
-          }
-        }
-        if (shouldChooseNewVideo) {
+        const choice = await this.confirmRepublishFile("视频", filePath);
+        if (choice === "close") return;
+        if (choice === "replace") {
           const selectedPath = await ipcRenderer.invoke("dialog:openVideoFile");
           if (!selectedPath) {
             this.$message.warning("未选择视频文件，已取消重发。");
@@ -960,7 +1005,7 @@ export default {
       copyRow.publishStatus = resolved.status;
       // 「发布中」超过 10 分钟未收敛的记录标记为待核对，不能无限挂着（#71）；
       // 只改展示层数据，底层记录仍可被「获取状态」重新确认
-      if (resolved.stalePublishing) {
+      if (resolved.stalePublishing && !copyRow.publishTaskActive) {
         copyRow.publishStatus = "abnormal";
         copyRow.lastPublishMessage =
           copyRow.lastPublishMessage ||
@@ -1020,8 +1065,9 @@ export default {
         donePayload.selectedFile || this.getFileName(donePayload.filePath);
       const pt = donePayload.pt;
       // 账号身份：partition 优先，回退 accountKey（再回退历史 phone 前缀）
-      const payloadPartition = canonicalAccountPartition(donePayload.partition, pt);
-      const payloadKey = recordAccountKeyOf(donePayload);
+      const byId = donePayload.recordId != null;
+      const payloadPartition = byId ? "" : canonicalAccountPartition(donePayload.partition, pt);
+      const payloadKey = byId ? "" : recordAccountKeyOf(donePayload);
       // 同一素材可能同时有新旧记录，先找精确分区，遍历完再回退旧账号键。
       let fallback = null;
       const dateKeys = Object.keys(this.dataList || {});
@@ -1030,6 +1076,15 @@ export default {
         for (const row of dayRows) {
           const details = row.showAlltype || [];
           for (const sub of details) {
+            // 只给本轮任务回写结果。同名文件、跨天重发和旧窗口的迟到回执不能写错记录。
+            if (byId) {
+              if (sub.id === donePayload.recordId &&
+                  dateKey === donePayload.recordDate &&
+                  sub.publishTaskId === donePayload.taskId) {
+                return { date: dateKey, row: sub };
+              }
+              continue;
+            }
             if (textType === "article") {
               if (
                 sub.textType === "article" &&
@@ -1071,8 +1126,8 @@ export default {
       )
         return;
       let target = this.findLocalPublishRecord(donePayload);
-      // 防重回执可以先于列表刷新返回：从已持久化历史补读，不能丢掉终态。
-      if (!target && donePayload.nativeScheduleAt) {
+      // 快速回执可能先于列表刷新返回。
+      if (!target && (donePayload.recordId != null || donePayload.nativeScheduleAt)) {
         const result = await dataRequest({ type: "get", fileName: "pushData" });
         this.initDataFiltered(result.data || {});
         target = this.findLocalPublishRecord(donePayload);
@@ -1094,18 +1149,17 @@ export default {
         return;
       }
       const row = this.fillPublishStats(target.row);
+      const saveResult = (item) => dataRequest({
+        type: "update",
+        fileName: "pushData",
+        expectedPublishTaskId: row.publishTaskId,
+        item: { id: row.id, date: target.date, ...item },
+      });
       if (donePayload.skipped && !donePayload.nativeSubmitAttempted) {
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishStatus: "skipped",
-            lastPublishMessage:
-              donePayload.message || "用户关闭窗口，已跳过发布",
-            lastPublishAt: Date.now(),
-          },
+        await saveResult({
+          publishStatus: "skipped",
+          lastPublishMessage: donePayload.message || "用户关闭窗口，已跳过发布",
+          lastPublishAt: Date.now(),
         });
         this.loadRecords();
         return;
@@ -1124,55 +1178,45 @@ export default {
       if (nativeScheduleAt) {
         const completion = resolvePublishCompletion({ ...donePayload, nativeScheduleAt });
         const verified = completion.nativeScheduled === true;
-        await dataRequest({
-          type: "update", fileName: "pushData",
-          item: {
-            id: row.id, date: target.date,
-            scheduledTask: false,
-            scheduleMode: "native",
-            nativeScheduleAt,
-            nativeScheduleVerified: verified,
-            publishStatus: completion.recordStatus,
-            publishFailCount: row.publishFailCount +
-              (["failed", "login_required"].includes(completion.recordStatus) ? 1 : 0),
-            publishAbnormalCount: this.normalizeCount(row.publishAbnormalCount) +
-              (completion.recordStatus === "abnormal" ? 1 : 0),
-            outcome: donePayload.outcome,
-            lastPublishMessage: donePayload.message || "请到平台核对排期结果",
-            lastPublishAt: Date.now(),
-            failScreenshot: verified ? "" : failScreenshot,
-          },
+        await saveResult({
+          scheduledTask: false,
+          scheduleMode: "native",
+          nativeScheduleAt,
+          nativeScheduleVerified: verified,
+          publishStatus: completion.recordStatus,
+          publishFailCount: row.publishFailCount +
+            (["failed", "login_required"].includes(completion.recordStatus) ? 1 : 0),
+          publishAbnormalCount: this.normalizeCount(row.publishAbnormalCount) +
+            (completion.recordStatus === "abnormal" ? 1 : 0),
+          outcome: donePayload.outcome,
+          lastPublishMessage: donePayload.message || "请到平台核对排期结果",
+          lastPublishAt: Date.now(),
+          failScreenshot: verified ? "" : failScreenshot,
         });
         if (!verified) this.$notify({ title: "排期需确认", message: completion.message, type: "warning", duration: 0 });
         this.loadRecords();
         return;
       }
       if (isDraftMode && success && (donePayload.draftVerified === false || donePayload.draftUnverified)) {
-        await dataRequest({ type: "update", fileName: "pushData", item: {
-          id: row.id, date: target.date, publishStatus: "draft_unverified", draftVerified: false,
+        await saveResult({
+          publishStatus: "draft_unverified", draftVerified: false,
           lastPublishMessage: donePayload.message || "请到平台核对草稿", lastPublishAt: Date.now(),
-        } });
+        });
         this.loadRecords();
         return;
       }
       if (abnormal) {
         const verifyingGzh = donePayload.pt === "公众号" && !!donePayload.gzhReceipt;
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishAbnormalCount:
-              this.normalizeCount(row.publishAbnormalCount) + 1,
-            publishStatus: "abnormal",
-            ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
-            ...(failScreenshot ? { failScreenshot } : {}),
-            lastPublishMessage:
-              donePayload.message ||
-              "发布异常：点击发布后 5 秒页面地址未变化，请到平台确认",
-            lastPublishAt: Date.now(),
-          },
+        await saveResult({
+          publishAbnormalCount:
+            this.normalizeCount(row.publishAbnormalCount) + 1,
+          publishStatus: "abnormal",
+          ...(verifyingGzh ? { gzhReceipt: donePayload.gzhReceipt } : {}),
+          ...(failScreenshot ? { failScreenshot } : {}),
+          lastPublishMessage:
+            donePayload.message ||
+            "发布异常：点击发布后 5 秒页面地址未变化，请到平台确认",
+          lastPublishAt: Date.now(),
         });
         this.$notify({
           title: verifyingGzh ? "正在核对公众号发表记录" : "发布异常",
@@ -1185,46 +1229,40 @@ export default {
         this.loadRecords();
         return;
       }
-      await dataRequest({
-        type: "update",
-        fileName: "pushData",
-        item: {
-          id: row.id,
-          date: target.date,
-          publishSuccessCount: success
-            ? row.publishSuccessCount + 1
-            : row.publishSuccessCount,
-          publishFailCount: success
-            ? row.publishFailCount
-            : row.publishFailCount + 1,
-          publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
-          ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
-          publishStatus: ["知乎", "公众号"].includes(donePayload.pt) && donePayload.loginRequired ? "login_required" : success
+      await saveResult({
+        publishSuccessCount: success
+          ? row.publishSuccessCount + 1
+          : row.publishSuccessCount,
+        publishFailCount: success
+          ? row.publishFailCount
+          : row.publishFailCount + 1,
+        publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
+        ...(typeof donePayload.draftVerified === "boolean" ? { draftVerified: donePayload.draftVerified } : {}),
+        publishStatus: donePayload.loginRequired ? "login_required" : success
+          ? isDraftMode
+            ? "draft"
+            : "success"
+          : "failed",
+        // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
+        failScreenshot: success ? "" : failScreenshot,
+        ...(donePayload.textType === 'article'
+          ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
+        ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
+          ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
+        ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
+          ? { gzhReceipt: donePayload.gzhReceipt } : {}),
+        ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
+        ...(donePayload.textType === "article" && donePayload.title
+          ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
+          : {}),
+        lastPublishMessage:
+          donePayload.message ||
+          (success
             ? isDraftMode
-              ? "draft"
-              : "success"
-            : "failed",
-          // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
-          failScreenshot: success ? "" : failScreenshot,
-          ...(donePayload.textType === 'article'
-            ? { reviewStatus: success ? donePayload.reviewStatus || null : null } : {}),
-          ...(success && donePayload.publishVerified && donePayload.publishWorkUrl
-            ? { publishVerified:true, publishWorkUrl:donePayload.publishWorkUrl } : {}),
-          ...(success && donePayload.pt === "公众号" && donePayload.gzhReceipt && !donePayload.publishVerified
-            ? { gzhReceipt: donePayload.gzhReceipt } : {}),
-          ...(row.textType === "local" ? { effectiveTitle: donePayload.effectiveTitle || "" } : {}),
-          ...(donePayload.textType === "article" && donePayload.title
-            ? { bt: donePayload.title, bookName: donePayload.title, textOtherName: donePayload.title }
-            : {}),
-          lastPublishMessage:
-            donePayload.message ||
-            (success
-              ? isDraftMode
-                ? "保存草稿成功"
-                : "发布成功"
-              : "发布失败"),
-          lastPublishAt: Date.now(),
-        },
+              ? "保存草稿成功"
+              : "发布成功"
+            : "发布失败"),
+        lastPublishAt: Date.now(),
       });
       if (!success && ["知乎", "公众号"].includes(donePayload.pt) && donePayload.textType === "article") {
         this.$notify({ title: donePayload.pt + (isDraftMode ? "草稿未保存" : "文章未发布"), message: donePayload.message, type: "warning", duration: 0 });
@@ -1342,13 +1380,13 @@ export default {
       try {
         const result = await openLoginWindow(item);
         if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
+          this.$message.error(result.message || "打开账号后台失败");
         } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
+          this.$message.info("已切换到账号后台");
         }
       } catch (e) {
         this.$message.error(
-          "打开登录窗口失败：" + (e && e.message ? e.message : e)
+          "打开账号后台失败：" + (e && e.message ? e.message : e)
         );
       }
     },
@@ -1376,14 +1414,18 @@ export default {
 };
 </script>
 
-<style lang="scss" scoped>
-@import "@/styles/variables.scss";
+<style>
+.republish-file-confirm .el-message-box__message {
+  overflow-wrap: anywhere;
+}
+</style>
 
+<style lang="scss" scoped>
 .toolbar {
   margin-bottom: 16px;
   padding: 16px 20px;
-  background: $cardBg;
-  border: 1px solid $borderColor;
+  background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 4px;
 }
 
@@ -1405,7 +1447,7 @@ export default {
 
 .toolbar-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-2);
   margin-right: 4px;
 }
 
@@ -1424,7 +1466,7 @@ export default {
 }
 
 .date-label {
-  color: #303133;
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -1467,7 +1509,7 @@ export default {
   align-items: center;
   gap: 10px;
   min-height: 30px;
-  color: var(--text-2, #737d8b);
+  color: var(--text-2);
   font-size: 13px;
   white-space: nowrap;
 
@@ -1484,11 +1526,11 @@ export default {
 
 .progress-count {
   font-size: 12px;
-  color: #666;
+  color: var(--text-2);
 }
 
 .progress-count.success {
-  color: #2e8b57;
+  color: var(--ok);
 }
 
 .progress-count.fail {
@@ -1503,7 +1545,7 @@ export default {
 }
 
 .progress-count.fail-clickable:hover {
-  color: #f56c6c;
+  color: var(--err);
 }
 
 .shot-body {
@@ -1516,19 +1558,19 @@ export default {
 .shot-path {
   margin-bottom: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-2);
   word-break: break-all;
 }
 
 .shot-img {
   max-width: 100%;
-  border: 1px solid $borderColor;
+  border: 1px solid var(--line);
   border-radius: 4px;
 }
 
 .shot-empty {
   padding: 40px 0;
-  color: #909399;
+  color: var(--text-2);
   font-size: 13px;
 }
 
@@ -1544,7 +1586,7 @@ export default {
 }
 
 .fail {
-  color: #c00;
+  color: var(--err);
   cursor: pointer;
 }
 </style>

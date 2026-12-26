@@ -92,17 +92,10 @@ function buildDraftPublishArgs({ code, video, article, marker, phone, spec, addr
   ];
 }
 
-// 用同一个账号做登录预检与草稿验证，不能借用同平台其他账号的登录态。
-function findLoggedInAccount(accounts, platformName, phone = "") {
-  return accounts.find((a) => a.pt === platformName && a.loggedIn === true &&
-    a.phone && (!phone || String(a.phone) === String(phone)));
-}
-
 module.exports = {
   DEFAULT_PLATFORMS,
   CASES,
   ALIASES,
   resolvePlatformCodes,
-  findLoggedInAccount,
   buildDraftPublishArgs,
 };

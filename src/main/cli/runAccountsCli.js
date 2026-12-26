@@ -5,7 +5,8 @@ import fs from "fs";
 import { app, session } from "electron";
 import ptConfig from "../config/ptConfig";
 import { evaluateLoginCookies } from "../../shared/loginState.js";
-import { buildAccountPartitionOf } from "../../shared/accountIdentity.js";
+import { loginPartitionOf } from "../../shared/accountIdentity.js";
+import { getXhsLoginVerdict } from "../services/accountLoginCheck.js";
 import { probeSphSession } from "../services/sphAuthProbe.js";
 import { applyAccountProxyForTask } from "../services/proxyConfig.js";
 import { getSphSessionId } from "../services/cliLogin/sphSessionUtil.js";
@@ -50,13 +51,12 @@ function readAccounts() {
 }
 
 /**
- * 单账号登录态探测：cookie 判定 + 视频号真实探测（含会话备份保守恢复）。
+ * 单账号登录态探测：小红书读取后台验证记录，视频号保留会话备份恢复和真实探测。
  * 除 cli accounts 外，登录态巡检（loginHealthCheck）的回退路径也复用本函数。
  */
 export async function probeLogin(account) {
-  // partition 优先取记录存量值；缺失时按新分组模型 accountKey（回退历史 phone 前缀）拼装
-  const partition =
-    account.partition || buildAccountPartitionOf(account, account.pt);
+  const partition = loginPartitionOf(account);
+  if (account.pt === "小红书") return getXhsLoginVerdict({ ...account, partition });
   const cfg = ptConfig[account.pt];
   const probeUrl = account.url || (cfg && (cfg.listIndex || cfg.upload || cfg.index));
   if (!probeUrl) {
@@ -147,11 +147,13 @@ export async function runAccountsCli(options) {
   for (const a of filtered) {
     const probe = await probeLogin(a);
     if (options.onlyLoggedIn && !probe.loggedIn) continue;
-    if (options.onlyLoggedOut && probe.loggedIn) continue;
+    if (options.onlyLoggedOut && (probe.loggedIn || probe.verificationPending)) continue;
     rows.push({
       phone: a.phone,
       pt: a.pt,
-      partition: a.partition || buildAccountPartitionOf(a, a.pt),
+      partition: loginPartitionOf(a),
+      ...(a.pt === "小红书" ? { useRealBrowser: Boolean(a.useRealBrowser) } : {}),
+      ...(probe.verificationPending ? { verificationPending: true } : {}),
       loggedIn: probe.loggedIn,
       reason: probe.reason,
       expireAt: probe.expireMs,
@@ -179,7 +181,7 @@ export async function runAccountsCli(options) {
   const lines = rows.map(r => [
     String(r.phone),
     r.pt,
-    r.loggedIn ? "已登录" : "未登录",
+    r.loggedIn ? "已登录" : r.verificationPending ? "待验证" : "未登录",
     formatExpire(r.expireAt),
     r.loggedIn ? "-" : r.reason || "-",
   ]);
@@ -192,7 +194,9 @@ export async function runAccountsCli(options) {
   console.log(widths.map(w => "-".repeat(w)).join("  "));
   lines.forEach(r => console.log(render(r)));
   const ok = rows.filter(r => r.loggedIn).length;
-  console.log(`\n共 ${rows.length} 个账号，已登录 ${ok}，未登录 ${rows.length - ok}`);
+  const pending = rows.filter(r => r.verificationPending).length;
+  console.log(`\n共 ${rows.length} 个账号，已登录 ${ok}，未登录 ${rows.length - ok - pending}` +
+    (pending ? `，待验证 ${pending}` : ""));
   return 0;
 }
 

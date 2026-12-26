@@ -110,6 +110,8 @@ async function main() {
         textType: "local",
         pt: "哔哩哔哩",
         title: "视频A",
+        phone: "A-B",
+        partition: "persist:B哔哩哔哩",
         selectedFile: "a.mp4",
         publishStatus: "publishing",
         publishSuccessCount: 0,
@@ -136,6 +138,9 @@ async function main() {
   assert.equal(invokeCalls.length, 1, "只调一次 match-works");
   assert.equal(invokeCalls[0].args.tasks.length, 1, "已成功及原生排期记录不参与普通标题核对");
   assert.equal(invokeCalls[0].args.tasks[0].title, "视频A");
+  assert.equal(invokeCalls[0].args.tasks[0].partition, "persist:B哔哩哔哩");
+  assert.equal(invokeCalls[0].args.tasks[0].accountKey, undefined, "不能将 phone 前缀当成显式账号键");
+  assert.equal(invokeCalls[0].args.tasks[0].legacyPhone, "A-B");
   assert.equal(updates.length, 1, "命中记录回写一次");
   assert.equal(updates[0].publishStatus, "success", "命中必须回写 publishStatus");
   assert.equal(updates[0].publishSuccessCount, 1, "成功数递增");
@@ -253,6 +258,21 @@ async function main() {
   assert.equal(fresh.publishStatus, "publishing", "未超时保持发布中");
   const noTime = state.fillPublishStats({ publishStatus: "publishing" });
   assert.equal(noTime.publishStatus, "publishing", "无时间戳的历史记录不收敛");
+
+  const waiting = state.fillPublishStats({
+    publishStatus: "publishing", publishTaskActive: true,
+    lastPublishAt: Date.now() - 20 * 60 * 1000,
+  });
+  assert.equal(waiting.publishStatus, "publishing", "排队或执行中的任务不能按提交时间误报异常");
+  const row = { textType: "local", pt: "头条", selectedFile: "same.mp4", textOtherName: "标题" };
+  const date = "2026-12-18";
+  state.dataList = { [date]: [{ showAlltype: [
+    { ...row, id: "one", publishTaskId: 1 },
+    { ...row, id: "two", publishTaskId: 3 },
+  ] }] };
+  const payload = { ...row, recordDate: date, recordId: "two", taskId: 3 };
+  assert.equal(state.findLocalPublishRecord(payload).row.id, "two");
+  assert.equal(state.findLocalPublishRecord({ ...payload, taskId: 2 }), null, "忽略上次重发回执");
 
   console.log("test-get-status-sets-publish-status passed (命中回写/草稿/未命中/超时收敛)");
 }

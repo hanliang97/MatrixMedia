@@ -27,7 +27,7 @@ const request = {
   publishAt: "2090-01-02 13:45:00", preferNativeSchedule: true,
 };
 
-function harness(autoReply, addRecord) {
+function harness(autoReply, checkPublishLogin = async () => null, addRecord) {
   const tasks = [], records = [], updates = [], timers = new Map();
   let downloads = 0, cleanups = 0, timerSeq = 0;
   const context = {
@@ -35,14 +35,16 @@ function harness(autoReply, addRecord) {
     fs, path, resolveVideoSchedule, resolvePublishCompletion, normalizeCreativeStatement,
     normalizeVideoMetadata, findExistingScheduled,
     emitActivityEvent: () => {},
-    ptConfig: Object.fromEntries(["抖音", "视频号", "快手"].map(pt => [pt, { upload: "about:blank", listIndex: "about:blank" }])),
+    checkPublishLogin,
+    ptConfig: Object.fromEntries(["抖音", "视频号", "快手", "小红书"].map(pt => [pt, { upload: "about:blank", listIndex: "about:blank" }])),
     console: { log() {}, warn() {}, error() {} },
     CLI_PUBLISH_TIMEOUT_MS: 2100000,
     isRemotePublishFile: file => /^https?:/.test(file),
     guessFileNameFromUrl: () => "video.mp4",
     resolvePublishFile: async () => { downloads++; return { localPath: "/fixture/video.mp4", cleanup: () => cleanups++ }; },
     resolveTaskPartition: v => v.partition,
-    resolveAccountPublishMode: v => ({ publishMode: v.requestDraftMode ? "draft" : "publish", publishToDraft: v.requestDraftMode }),
+    resolveAccountPublishMode: v => ({ publishMode: v.requestDraftMode ? "draft" : "publish",
+      publishToDraft: v.requestDraftMode, useRealBrowser: v.pt === "小红书" }),
     createScheduledRecord: (item, at) => ({ ...item, scheduledTask: true, publishStatus: "scheduled", scheduledPublishAt: new Date(at).getTime(), scheduledPublishAtText: at }),
     changeData: ({ type, item }) => {
       if (type === "get") return { success: true, data: { today: records } };
@@ -53,7 +55,13 @@ function harness(autoReply, addRecord) {
     },
     runPuppeteerTask: (data, transport) => {
       tasks.push({ data, transport });
+      if (autoReply) transport.onStart();
       if (autoReply) queueMicrotask(() => transport.reply("puppeteerFile-done", { taskId: data.taskId, ...autoReply }));
+    },
+    cancelPuppeteerTaskById: taskId => {
+      const task = tasks.find(t => t.data.taskId === taskId);
+      task.cancelled = true;
+      task.transport.reply("puppeteerFile-done", { taskId, status: false, interrupted: true });
     },
     setTimeout: (fn, ms) => {
       if (ms === 4000) { queueMicrotask(fn); return 0; }
@@ -66,6 +74,30 @@ function harness(autoReply, addRecord) {
 }
 
 (async () => {
+  {
+    const checks = [];
+    const h = harness({ status: true }, async account => {
+      if (account.pt === "小红书") checks.push(account.useRealBrowser);
+      return null;
+    });
+    const xhs = { ...request, platform: "小红书", partition: "persist:unit小红书", preferNativeSchedule: false };
+    const result = await h.api.runMultiPlatformPublish([xhs, { ...request, preferNativeSchedule: false }]);
+    assert.equal(result.exitCode, 0);
+    assert.equal(h.records.find(row => row.pt === "小红书").useRealBrowser, true);
+    await h.api.runSingleFilePublish({ ...xhs, publishAt: null });
+    assert.equal(h.tasks[0].data.useRealBrowser, true);
+    assert.deepEqual(checks, [true, true, true], "批量预检、定时任务与立即发布使用同一账号的 Chrome 配置");
+  }
+  {
+    const h = harness(null, async account => account.pt === "快手" ? { loginRequired: true, message: "需登录" } : null);
+    const r = await h.api.runMultiPlatformPublish([{ ...request }, { ...request, platform: "快手" }]);
+    assert.equal(r.exitCode, 5);
+    assert.equal(r.failed, 2);
+    assert.equal(h.tasks.length + h.records.length, 0, "只要一个账号未通过，整批不得入队或创建定时任务");
+    const scheduled = await h.api.runSingleFilePublish({ ...request, platform: "快手" });
+    assert.equal(scheduled.exitCode, 5);
+    assert.equal(h.records.length, 0);
+  }
   {
     const publishWorkUrl = "https://www.douyin.com/video/7612345678901234018";
     const h = harness({ status: true, publishVerified: true, publishWorkUrl });
@@ -131,8 +163,11 @@ function harness(autoReply, addRecord) {
     const pending = h.api.runSingleFilePublish({ ...request });
     for (let i = 0; i < 8 && !h.tasks.length; i++) await Promise.resolve();
     assert.equal(h.tasks.length, 1);
+    assert.equal(h.timers.size, 0, "上一个视频仍在执行时不应开始计算超时");
+    h.tasks[0].transport.onStart();
     [...h.timers.values()][0]();
     const r = await pending;
+    assert.equal(h.tasks[0].cancelled, true);
     assert.equal(r.exitCode, 4, "超时结果不明，应人工核对而非普通失败重试");
     const count = h.updates.length;
     h.tasks[0].transport.reply("puppeteerFile-done", { status: true, nativeScheduleVerified: true });
@@ -186,9 +221,9 @@ function harness(autoReply, addRecord) {
   }
   {
     // 立即重发原位合并后，同素材的定时任务可能在列表末尾。
-    const h = harness({ status: true, publishVerified: true }, (records, item) => {
+    const h = harness({ status: true, publishVerified: true }, undefined, (records, item) => {
       records.push({ ...item, id: "now" }, {
-        ...item, id: "later", scheduledTask: true, publishStatus: "scheduled", address: "天河公园",
+        ...item, id: "later", publishTaskId: "later-task", scheduledTask: true, publishStatus: "scheduled", address: "天河公园",
       });
       return { success: true, data: records };
     });

@@ -12,17 +12,19 @@ const RESULT_LABELS = {
   PASS_VERIFIED: "✅ 确认成功（App 已校验草稿保存提示）",
   PASS_HUMAN: "✅ 成功（App 无校验字段，人工已确认后台有草稿）",
   LEGACY_SUCCESS: "⚠️ App 回报成功但未含草稿校验逻辑，需人工核对",
+  UNEXPECTED_PUBLISH: "❌ 草稿请求收到公开发布回执，请立即核对平台作品",
   NEEDS_ATTENTION: "⚠️ App 标记待人工核对（未确认是否保存成功）",
   FAIL: "❌ 失败（App 已上报失败）",
   TIMEOUT: "❌ 超时",
   ERROR: "❌ 执行异常",
-  SKIPPED_NO_LOGIN: "⏭️ 跳过（该平台无已登录账号）",
+  SKIPPED_NO_LOGIN: "⏭️ 跳过（未找到已确认登录的目标账号）",
   SKIPPED_DRYRUN: "⏭️ dry-run（仅打印命令）",
   SKIPPED_USER_CLOSE: "⏭️ 跳过（发布窗口被关闭）",
 };
 
 /** 需要人工跟进的结果集合 */
 const ATTENTION_RESULTS = new Set([
+  "UNEXPECTED_PUBLISH",
   "LEGACY_SUCCESS",
   "NEEDS_ATTENTION",
   "FAIL",
@@ -45,13 +47,14 @@ function consoleTable(results) {
   }
 }
 
-function markdownReport({ runId, appBin, appVersion, video, article, results }) {
+function markdownReport({ runId, appBin, appVersion, video, ttVideo, article, results }) {
   const lines = [];
   lines.push(`# 草稿模式 e2e 报告 ${runId}`);
   lines.push("");
   lines.push(`- App: \`${appBin}\``);
   lines.push(`- App 版本: \`${appVersion || "未知"}\``);
   lines.push(article ? `- 测试文档: \`${article}\`` : `- 测试视频: \`${video}\``);
+  if (ttVideo) lines.push(`- 头条横屏测试视频: \`${ttVideo}\``);
   lines.push(`- 时间: ${new Date().toLocaleString()}`);
   lines.push("");
   lines.push(

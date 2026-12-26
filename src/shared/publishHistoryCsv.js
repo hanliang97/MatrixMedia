@@ -2,8 +2,9 @@
 
 import { publishStatusText } from "./publishStatusText.js";
 import { workLinkStatus, workUrlOf, reviewLabel } from "./publishedWorkLink.js";
+import { recordGroupOf, recordAccountNameOf } from "./accountIdentity.js";
 
-const HEADERS = ["日期", "标题", "平台", "发布分组", "发布状态", "发布状态说明", "尝试次数",
+const HEADERS = ["日期", "标题", "平台", "发布分组", "账号名", "发布状态", "发布状态说明", "尝试次数",
   "重发次数", "成功次数", "失败次数", "异常次数", "最后消息", "最后更新时间", "作品链接", "审核状态"];
 const STATUS_TEXT = {
   success: "成功", failed: "失败", fail: "失败", abnormal: "发布异常",
@@ -13,7 +14,7 @@ const STATUS_TEXT = {
   native_scheduled: "平台已排期",
 };
 
-function csvCell(value) {
+export function csvCell(value) {
   let text = value == null ? "" : String(value);
   // 标题等用户输入不能被 Excel 当成公式执行，引用符不能防止公式注入。
   if (/^\s*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
@@ -38,8 +39,10 @@ export function buildPublishHistoryCsv(dataList = {}) {
   for (const [date, rows] of Object.entries(dataList)) {
     for (const row of rows || []) {
       for (const item of row.showAlltype || [row]) {
+        // 分组列取 recordGroupOf：phone 是「分组名-账号名」，同组两个账号会被拆成两组（#152）
         const values = [date, item.bt || item.title || item.textOtherName || "",
-          item.pt, item.phone, STATUS_TEXT[item.publishStatus] || item.publishStatus || "未知",
+          item.pt, recordGroupOf(item), recordAccountNameOf(item),
+          STATUS_TEXT[item.publishStatus] || item.publishStatus || "未知",
           publishStatusText(item.publishStatus, item.reviewStatus, item.pt, workLinkStatus(item)),
           count(item.publishAttemptCount), count(item.republishCount),
           count(item.publishSuccessCount), count(item.publishFailCount),

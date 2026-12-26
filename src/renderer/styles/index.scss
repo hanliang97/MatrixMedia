@@ -69,7 +69,12 @@ a:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: $pageBg;
+  background-color: var(--bg);
+}
+
+html[data-theme="dark"] .sidebar-container .box-left,
+html[data-theme="dark"] .app-main-viewport {
+  color-scheme: dark;
 }
 
 .app-main-viewport {
@@ -80,6 +85,7 @@ a:hover {
 }
 
 .page-shell {
+  color: var(--text);
   padding: 20px 24px 32px;
   box-sizing: border-box;
 }
@@ -96,24 +102,26 @@ a:hover {
   margin: 0 0 8px;
   font-size: 22px;
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
 }
 
 .page-desc {
   margin: 0;
   font-size: 14px;
-  color: #606266;
+  color: var(--text-2);
   line-height: 1.6;
 }
 
 .section-card {
+  background-color: var(--card);
+  color: var(--text);
   margin-bottom: 16px;
-  border: 1px solid $borderColor;
+  border: 1px solid var(--line);
 
   .el-card__header {
     padding: 14px 20px;
-    background-color: #fafafa;
-    border-bottom: 1px solid $borderColor;
+    background-color: var(--bg-soft);
+    border-bottom: 1px solid var(--line);
   }
 
   .el-card__body {
@@ -127,13 +135,13 @@ a:hover {
   justify-content: space-between;
   font-size: 16px;
   font-weight: 600;
-  color: #303133;
+  color: var(--text);
 }
 
 .card-sub {
   font-size: 13px;
   font-weight: 400;
-  color: #909399;
+  color: var(--text-2);
 }
 
 .flex,

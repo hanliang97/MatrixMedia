@@ -34,7 +34,7 @@
 > 评论相关（`list_comments` / `reply_comment`）需要对应平台的账号已在 GUI 中登录；
 > `reply_comment` 默认 dry-run，传 `confirm=true` 才真正发送。
 
-详见 [docs/mcp.md](https://github.com/hanliang97/MatrixMedia/blob/main/docs/mcp.md)。
+三个统计工具都需要 `platform`。优先使用台账明细中的 `account_id`，也可以传 `account_key` 或唯一的 `phone`。详见 [统计工具说明](../docs/mcp.md#数据统计工具stats-tools)。
 
 ## 长任务
 

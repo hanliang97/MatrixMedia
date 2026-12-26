@@ -37,12 +37,9 @@ if (patched === src) {
   console.error("无法替换 electron 依赖，测试中止");
   process.exit(1);
 }
-const patchedFile = path.join(tmpRoot, "store.patched.js");
-fs.writeFileSync(patchedFile, patched);
-
 const outfile = path.join(tmpRoot, "store.cjs");
 buildSync({
-  entryPoints: [patchedFile],
+  stdin: { contents: patched, resolveDir: path.dirname(srcFile), sourcefile: srcFile },
   bundle: true,
   platform: "node",
   format: "cjs",

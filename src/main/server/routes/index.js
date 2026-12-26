@@ -53,9 +53,7 @@ router.get("/creative-statements", async function (req, res) {
 });
 
 router.post("/changeData", function (req, res) {
-  // 信任条件见 requestGuard：命中 Origin 白名单，或携带本次启动的
-  // 随机令牌（打包后 file:// 页面不发送 Origin，必须靠令牌通过）。
-  // 无 Origin 也无令牌的本地脚本 / 外部网站请求一律 403。
+  // 包括开发环境在内，业务请求均须持有本次启动的令牌。
   if (!isTrustedLocalRequest(req)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
@@ -127,6 +125,7 @@ router.post("/publish", async function (req, res) {
 /* ---------------- 数据统计（采集层） ---------------- */
 
 const { PLATFORM_ALIASES } = require("../../../shared/publishPlatforms.js");
+const { buildAccountPartition } = require("../../../shared/accountPartition.js");
 
 const STATS_PLATFORMS = new Set([
   "抖音",
@@ -144,15 +143,33 @@ function resolveStatsParams(req) {
   const rawPt = String(src.pt || src.platform || "").trim();
   // 支持短码（dy/sph/blbl/bjh/tt/ks/xhs）与中文名
   const pt = PLATFORM_ALIASES[rawPt] || PLATFORM_ALIASES[rawPt.toLowerCase()] || rawPt;
-  return { phone, pt, title: src.title ? String(src.title) : "" };
+  return {
+    phone,
+    pt,
+    accountKey: Object.hasOwn(src, "accountKey") ? String(src.accountKey ?? "").trim() : undefined,
+    title: src.title ? String(src.title) : "",
+    workId: src.workId ? String(src.workId).trim() : "",
+  };
+}
+
+async function registerStatsIdentity(store, phone, pt, accountKey) {
+  const { activeStatsAccounts, matchStatsAccounts } = await import(
+    "../../services/accountLookup.js"
+  );
+  const matches = matchStatsAccounts(activeStatsAccounts(store), { phone, platform: pt, accountKey });
+  if (!matches.length) throw new Error("账号不在启用清单中");
+  if (matches.length > 1) throw new Error("匹配到多个账号，请使用 accountKey 指定唯一账号");
+  const { accountId, accountKey: key } = matches[0];
+  if (store.ledgerConflictIds().has(accountId)) throw new Error("账号历史归属待确认");
+  return { accountId, partition: buildAccountPartition(key, pt) };
 }
 
 /** GET /stats?phone=<分组>&pt=<平台> —— 读本地快照中的账号粉丝数据 */
-router.get("/stats", function (req, res) {
+router.get("/stats", async function (req, res) {
   if (!isTrustedLocalRequest(req)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
-  const { phone, pt } = resolveStatsParams(req);
+  const { phone, pt, accountKey } = resolveStatsParams(req);
   if (!phone || !STATS_PLATFORMS.has(pt)) {
     return res.status(400).json({
       success: false,
@@ -161,16 +178,19 @@ router.get("/stats", function (req, res) {
   }
   try {
     const store = require("../../services/dataStats/store.js");
-    const acc = store.readAccount(phone, pt);
+    const identity = await registerStatsIdentity(store, phone, pt, accountKey);
+    const acc = store.readAccountById(identity.accountId);
     const dates = Object.keys(acc.daily || {}).sort();
     const latestDate = dates.length ? dates[dates.length - 1] : null;
+    const latest = latestDate ? acc.daily[latestDate] : null;
     res.json({
       success: Boolean(latestDate),
       group: phone,
       platform: pt,
+      accountId: identity.accountId,
       latestDate,
-      latest: latestDate ? acc.daily[latestDate] : null,
-      lastCollectAt: acc.meta.lastCollectAt || null,
+      latest,
+      ...store.collectionReport(acc.meta, latest),
       workCount: (acc.works || []).length,
       ...(latestDate ? {} : { hint: "本地暂无数据，请先调用 POST /stats/sync 采集" }),
     });
@@ -184,7 +204,7 @@ router.post("/stats/sync", async function (req, res) {
   if (!isTrustedLocalRequest(req)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
-  const { phone, pt } = resolveStatsParams(req);
+  const { phone, pt, accountKey } = resolveStatsParams(req);
   if (!phone || !STATS_PLATFORMS.has(pt)) {
     return res.status(400).json({
       success: false,
@@ -192,38 +212,33 @@ router.post("/stats/sync", async function (req, res) {
     });
   }
   const startedAt = Date.now();
+  let identity;
   try {
     const { collectAccount } = require("../../services/dataStats/collector.js");
     const store = require("../../services/dataStats/store.js");
-    // 与登录窗口同一套 partition 规则：优先按账号记录的 accountKey（新分组模型），
-    // 未命中记录时回退历史「phone "-" 前缀」规则，否则带 "-" 的账号读不到登录态
-    const { resolveTaskPartition } = await import(
-      "../../services/accountLookup.js"
-    );
+    identity = await registerStatsIdentity(store, phone, pt, accountKey);
     const data = await collectAccount({
-      partition: resolveTaskPartition({ phone, pt }),
+      partition: identity.partition,
       platform: pt,
     });
-    store.mergeDaily(phone, pt, data.overview, data.fansHistory);
-    store.mergeWorks(phone, pt, data.works);
-    store.writeMeta(phone, pt, {
-      lastCollectAt: Date.now(),
-      lastError: "",
-      workCount: data.works.length,
-    });
-    store.appendCollectLog({
+    const meta = store.saveCollection(identity.accountId, data);
+    store.tryAppendCollectLog({
       startedAt,
       finishedAt: Date.now(),
       cancelled: false,
       results: [
-        { group: phone, platform: pt, success: true, workCount: data.works.length },
+        { group: phone, platform: pt, accountId: identity.accountId, success: true, workCount: data.works.length },
       ],
     });
     res.json({
       success: true,
       group: phone,
       platform: pt,
+      accountId: identity.accountId,
       overview: data.overview,
+      metricMeta: meta.metricMeta,
+      collection: meta.collection,
+      lastSuccessAt: meta.lastSuccessAt,
       workCount: data.works.length,
       fansHistoryPoints: data.fansHistory.length,
     });
@@ -231,8 +246,8 @@ router.post("/stats/sync", async function (req, res) {
     const message = String((error && error.message) || error);
     try {
       const store = require("../../services/dataStats/store.js");
-      store.writeMeta(phone, pt, { lastCollectAt: Date.now(), lastError: message });
-      store.appendCollectLog({
+      if (identity) store.recordCollectionFailure(identity.accountId, error);
+      store.tryAppendCollectLog({
         startedAt,
         finishedAt: Date.now(),
         cancelled: false,
@@ -243,33 +258,42 @@ router.post("/stats/sync", async function (req, res) {
   }
 });
 
-/** GET /stats/work?phone=<分组>&pt=<平台>&title=<标题> —— 按标题查视频发布数据 */
-router.get("/stats/work", function (req, res) {
+/** GET /stats/work?phone=<分组>&pt=<平台>&title=<标题> —— 按标题查视频发布数据
+ *  GET /stats/work?phone=<分组>&pt=<平台>&workId=<作品ID> —— 按作品 ID 精确查（#195，同名视频用） */
+router.get("/stats/work", async function (req, res) {
   if (!isTrustedLocalRequest(req)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
-  const { phone, pt, title } = resolveStatsParams(req);
-  if (!phone || !STATS_PLATFORMS.has(pt) || !title) {
+  const { phone, pt, accountKey, title, workId } = resolveStatsParams(req);
+  // title 与 workId 二选一：两个都给或都不给都是参数错误
+  const hasTitle = Boolean(title);
+  const hasWorkId = Boolean(workId);
+  if (!phone || !STATS_PLATFORMS.has(pt) || hasTitle === hasWorkId) {
     return res.status(400).json({
       success: false,
-      message: "参数错误：需要 phone、pt 与 title",
+      message: "参数错误：需要 phone、pt 与 title 或 workId（二选一，不能同时给）",
     });
   }
   try {
     const store = require("../../services/dataStats/store.js");
-    const { findWorkByTitle } = require("../../../shared/workStatsMatch.js");
-    const { works } = store.readAccount(phone, pt);
-    const hit = findWorkByTitle(works, title);
+    const { findWorkByTitle, findWorkById } = require("../../../shared/workStatsMatch.js");
+    const identity = await registerStatsIdentity(store, phone, pt, accountKey);
+    const { works } = store.readAccountById(identity.accountId);
+    // 指定 workId 时只按 ID 查，不回退到标题
+    const hit = workId ? findWorkById(works, workId) : findWorkByTitle(works, title);
     if (!hit) {
       return res.json({
         success: false,
-        message: `未找到该标题的视频（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
+        message: workId
+          ? `未找到该 ID 的视频，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`
+          : `未找到该标题的视频（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
       });
     }
     res.json({
       success: true,
       group: phone,
       platform: pt,
+      accountId: identity.accountId,
       work: {
         workId: hit.workId,
         title: hit.title,

@@ -12,6 +12,26 @@
       "description": "六平台作品链接提取、历史补齐、自动重查与账号隔离"
     },
     {
+      "name": "ledger-snapshot",
+      "file": "scripts/test-ledger-snapshot.js",
+      "description": "采集写入故障、进程中断恢复、粉丝缺值及作品链接去重"
+    },
+    {
+      "name": "ledger-sync",
+      "file": "scripts/test-ledger-sync.js",
+      "description": "七平台采集脚本、账号队列、分页完整性和失败保留"
+    },
+    {
+      "name": "ledger-mvp",
+      "file": "scripts/test-ledger-mvp.js",
+      "description": "逐账号台账的 IPC、指标口径、明细与 CSV"
+    },
+    {
+      "name": "ledger-http",
+      "file": "scripts/test-ledger-http.js",
+      "description": "内置 HTTP 身份校验、账号目录兼容和定时发布参数"
+    },
+    {
       "name": "route-module-key",
       "file": "scripts/test-route-module-key.js",
       "description": "侧栏路由模块识别：兼容根路径前缀与旧元数据"
@@ -99,6 +119,11 @@
       "file": "scripts/test-blbl-cover.js"
     },
     {
+      "name": "blbl-upload",
+      "file": "scripts/test-blbl-upload.js",
+      "description": "B 站上传入口、选文件无响应、编辑器就绪与关窗回归"
+    },
+    {
       "name": "change-data-path",
       "file": "scripts/test-change-data-path.js",
       "description": "业务数据读写（POST /changeData → server/utils.changeData）入参校验回归测试"
@@ -122,6 +147,21 @@
       "name": "data-stats-overview",
       "file": "scripts/test-data-stats-overview.js",
       "description": "总览聚合：#111 同步失败账号按最近快照补位不掉粉、口径与平台分布一致、空账号兜底"
+    },
+    {
+      "name": "account-ledger",
+      "file": "scripts/test-account-ledger.js",
+      "description": "统计账号身份隔离、跨分组复用和显示名稳定性"
+    },
+    {
+      "name": "stats-migration-recovery",
+      "file": "scripts/test-stats-migration-recovery.js",
+      "description": "主进程清单校验、迁移硬退出和跨进程重启恢复"
+    },
+    {
+      "name": "account-ledger-phase11",
+      "file": "scripts/test-account-ledger-phase11.js",
+      "description": "Phase 1.1 账号身份、迁移安全、IPC 歧义和并发注册回归"
     },
     {
       "name": "dev-download-server",
@@ -260,9 +300,28 @@
       "description": "本地视频预览路径编码、系统缩略图与缺图回退"
     },
     {
+      "name": "video-republish-path",
+      "file": "scripts/test-video-republish-path.js",
+      "description": "选择视频后固定绝对路径，重发时检查同组各条历史记录"
+    },
+    {
       "name": "login-health-check",
       "file": "scripts/test-login-health-check.js",
       "description": "登录态体检与失效告警状态机：转变只通知一次、恢复不通知、连续 2 轮判失效、发布中跳过、持久化读写"
+    },
+    {
+      "name": "account-login-check",
+      "file": "scripts/test-account-login-check.js"
+    },
+    {
+      "name": "xhs-accounts",
+      "file": "scripts/test-xhs-accounts.js",
+      "description": "小红书账号查询与桌面端共用分浏览器验证记录，待验证与失效分开"
+    },
+    {
+      "name": "creator-login-probe",
+      "file": "scripts/test-creator-login-probe.js",
+      "description": "创作后台登录验证、超时清理与分组验证回归"
     },
     {
       "name": "login-state",
@@ -426,6 +485,11 @@
     {
       "name": "stale-publish-reconcile",
       "file": "scripts/test-stale-publish-reconcile.js"
+    },
+    {
+      "name": "stats-work-title",
+      "file": "scripts/test-stats-work-title.js",
+      "description": "作品统计按标题查询：归一化后的匹配优先级、空查询与 Unicode 前缀边界"
     },
     {
       "name": "stats-trend",

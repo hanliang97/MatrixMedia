@@ -173,7 +173,7 @@
               @click="form.coverPath = ''"
               >清除</el-button
             >
-            <span v-if="form.coverPath" class="cover-name" :title="form.coverPath">{{
+            <span v-if="form.coverPath" class="cover-name" :title="coverFileName">{{
               coverFileName
             }}</span>
           </div>
@@ -198,7 +198,7 @@
             <span
               v-if="form.horizontalCoverPath"
               class="cover-name"
-              :title="form.horizontalCoverPath"
+              :title="horizontalCoverFileName"
               >{{ horizontalCoverFileName }}</span
             >
           </div>
@@ -222,7 +222,7 @@
             <span
               v-if="form.horizontalCoverPath"
               class="cover-name"
-              :title="form.horizontalCoverPath"
+              :title="horizontalCoverFileName"
               >{{ horizontalCoverFileName }}</span
             >
           </div>
@@ -355,6 +355,7 @@
               size="mini"
               type="text"
               style="margin-left: 5px"
+              :loading="data.checking"
               @click.stop="verifyLogin(data)"
               >验证登录</el-button
             >
@@ -369,18 +370,15 @@
               >
                 代理 {{ data.proxyDisplay }}
               </span>
-              <span
-                class="platform-leaf-login"
-                :style="{ color: data.loggedIn ? 'green' : 'red' }"
-              >
-                <span
-                  v-if="data.loggedIn"
-                  class="login-ok"
-                  @click="reLogin(data)"
-                  >登录√</span
-                >
-                <span v-else @click="reLogin(data)">❌重新登录</span>
-              </span>
+              <LoginCheckStatus
+                compact
+                :partition="buildAccountPartitionOf(data, data.pt)"
+                :platform="data.pt"
+                :real-chrome="data.useRealBrowser"
+                @verify="verifyAccountLogin(data)"
+                @backend="openAccountBackend(data)"
+                @login="reLogin(data)"
+              />
             </div>
             <div
               v-if="
@@ -780,16 +778,15 @@
 
 <script>
 import { ipcRenderer, nativeImage } from "electron";
+import { resolve as resolvePath } from "path";
 import { getLocalVideoUrl, getVideoThumbnail } from "@/utils/localVideoPreview";
 import moment from "moment";
 import dataRequest from "@/utils/dataRequest";
+import { submitPublishTask } from "@/utils/submitPublishTask";
 import ptConfig from "@/utils/configUrl";
-import openLoginWindow from "@/utils/openLoginWindow";
-import {
-  setAccountLoginFlag,
-  clearAccountLoginFlag,
-  isAccountLoginFlagSet,
-} from "@/utils/accountLoginFlag";
+import { openAccountBackend } from "@/utils/openLoginWindow";
+import LoginCheckStatus from "@/components/LoginCheckStatus.vue";
+import { verifyGroupLogin, verifyAccountLogin, confirmPublishLogin } from "@/utils/verifyAccountLogin";
 import {
   CREATIVE_STATEMENT_DEFAULT,
   CREATIVE_STATEMENT_OPTIONS,
@@ -811,7 +808,6 @@ import {
 import { resolveEffectivePublishMode } from "../../shared/accountPublishSettings.js";
 import {
   accountDisplayLabel,
-  accountLoginFlagNameOf,
   buildAccountPartitionOf,
   recordAccountKeyOf,
   recordAccountNameOf,
@@ -873,7 +869,7 @@ function sleep(ms) {
 
 export default {
   name: "LocalVideoPublish",
-  components: { AiGenerateButton },
+  components: { AiGenerateButton, LoginCheckStatus },
   data() {
     return {
       ptConfig,
@@ -929,7 +925,6 @@ export default {
       showLoginDialog: false,
       loginData: {},
       treeData: [],
-      taskHandlers: new Map(),
       defaultProps: {
         children: "children",
         label: "title",
@@ -1006,23 +1001,9 @@ export default {
         : "确认发布账号";
     },
   },
-  mounted() {
-    this._onGetCookieDone = (event, data) => {
-      const { taskId } = data;
-      const handler = this.taskHandlers.get(taskId);
-      if (handler) {
-        handler(data);
-        this.taskHandlers.delete(taskId);
-      }
-    };
-    ipcRenderer.on("getCookie-done", this._onGetCookieDone);
-  },
-  beforeDestroy() {
-    if (this._onGetCookieDone) {
-      ipcRenderer.removeListener("getCookie-done", this._onGetCookieDone);
-    }
-  },
   methods: {
+    openAccountBackend,
+    buildAccountPartitionOf,
     accountDisplayLabel,
     platformSupportsCreativeStatement,
     /** AI 生成素材：名称（默认文件名）+ 已填的标题 / 简介 / 标签 */
@@ -1138,11 +1119,11 @@ export default {
     },
     async chooseCoverImage() {
       const picked = await ipcRenderer.invoke("dialog:openImageFile");
-      if (picked) this.form.coverPath = picked;
+      if (picked) this.form.coverPath = resolvePath(picked);
     },
     async chooseHorizontalCoverImage() {
       const picked = await ipcRenderer.invoke("dialog:openImageFile");
-      if (picked) this.form.horizontalCoverPath = picked;
+      if (picked) this.form.horizontalCoverPath = resolvePath(picked);
     },
     /**
      * 封面文件发布前校验（GUI 直发不经 runSingleFilePublish 的 resolveCoverPath，
@@ -1157,24 +1138,25 @@ export default {
       try {
         stat = require("fs").statSync(p);
       } catch (_) {
-        return `封面文件不存在: ${p}`;
+        return `无法打开封面「${fileBaseName(p)}」，请重新选择。`;
       }
-      if (!stat.isFile()) return `封面路径不是文件: ${p}`;
+      if (!stat.isFile()) return "请选择有效的封面文件。";
       const needSph = (platformNames || []).some((pt) =>
         String(pt || "").includes("视频号")
       );
       if (needSph && !/\.(jpe?g|png)$/i.test(p)) {
-        return `视频号封面仅支持 jpg/png 格式: ${p}`;
+        return `视频号封面仅支持 JPG 或 PNG，请更换「${fileBaseName(p)}」。`;
       }
       return "";
     },
     async setLocalVideo(filePath) {
       const request = ++this.thumbnailRequest;
-      this.localFilePath = filePath || "";
+      // 选择、拖入和重发共用此入口。预览、上传和写入历史使用同一绝对路径。
+      this.localFilePath = filePath ? resolvePath(filePath) : "";
       this.previewVisible = false;
       this.thumbnailUrl = "";
       if (!filePath) return;
-      const url = await getVideoThumbnail(filePath, nativeImage);
+      const url = await getVideoThumbnail(this.localFilePath, nativeImage);
       if (request === this.thumbnailRequest) this.thumbnailUrl = url;
     },
     openVideoPreview() {
@@ -1242,8 +1224,10 @@ export default {
         bt1: (form.bt1 || "").trim(),
         description: (form.description || form.bdText || "").trim(),
         shortTitle: (form.shortTitle || form.bt2Filled || "").trim(),
-        coverPath: (form.coverPath || "").trim(),
-        horizontalCoverPath: (form.horizontalCoverPath || "").trim(),
+        coverPath: form.coverPath?.trim() ? resolvePath(form.coverPath.trim()) : "",
+        horizontalCoverPath: form.horizontalCoverPath?.trim()
+          ? resolvePath(form.horizontalCoverPath.trim())
+          : "",
         noDownload: form.noDownload === true,
         collection: String(form.collection || "").trim(),
       };
@@ -2094,63 +2078,13 @@ export default {
             useRealBrowser: Boolean(child.meta.useRealBrowser),
             proxyDisplay: getAccountProxyDisplay(child.meta.proxy),
             proxyEnabled: isAccountProxyEnabled(child.meta.proxy),
-            loggedIn: (() => {
-              const name = accountLoginFlagNameOf(child.meta, child.meta.pt);
-              if (isAccountLoginFlagSet(name)) return true;
-              const cookies = document.cookie.split(";");
-              for (const c of cookies) {
-                const [key, value] = c.trim().split("=");
-                if (key == name && value == "true") return true;
-              }
-              return false;
-            })(),
           })),
         };
       }).filter(group => group.children.length > 0);
     },
 
-    verifyLogin(parent) {
-      const children = parent.children || [];
-      children.forEach((child) => {
-        this.checkLoginStatus(child);
-      });
-    },
-
-    checkLoginStatus(i) {
-      const taskId = Date.now() + Math.random();
-      const partition = buildAccountPartitionOf(i, i.pt);
-      ipcRenderer.send("getCookie", {
-        taskId,
-        partition,
-        url: i.url,
-        pt: i.pt,
-        name: accountLoginFlagNameOf(i, i.pt),
-      });
-      this.taskHandlers.set(taskId, (data) => {
-        const flagName = data.flagName || accountLoginFlagNameOf(i, i.pt);
-        if (data.success) {
-          if (data.result) {
-            setAccountLoginFlag(flagName, data.loginExpiresAtMs);
-            try {
-              document.cookie = data.result;
-            } catch (e) {
-              /* file:// 打包页面对 document.cookie 限制严格，已用 localStorage */
-            }
-          } else {
-            clearAccountLoginFlag(flagName);
-          }
-        } else {
-          clearAccountLoginFlag(flagName);
-          console.error(
-            `[${recordAccountKeyOf(i)}${i.pt}] 登录状态失败:`,
-            data.error
-          );
-        }
-      });
-      setTimeout(() => {
-        this.loadAccounts();
-      }, 1000);
-    },
+    verifyLogin: verifyGroupLogin,
+    verifyAccountLogin,
 
     hideLoginDialog() {
       this.showLoginDialog = false;
@@ -2159,25 +2093,8 @@ export default {
       }, 1000);
     },
 
-    async reLogin(item) {
-      const partition = buildAccountPartitionOf(item, item.pt);
-      try {
-        const result = await openLoginWindow({ ...item, partition });
-        if (result && result.ok === false) {
-          this.$message.error(result.message || "打开登录窗口失败");
-        } else if (result && result.reused) {
-          this.$message.info("已切换到已打开的登录窗口");
-        }
-      } catch (e) {
-        this.$message.error(
-          "打开登录窗口失败：" + (e && e.message ? e.message : e)
-        );
-      }
-      // 旧逻辑里 hideLoginDialog 会在 dialog 关闭后调 loadAccounts；
-      // 这里手动延时调一次，让 cookie 落地后刷新登录状态。
-      setTimeout(() => {
-        if (typeof this.loadAccounts === "function") this.loadAccounts();
-      }, 2000);
+    reLogin(item) {
+      return openAccountBackend(item, { login: true });
     },
 
     async handleBatchPublish() {
@@ -2273,7 +2190,9 @@ export default {
         return;
       }
       const baseVideo = this.buildVideoPayload();
-      const selectedFile = fileBaseName(this.localFilePath);
+      // 各平台提交之间可能有等待，整批任务沿用提交时的文件。
+      const filePath = this.localFilePath;
+      const selectedFile = fileBaseName(filePath);
       const currentDate = moment().format("YYYY-MM-DD");
       const scheduledAtText = String(this.publishAt || "").trim();
       const scheduledAtMs = this.scheduledPublish
@@ -2281,6 +2200,7 @@ export default {
         : null;
       const scheduleError = this.validatePlatformSchedules(platforms, isDraftMode);
       if (scheduleError) return this.$message.warning(scheduleError);
+      if (!await confirmPublishLogin(this, platforms)) return;
       let submitted = 0;
       let draftSubmitted = 0;
       let scheduledSubmitted = 0;
@@ -2329,7 +2249,7 @@ export default {
                 publishOptions: video.publishOptions,
                 coverPath: video.data.coverPath || "",
                 horizontalCoverPath: video.data.horizontalCoverPath || "",
-                filePath: this.localFilePath,
+                filePath,
                 useragent: this.ptConfig[p.pt].useragent,
                 phone: p.phone,
                 group: p.group,
@@ -2359,8 +2279,6 @@ export default {
           scheduledSubmitted++;
           continue;
         }
-        // 用 JSON 兜底序列化，去掉 Vue 响应式代理 / 不可克隆对象，
-        // 避免 Electron IPC 抛 "object could not be cloned" 导致页面会话提前关闭。
         const publishPayload = applyXhsConservativePublishOptions({
           ...p,
           taskId,
@@ -2375,13 +2293,9 @@ export default {
           closeWindowAfterPublish: shouldCloseWindowAfterPublish,
           useragent: this.ptConfig[p.pt].useragent,
           partition,
-          filePath: this.localFilePath,
+          filePath,
           date: currentDate,
         });
-        if (schedule.mode !== "native") ipcRenderer.send(
-          "puppeteerFile", JSON.parse(JSON.stringify(publishPayload))
-        );
-
         const republishRecord = this.findRepublishRecord(p.pt, p);
         let recordWrite;
         if (republishRecord && republishRecord.id && republishRecord.date) {
@@ -2390,9 +2304,8 @@ export default {
           if (!Number.isFinite(oldRepublish) || oldRepublish < 0) {
             oldRepublish = Math.max(0, oldAttempt - 1);
           }
-          recordWrite = dataRequest({
+          recordWrite = {
             type: "update",
-            fileName: "pushData",
             item: {
               id: republishRecord.id,
               date: republishRecord.date,
@@ -2416,7 +2329,7 @@ export default {
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
               horizontalCoverPath: video.data.horizontalCoverPath || "",
-              filePath: this.localFilePath,
+              filePath,
               publishAttemptCount: oldAttempt + 1,
               republishCount: oldRepublish + 1,
               publishMode: effectiveMode.publishMode,
@@ -2429,11 +2342,10 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         } else {
-          recordWrite = dataRequest({
+          recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: {
               bookName: video.bookName,
               textOtherName: video.data.textOtherName,
@@ -2457,7 +2369,7 @@ export default {
               ...schedule.fields,
               coverPath: video.data.coverPath || "",
               horizontalCoverPath: video.data.horizontalCoverPath || "",
-              filePath: this.localFilePath,
+              filePath,
               useragent: this.ptConfig[p.pt].useragent,
               phone: p.phone,
               group: p.group,
@@ -2481,16 +2393,12 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
         }
 
-        if (schedule.mode === "native") {
-          const saved = await recordWrite;
-          if (!saved || !saved.success) {
-            this.$message.error("原生排期历史记录写入失败，已停止上传");
-            continue;
-          }
-          ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify(publishPayload)));
+        if (!await submitPublishTask(publishPayload, recordWrite)) {
+          this.$message.error(`${p.pt} 发布历史写入失败，已跳过本次上传`);
+          continue;
         }
         if (isXhsPlatform(p.pt)) {
           await sleep(getXhsPlatformStaggerDelayMs());
@@ -2542,7 +2450,7 @@ export default {
     async chooseBatchDir() {
       const result = await ipcRenderer.invoke("dialog:openBatchDir");
       if (result) {
-        this.dirPath = result;
+        this.dirPath = resolvePath(result);
       }
     },
 
@@ -2635,15 +2543,12 @@ export default {
       // 封面按「行下标」关联（#185）：同一 fileName 出现在两行时各用自己的
       // 封面，不能互相覆盖；第一行留空也不继承第二行的图。
       const fs = require("fs");
-      const nodePath = require("path");
       const coverErrors = [];
       const coverResolvedByRow = new Map();
       filteredRows.forEach((row, rowIndex) => {
         const raw = String(row.coverPath || "").trim();
         if (!raw) return;
-        const abs = nodePath.isAbsolute(raw)
-          ? raw
-          : nodePath.join(this.dirPath, raw);
+        const abs = resolvePath(this.dirPath, raw);
         let ok = false;
         try {
           ok = fs.statSync(abs).isFile();
@@ -2651,7 +2556,7 @@ export default {
           ok = false;
         }
         if (!ok) {
-          coverErrors.push(`${row.fileName}: ${abs}`);
+          coverErrors.push(`${fileBaseName(row.fileName)}（${fileBaseName(abs)}）`);
           return;
         }
         coverResolvedByRow.set(rowIndex, abs);
@@ -2752,8 +2657,8 @@ export default {
         : null;
       const scheduleError = this.validatePlatformSchedules(platforms, isDraftMode);
       if (scheduleError) return this.$message.warning(scheduleError);
+      if (!await confirmPublishLogin(this, platforms)) return;
 
-      const path = require("path");
       let submitted = 0;
       let draftSubmitted = 0;
       let scheduledSubmitted = 0;
@@ -2762,8 +2667,9 @@ export default {
       for (const fileRow of this.dirBatchFiles) {
         // 优先使用 onDirPublishNext 里 IPC 解析好的真实路径（已做存在性 + 后缀补全）。
         // 兜底：老入口或刷新后 resolvedPath 丢失时，回退到 dirPath + fileName 拼接。
-        const filePath =
-          fileRow.resolvedPath || path.join(this.dirPath, fileRow.fileName);
+        const filePath = fileRow.resolvedPath
+          ? resolvePath(fileRow.resolvedPath)
+          : resolvePath(this.dirPath, fileRow.fileName);
         const stem = fileRow.fileName.replace(/\.[^/.]+$/, "");
         const bt1 = (fileRow.title || stem).trim();
         const description = String(fileRow.description || "").trim();
@@ -2923,13 +2829,8 @@ export default {
             filePath,
             date: currentDate,
           });
-          if (schedule.mode !== "native") ipcRenderer.send(
-            "puppeteerFile", JSON.parse(JSON.stringify(publishPayload))
-          );
-
-          const recordWrite = dataRequest({
+          const recordWrite = {
             type: "add",
-            fileName: "pushData",
             item: {
               bookName,
               textOtherName,
@@ -2976,15 +2877,11 @@ export default {
                 : "等待发布结果",
               lastPublishAt: Date.now(),
             },
-          });
+          };
 
-          if (schedule.mode === "native") {
-            const saved = await recordWrite;
-            if (!saved || !saved.success) {
-              this.$message.error("原生排期历史记录写入失败，已停止上传");
-              continue;
-            }
-            ipcRenderer.send("puppeteerFile", JSON.parse(JSON.stringify(publishPayload)));
+          if (!await submitPublishTask(publishPayload, recordWrite)) {
+            this.$message.error(`${p.pt} 发布历史写入失败，已跳过 ${selectedFile}`);
+            continue;
           }
           submitted++;
           if (isXhsPlatform(p.pt)) {
@@ -3152,6 +3049,9 @@ export default {
   width: 100%;
 }
 .platform-leaf-name {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
   margin-right: 4px;
   /* 带上账号名后可能较长：在 180px 的节点内换行，不撑破布局 */
   max-width: 100%;
@@ -3206,10 +3106,6 @@ export default {
 :deep(.platform-statement-select .el-input__inner) {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.login-ok {
-  padding-left: 10px;
-  cursor: pointer;
 }
 :deep(.el-dialog__body) {
   padding-top: 10px;

@@ -1,12 +1,14 @@
+import { register } from 'node:module';
+register('./mockRuntime.mjs', import.meta.url);
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createFakeMatrixMedia } from './fakeMatrixMedia.mjs';
-import { handleListHistory } from '../dist/tools/history.js';
-import { handlePublishVideo } from '../dist/tools/publish.js';
-import { handlePublishArticle } from '../dist/tools/publishArticle.js';
+const { handleListHistory } = await import('../dist/tools/history.js');
+const { handlePublishVideo } = await import('../dist/tools/publish.js');
+const { handlePublishArticle } = await import('../dist/tools/publishArticle.js');
 
 test('文章发布、按类型补查和 CSV 导出通过相同的 CLI 契约', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'mm-article-urls-'));

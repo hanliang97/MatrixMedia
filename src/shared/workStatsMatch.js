@@ -30,9 +30,12 @@ export function matchesVideoTitle(platform, expected, work) {
 /**
  * 在作品列表中按标题查找对应作品（列表默认按发布时间倒序）：
  * 1) 优先精确匹配归一化后的 w.title 或 w.itemTitle；
- * 2) 若查询串不少于 4 个 Unicode 码点，回退边界感知前缀匹配：
+ * 2) 若查询串不少于 4 个 Unicode 码点，仅对缺少有效 itemTitle 的作品尝试前缀匹配：
  *    w.title 以 query 开头，且紧随其后为字符串末尾、空白或 '#'，
  *    避免短词（如 "AI"）误匹配 "AI工具..."。
+ *    注意：带有效短标题（itemTitle）的作品不参与前缀匹配——短标题才是它的
+ *    权威标题，用「标题 简介 #话题」拼接串做前缀匹配会误命中同名前缀的其它
+ *    作品（#209：查《周末探店》命中《周末探店 第二集》）。
  */
 export function findWorkByTitle(works, queryTitle) {
   const list = Array.isArray(works) ? works : [];
@@ -61,12 +64,14 @@ export function findWorkByTitle(works, queryTitle) {
     return null;
   }
 
-  // 2. 边界感知前缀匹配（兼容抖音「标题 简介 #话题」拼接存储）
+  // 2) 边界感知前缀匹配（兼容抖音「标题 简介 #话题」拼接存储）
   if (Array.from(query).length < 4) return null;
   // 前缀匹配同样可能命中多条（不同作品共用同一标题前缀），
   // 命中多条时无法确定是哪一条，返回 null 而不是随便取第一条（#162）。
   const boundaryMatches = list.filter((w) => {
-    if (!w) return false;
+    // 有有效短标题的记录不参与前缀匹配：短标题才是权威标题，
+    // 拿拼接串去前缀匹配会命中同名前缀的其它作品（#209 / #214 同一处修复）。
+    if (!w || normalizeWorkTitle(w.itemTitle)) return false;
     const wt = normalizeWorkTitle(w.title);
     if (!wt.startsWith(query)) return false;
     if (wt.length === query.length) return true;
@@ -74,4 +79,18 @@ export function findWorkByTitle(works, queryTitle) {
     return /^[\s#]$/.test(nextChar);
   });
   return boundaryMatches.length === 1 ? boundaryMatches[0] : null;
+}
+
+/**
+ * 在作品列表中按作品 ID 精确查找（#195）。
+ * 同一账号有同名视频时 findWorkByTitle 按 #162 返回 null，这里给一条按 ID 跟踪的入口。
+ * 全程按字符串比较：雪花 ID 超过 2^53 时转成 Number 会丢精度
+ * （"9007199254740992" 与 "9007199254740993" 转 Number 后相等）。
+ * 命中多条（重复 ID）时同样无法区分，返回 null —— 与 findWorkByTitle 的消歧哲学一致，不随便取第一条。
+ */
+export function findWorkById(works, workId) {
+  if (typeof workId !== "string" || !workId) return null;
+  const list = Array.isArray(works) ? works : [];
+  const hits = list.filter((w) => w && String(w.workId) === workId);
+  return hits.length === 1 ? hits[0] : null;
 }

@@ -50,6 +50,8 @@
           <el-menu-item
             class="platform-menu-item"
             :index="resolvePath(child.path)"
+            :title="isAccountGroup ? '双击打开账号后台' : undefined"
+            @dblclick.native="onAccountDoubleClick(child)"
           >
             <img
               v-if="ptIconSrc(child.meta && child.meta.pt)"
@@ -74,6 +76,7 @@
 
 <script>
 import { accountDisplayLabel } from "../../../../shared/accountIdentity.js";
+import { openAccountBackend } from "@/utils/openLoginWindow";
 
 const PT_ICON_STEM = {
   抖音: "dy",
@@ -86,6 +89,7 @@ const PT_ICON_STEM = {
   番茄视频: "fq",
   掘金: "juejin",
   公众号: "gzh",
+  微信公众号: "gzh",
   知乎: "zhihu",
 };
 
@@ -110,6 +114,9 @@ export default {
     },
   },
   computed: {
+    isAccountGroup() {
+      return this.basePath.startsWith("/accountManager/");
+    },
     // 顶层叶子项（无二级菜单，点击直达），如数据统计模块的「所有账号」与分组项
     isSidebarLeaf() {
       return Boolean(this.item.meta && this.item.meta.sidebarLeaf);
@@ -126,6 +133,11 @@ export default {
   },
   methods: {
     accountDisplayLabel,
+    onAccountDoubleClick(child) {
+      if (this.isAccountGroup && child.meta?.pt) {
+        openAccountBackend(child.meta);
+      }
+    },
     resolvePath(...paths) {
       return this.basePath + "/" + paths[0];
     },
@@ -155,21 +167,19 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-@import "@/styles/variables.scss";
-
 .menu-wrapper {
   ::v-deep .el-submenu__title {
     height: 40px;
     line-height: 40px;
     background-color: transparent;
-    color: $menuText;
+    color: var(--text);
     font-weight: 600;
     display: flex;
     align-items: center;
     padding-right: 12px !important;
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
   }
 
@@ -181,15 +191,15 @@ export default {
 
   ::v-deep .el-menu-item {
     padding: 0 16px 0 28px !important;
-    color: $menuText;
+    color: var(--text);
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
 
     &.is-active {
-      background-color: $menuActiveBg;
-      color: $primaryColor;
+      background-color: var(--acc-soft);
+      color: var(--acc);
     }
   }
 }
@@ -200,7 +210,7 @@ export default {
   justify-content: center;
   width: 18px;
   margin-right: 6px;
-  color: $menuMuted;
+  color: var(--text-2);
   cursor: grab;
   font-size: 12px;
   letter-spacing: -2px;
@@ -228,18 +238,18 @@ export default {
     height: 40px;
     line-height: 40px;
     padding: 0 16px !important;
-    color: $menuText;
+    color: var(--text);
     font-weight: 600;
     display: flex;
     align-items: center;
 
-    &:hover {
-      background-color: $menuHover;
+    &:hover, &:focus {
+      background-color: var(--acc-soft);
     }
 
     &.is-active {
-      background-color: $menuActiveBg;
-      color: $primaryColor;
+      background-color: var(--acc-soft);
+      color: var(--acc);
     }
   }
 }

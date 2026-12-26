@@ -12,6 +12,7 @@ const { hasPublishedGzhArticle } = require("../../shared/gzhPublishHint.js");
 const workLinkEvents = new (require("events").EventEmitter)();
 const {
   writeJsonAtomic,
+  pendingPublishRecordIds,
   reconcileStalePushData,
 } = require("../services/publishReconcile.js");
 
@@ -49,25 +50,17 @@ function migrateLegacyDataIfNeeded(legacyDir, dataDir) {
  * 数据目录：打包后 __dirname 在 app.asar 内，无法写入。
  * 使用用户「文档」下的目录，卸载应用后一般仍会保留；并兼容从 userData/data 迁移。
  */
-function getDataDir() {
-  try {
-    const { app } = require("electron");
-    if (app && typeof app.getPath === "function") {
-      const documents = app.getPath("documents");
-      const dataDir = path.join(documents, PERSISTENT_DATA_ROOT, "data");
-      const legacyDir = path.join(app.getPath("userData"), "data");
-      migrateLegacyDataIfNeeded(legacyDir, dataDir);
-      if (!fs.existsSync(dataDir)) {
-        fs.mkdirSync(dataDir, { recursive: true });
-      }
-      return dataDir;
-    }
-  } catch (_) {
-    /* 非 Electron 主进程环境 */
+function getDataDir({ prepare = true } = {}) {
+  const { app } = require("electron");
+  // 非 Electron 脚本使用本地样本。桌面端目录异常时不能写到另一套目录。
+  if (!app && !process.versions.electron) return path.resolve(__dirname, "data");
+  const dataDir = path.join(app.getPath("documents"), PERSISTENT_DATA_ROOT, "data");
+  if (prepare) {
+    migrateLegacyDataIfNeeded(path.join(app.getPath("userData"), "data"), dataDir);
+    fs.mkdirSync(dataDir, { recursive: true });
   }
-  return path.resolve(__dirname, "data");
+  return dataDir;
 }
-
 
 // 工具：读取 JSON
 function readJsonFile(filePath) {
@@ -240,7 +233,45 @@ function changeData(payload) {
   }
 }
 
-function changeDataUnsafe({ item, fileName, type } = {}) {
+/**
+ * 主进程直接读取全部账号记录，供统计迁移做归属判断。
+ * 返回完整性证明前逐个验证日期文件结构，避免分页上限或损坏文件被当成空列表。
+ */
+function readCompleteAccountInventory() {
+  // 只读当前主进程使用的账号目录，不在清单缺失时创建目录。
+  const dataDir = getDataDir({ prepare: false });
+  const folderPath = path.join(dataDir, "account");
+  if (!isInsideDir(dataDir, folderPath)) throw new Error("账号数据目录不可用");
+  const listFiles = () => fs.readdirSync(folderPath).filter(name => DATA_DAY_FILE_RE.test(name)).sort();
+  const files = listFiles();
+  const snapshots = new Map();
+  const rows = [];
+  for (const name of files) {
+    const fullPath = path.join(folderPath, name);
+    if (!isInsideDir(folderPath, fullPath)) throw new Error(`账号记录路径无效：${name}`);
+    const content = fs.readFileSync(fullPath, "utf8");
+    snapshots.set(fullPath, content);
+    const parsed = JSON.parse(content);
+    if (!Array.isArray(parsed)) throw new Error(`账号记录结构无效：${name}`);
+    for (const row of parsed) {
+      if (!row || typeof row.phone !== "string" || !row.phone.trim() ||
+          typeof row.pt !== "string" || !row.pt.trim() ||
+          (row.accountKey != null && typeof row.accountKey !== "string") ||
+          (row.group != null && typeof row.group !== "string")) {
+        throw new Error(`账号记录字段无效：${name}`);
+      }
+      rows.push(row);
+    }
+  }
+  // 跨日期文件读取期间若账号有变更，放弃本轮判断。
+  if ([...snapshots].some(([file, content]) => fs.readFileSync(file, "utf8") !== content) ||
+      JSON.stringify(listFiles()) !== JSON.stringify(files)) {
+    throw new Error("读取期间账号清单发生变化");
+  }
+  return { success: true, rows, complete: rows.length > 0, totalDays: files.length };
+}
+
+function changeDataUnsafe({ item, fileName, type, expectedPublishTaskId } = {}) {
   const folder = resolveDataFolder(fileName);
   if (!folder.ok) {
     return { success: false, message: folder.message };
@@ -368,6 +399,10 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
         return { success: false, message: `未找到 id=${item.id} 的记录` };
       }
       const previous = list[index];
+      if (folder.name === "pushData" && expectedPublishTaskId != null &&
+          previous.publishTaskId !== expectedPublishTaskId) {
+        return { success: false, message: "已忽略上一轮发布回执" };
+      }
       list[index] = { ...previous, ...item };
       if (folder.name === "pushData" && hasPublishedGzhArticle(previous)) {
         list[index].gzhPublishedOnce = true;
@@ -412,8 +447,10 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
     }
 
     case "get": {
+      const pendingIds = folder.name === "pushData" ? pendingPublishRecordIds() : null;
       if (folder.name === "pushData") {
         reconcileStalePushData({
+          activeLocalRecordIds: pendingIds,
           userDataDir: getSafeUserDataDir(),
           pushDataDir: folderPath,
         });
@@ -443,6 +480,12 @@ function changeDataUnsafe({ item, fileName, type } = {}) {
           dayData = dayData.filter(obj => obj.name?.includes(item.name));
         }
 
+        // 仅在读取结果标注当前进程仍持有的任务，重启后失联记录仍按原规则处理。
+        if (pendingIds?.size) {
+          for (const record of dayData) {
+            if (record && pendingIds.has(String(record.id))) record.publishTaskActive = true;
+          }
+        }
         result[dateKey] = dayData;
       });
 
@@ -514,4 +557,5 @@ module.exports = {
   changeData,
   readWorkRecords,
   workLinkEvents,
+  readCompleteAccountInventory,
 };

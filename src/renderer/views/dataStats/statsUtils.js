@@ -224,8 +224,62 @@ function rowDateOfWeeklyKey(key) {
 
 /** 统计指标定义（卡片、折线图、柱状图共用） */
 export const STATS_METRICS = [
-  { key: "fans", label: "粉丝总数", color: "#409EFF" },
-  { key: "likes", label: "点赞总数", color: "#F56C6C" },
-  { key: "comments", label: "评论总数", color: "#E6A23C" },
-  { key: "favorites", label: "收藏总数", color: "#67C23A" },
+  { key: "fans", label: "粉丝总数", color: "var(--info)" },
+  { key: "likes", label: "点赞总数", color: "var(--err)" },
+  { key: "comments", label: "评论总数", color: "var(--warn)" },
+  { key: "favorites", label: "收藏总数", color: "var(--ok)" },
 ];
+
+/**
+ * 纵轴计数刻度标签（柱图 / 折线图共用，#151）。
+ * 千位档保留 1 位小数：1500→"1.5k"、1600→"1.6k"，避免 toFixed(0) 把相邻刻度都渲染成 "2k"。
+ */
+export function formatCountTick(v) {
+  if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1) + "万";
+  if (v >= 1000) {
+    const k = v / 1000;
+    // 整数不补小数位；1250 这类四舍五入后凑整的（"2.0"）去掉多余的 .0
+    const text = Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1).replace(/\.0$/, "");
+    return text + "k";
+  }
+  return String(Math.round(v));
+}
+
+/** 刻度值所在档位能被 formatCountTick 精确表示的最小单位 */
+function tickUnit(v) {
+  if (v >= 100000) return 10000; // "10万" 无小数位 → 必须是 10000 的整数倍
+  if (v >= 10000) return 1000; // "1.0万" 1 位小数 → 1000 的整数倍
+  if (v >= 1000) return 100; // "1.5k" 1 位小数 → 100 的整数倍
+  return 1; // 个位档只打印整数
+}
+
+/** 步长向上取到「好数」：1 / 2 / 2.5 / 5 / 10 × 10^n */
+function niceStep(v) {
+  const pow = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * pow;
+}
+
+/**
+ * 纵轴刻度：0 起按「好数」步长递增到 >= yMax（#151）。
+ * 不再均分 yMax 再把标签四舍五入（yMax=2500 → 真实 1250 却显示 "1.3k"），
+ * 而是把步长对齐到刻度所在档位能精确表示的单位上，保证每个刻度的标签就等于刻度值。
+ * 顶允许略高于 yMax（图更稳）；段数不超过 count。
+ */
+export function buildYTicks(yMax, count) {
+  const top0 = yMax > 0 ? yMax : 1;
+  const n = Math.max(1, Math.floor(count) || 1);
+  let step = niceStep(top0 / n);
+  // 步长必须是「最终顶刻度所在档位单位」的整数倍；顶抬高后档位可能变粗，故收敛几轮
+  for (let i = 0; i < 4; i++) {
+    const top = Math.ceil(top0 / step) * step;
+    const unit = tickUnit(top);
+    const snapped = Math.ceil(step / unit) * unit;
+    if (snapped === step) break;
+    step = snapped;
+  }
+  const k = Math.ceil(top0 / step);
+  const ticks = [];
+  for (let i = 0; i <= k; i++) ticks.push(i * step);
+  return ticks;
+}
