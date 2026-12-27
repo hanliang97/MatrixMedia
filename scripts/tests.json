@@ -241,6 +241,11 @@
       "description": "验证视频管理「获取状态」命中后回写 publishStatus（#71）："
     },
     {
+      "name": "accounts-args-missing-value",
+      "file": "scripts/test-accounts-args-missing-value.js",
+      "description": "accounts 命令漏填参数值回归：带值选项后跟 --json 等选项或位于末尾时报缺值而非吞标志/静默查全部账号（与 history #41、comments #163 同类）"
+    },
+    {
       "name": "comments-args-missing-value",
       "file": "scripts/test-comments-args-missing-value.js",
       "description": "comments 系列命令漏填参数值回归（#163）：带值选项后跟 --json 等选项时报缺值而非吞标志，--wait 非负整数契约"
