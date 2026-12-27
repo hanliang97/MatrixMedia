@@ -14,6 +14,18 @@ const ARTICLE_ALIASES = {
 
 const CANONICAL = [...VIDEO_PUBLISH_CANONICAL, ...Object.values(ARTICLE_ALIASES)];
 
+/** 读一个参数值：缺值或下一个 token 是另一个选项时明确报错。
+ *  与 parseStatsArgs.js / parseHistoryArgs.js 的 readValue 保持一致——此前这里用
+ *  args[++i] 直接取值，`--phone --json` 会把 --json 当成手机号、json 标志静默丢失，
+ *  `--platform` 在末尾缺值则静默返回全部账号。 */
+function readValue(args, i, flag) {
+  const v = args[i + 1];
+  if (typeof v !== "string" || !v.trim() || /^-/.test(v.trim())) {
+    return { ok: false, error: `${flag} 需要一个值，例如 ${flag} <值>` };
+  }
+  return { ok: true, value: v, next: i + 1 };
+}
+
 export function parseAccountsArgs(subArgv) {
   const args = Array.isArray(subArgv) ? subArgv : [];
   if (args.includes("--help") || args.includes("-h")) {
@@ -31,17 +43,15 @@ export function parseAccountsArgs(subArgv) {
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--platform" || a === "-p") {
-      out.platform = args[++i];
-    } else if (a === "--phone") {
-      out.phone = args[++i];
+    if (a === "--platform" || a === "-p" || a === "--phone" || a === "--out") {
+      const v = readValue(args, i, a);
+      if (!v.ok) return v;
+      if (a === "--phone") out.phone = v.value;
+      else if (a === "--out") out.outFile = v.value;
+      else out.platform = v.value;
+      i = v.next;
     } else if (a === "--json") {
       out.json = true;
-    } else if (a === "--out") {
-      out.outFile = args[++i];
-      if (!out.outFile) {
-        return { ok: false, error: "--out 需要文件路径" };
-      }
     } else if (a === "--logged-in") {
       out.onlyLoggedIn = true;
     } else if (a === "--logged-out") {
