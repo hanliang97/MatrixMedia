@@ -22,7 +22,10 @@
       <div v-if="!selected" class="metrics">
         <div v-for="card in cards" :key="card.label" class="metric">
           <div class="metric-label"><i :class="card.icon" />{{ card.label }}</div>
-          <strong>{{ number(card.value) }}</strong>
+          <div class="metric-value">
+            <strong>{{ number(card.value) }}</strong>
+            <ledger-change v-if="card.change" v-bind="card.change" />
+          </div>
           <small>{{ card.caption }}</small>
         </div>
       </div>
@@ -78,8 +81,14 @@
                       aria-haspopup="dialog" @click.stop="issueRow = row">{{ row.status }}</button>
                     <span v-else class="badge" :class="statusClass(row.status)" :title="row.hint">{{ row.status }}</span>
                   </template>
+                  <template v-else-if="key === 'title'">
+                    <span v-if="row.isNew" class="new-work" title="本次首次采集到的作品">新</span>{{ row.title || "—" }}
+                  </template>
                   <template v-else-if="kind === 'number'">
-                    {{ number(row[key]) }}
+                    <span class="cell-value">{{ number(row[key]) }}<ledger-change
+                      v-if="row.previous && row.previous[key] != null && row.previous[key] !== row[key]"
+                      :previous="row.previous[key]" :current="row[key]"
+                      :from="row.previousAt" :to="row.lastSuccessAt || row.updatedAt" /></span>
                     <small v-if="row[key + 'Scope']">
                       {{ row[key + 'Scope'] }} · {{ row[key + 'Source'] }}
                     </small>
@@ -129,6 +138,7 @@
 <script>
 import statsSyncPage from "./statsSyncPage";
 import LedgerIssueDialog from "./components/LedgerIssueDialog.vue";
+import LedgerChange from "./components/LedgerChange.vue";
 import { PT_ICONS } from "./ptIcons";
 import {
   getLedgerAccounts, getLedgerWorks, exportLedger, openLedgerLink,
@@ -140,7 +150,7 @@ import {
 const formatter = new Intl.NumberFormat("zh-CN");
 export default {
   name: "AccountLedger",
-  components: { LedgerIssueDialog },
+  components: { LedgerIssueDialog, LedgerChange },
   mixins: [statsSyncPage],
   data() {
     return {
@@ -169,13 +179,14 @@ export default {
     },
     visible() { return this.sorted.slice((this.page - 1) * this.pageSize, this.page * this.pageSize); },
     cards() {
-      const t = ledgerTotals(this.filtered);
-      const coverage = count => "有效账号 " + count + " / " + t.accounts;
+      const t = ledgerTotals(this.filtered, this.accounts);
+      const coverage = total => "有效账号 " + total.covered + " / " + t.accounts +
+        (total.change ? " · 本批可比 " + total.change.count : "");
       return [
         { label: "账号总数", value: t.accounts, caption: "跨分组去重", icon: "el-icon-user" },
         { label: "覆盖平台数", value: t.platforms, caption: "当前筛选范围", icon: "el-icon-connection" },
-        { label: "累计阅读 / 播放", value: t.plays.value, caption: coverage(t.plays.covered), icon: "el-icon-video-play" },
-        { label: "累计评论", value: t.comments.value, caption: coverage(t.comments.covered), icon: "el-icon-chat-dot-round" },
+        { label: "累计阅读 / 播放", ...t.plays, caption: coverage(t.plays), icon: "el-icon-video-play" },
+        { label: "累计评论", ...t.comments, caption: coverage(t.comments), icon: "el-icon-chat-dot-round" },
       ];
     },
     empty() {
