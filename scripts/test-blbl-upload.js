@@ -85,6 +85,88 @@ async function run(scenario) {
   return { actions, elapsed, message: replies[0].message };
 }
 
+// 模拟上传和封面处理结束时，B 站重绘标题框并重新填入文件名。
+async function checkTitle(mode, reset) {
+  const title = "同一段视频的剪辑记录 🎬 正式版";
+  const stem = "同一段视频的剪辑记录 原文件";
+  const submissions = [];
+  const replies = [];
+  let writes = 0;
+  let selected = false;
+  let finished = false;
+  const field = () => ({
+    value: stem,
+    getClientRects: () => [{}],
+    focus() { document.activeElement = this; },
+    select() { selected = true; },
+  });
+  let input = field();
+  const document = {
+    querySelectorAll(selector) {
+      assert.match(selector, /请输入稿件标题/);
+      return [{ getClientRects: () => [] }, input];
+    },
+    querySelector(selector) {
+      if (selector.includes("请输入稿件标题")) return input;
+      if (selector === ".file-item-content-status .success") return {};
+      if (selector === ".cover-main") return { querySelector: (s) => s === ".cover-img" };
+      return null;
+    },
+  };
+  const page = {
+    async waitForFunction() {
+      return { asElement: () => ({ async uploadFile() {} }), async dispose() {} };
+    },
+    async waitForSelector() {},
+    async waitForTimeout() {},
+    async $(selector) {
+      if (selector.includes("statement-content")) return null;
+      return { async click() {}, async focus() {}, async evaluate() {} };
+    },
+    async evaluate(fn, ...args) {
+      if (submissions.length) return mode === "draft" ? "草稿已保存" : "发布成功";
+      return require("node:vm").runInNewContext(`(${fn})`, { document })(...args);
+    },
+    keyboard: {
+      async sendCharacter(value) {
+        assert.equal(document.activeElement, input);
+        assert.equal(selected, true);
+        selected = false;
+        writes++;
+        input.value = value;
+      },
+      async press(key) {
+        assert.equal(key, "Tab");
+        document.activeElement = null;
+        if (finished && reset === "persistent") input.value = stem;
+      },
+    },
+    async click(selector) {
+      if (selector === "body") {
+        assert.equal(input.value, title);
+        finished = true;
+        if (reset) input = field();
+      } else {
+        submissions.push([selector, input.value]);
+      }
+    },
+    async screenshot() { return Buffer.alloc(0); },
+  };
+  await publish(page, {
+    filePath: stem + ".mp4", publishMode: mode, data: { title, bt1: stem, textOtherName: stem },
+  }, null, { reply: (_, payload) => replies.push(payload) });
+  assert.equal(replies.length, 1);
+  if (reset === "persistent") {
+    assert.equal(replies[0].status, false);
+    assert.match(replies[0].message, /稿件标题.*停止提交/);
+    assert.deepEqual(submissions, []);
+  } else {
+    assert.equal(replies[0].status, true);
+    assert.equal(writes, reset ? 2 : 1);
+    assert.deepEqual(submissions, [[mode === "draft" ? ".submit-draft" : ".submit-add", title]]);
+  }
+}
+
 async function main() {
   const missing = await run("missing");
   assert.match(missing.message, /上传入口/);
@@ -107,7 +189,12 @@ async function main() {
     assert.equal(started.actions.length, 5);
   }
   await assert.rejects(run("closed"), /Target closed/);
-  console.log("B 站视频上传启动回归通过");
+  for (const mode of ["draft", "publish"]) {
+    await checkTitle(mode, false);
+    await checkTitle(mode, true);
+    await checkTitle(mode, "persistent");
+  }
+  console.log("B 站视频上传启动与稿件标题回归通过");
 }
 
 main().catch((err) => {

@@ -742,6 +742,36 @@ const BLBL_VIDEO_INPUT =
 const BLBL_TITLE_INPUT = '.input-instance input[placeholder="请输入稿件标题"]';
 const BLBL_UPLOAD_START_MS = 30000;
 
+// 投稿页可能在上传完成后用文件名回填标题。每次都重查当前输入框，
+// 整段替换并在失焦后核对全文，不能只比较前缀（文件名常与标题开头相同）。
+async function ensureBlblTitle(page, title) {
+  if (!title) throw new Error("稿件标题为空，已停止提交");
+  const maxWrites = 3;
+  for (let attempt = 0; attempt <= maxWrites; attempt++) {
+    const state = await page.evaluate((selector, expected, canWrite) => {
+      const inputs = Array.from(document.querySelectorAll(selector)).filter(
+        (el) => el.getClientRects().length && !el.disabled && !el.readOnly &&
+          (!el.checkVisibility || el.checkVisibility({ checkVisibilityCSS: true }))
+      );
+      if (inputs.length !== 1) return "wait";
+      const input = inputs[0];
+      if (input.value === expected) return "matched";
+      if (!canWrite) return "mismatch";
+      input.focus();
+      input.select();
+      return document.activeElement === input ? "selected" : "wait";
+    }, BLBL_TITLE_INPUT, title, attempt < maxWrites);
+    if (state === "matched") return;
+    if (attempt === maxWrites) break;
+    if (state === "selected") {
+      await page.keyboard.sendCharacter(title);
+      await page.keyboard.press("Tab");
+    }
+    await page.waitForTimeout(350);
+  }
+  throw new Error("哔哩哔哩稿件标题与设置不一致，已停止提交，请检查标题或投稿页");
+}
+
 // 每个窗口只选一次文件。首页未响应时交给发布队列重新开窗，避免在编辑页追加分 P。
 async function startBlblUpload(page, filePath) {
   const upload = await page
@@ -792,13 +822,11 @@ export default async function (page, data, window, event) {
   try {
     await startBlblUpload(page, data.filePath);
     stage = "填写稿件标题";
-    const input = await page.waitForSelector(BLBL_TITLE_INPUT, {
+    await page.waitForSelector(BLBL_TITLE_INPUT, {
       visible: true,
       timeout: WAIT_SELECTOR_APPEAR_MS,
     });
-    await input.click({ clickCount: 3 }); // 三击全选
-    await page.keyboard.press("Backspace"); // 删除内容
-    await page.keyboard.type(text.title, { delay: 50 });
+    await ensureBlblTitle(page, text.title);
   } catch (e) {
     if (isPageClosedError(e)) throw e;
     const message = `哔哩哔哩${stage}失败：${e?.message || e}`;
@@ -904,6 +932,8 @@ export default async function (page, data, window, event) {
     await page.waitForSelector(".submit-draft", {
       timeout: WAIT_SELECTOR_APPEAR_MS,
     });
+    await ensureBlblTitle(page, text.title);
+    console.log("[blbl] 提交前已核对完整稿件标题");
     const urlBefore = readPageUrl(page);
     if (isDraftMode) {
       await page.click(".submit-draft", { delay: 200 });
