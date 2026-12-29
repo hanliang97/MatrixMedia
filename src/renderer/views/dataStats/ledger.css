@@ -44,7 +44,6 @@ button:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; }
 .metric-value .ledger-change { font-size: 14px; }
 .metric strong { font-size: clamp(21px, 2cqw, 30px); }
 .cell-value { justify-content: flex-end; }
-.new-work { font-size: 12px; margin-right: 6px; padding: 1px 5px; border-radius: 4px; color: var(--acc); background: var(--acc-soft); }
 .filters { padding: 16px; flex-wrap: wrap; }
 .count { margin-right: auto; font-weight: 600; font-size: 15px; }
 .count b { font-size: 12px; padding: 2px 8px; border-radius: 12px; color: var(--acc); background: var(--acc-soft); }
