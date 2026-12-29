@@ -755,8 +755,12 @@ async function uploadToutiaoCoverFile(page, coverPath) {
       return inputs[0] || null;
     });
   let inputEl = (await findInput()).asElement();
-  if (!inputEl) {
-    const clicked = await page.evaluate(() => {
+  // 弹窗外壳先于内容渲染：刚打开时是白屏，入口要轮询等它出现，不能只查一次
+  let clicked = "";
+  const COVER_ENTRY_WAIT_MS = 30000;
+  const deadline = Date.now() + COVER_ENTRY_WAIT_MS;
+  while (!inputEl && !clicked) {
+    clicked = await page.evaluate(() => {
       const dialog =
         document.querySelector("body .Dialog-container .m-poster-upgrade") ||
         document.querySelector("body .Dialog-container");
@@ -774,8 +778,14 @@ async function uploadToutiaoCoverFile(page, coverPath) {
       }
       return "";
     });
+    if (clicked || Date.now() >= deadline) break;
+    await page.waitForTimeout(500);
+  }
+  if (!inputEl) {
     if (!clicked) {
-      throw new Error("头条封面弹窗内未找到「上传封面」入口或图片 file input");
+      throw new Error(
+        `头条封面弹窗内未找到「上传封面」入口或图片 file input（已等待 ${COVER_ENTRY_WAIT_MS}ms）`
+      );
     }
     console.log(`[tt] 已点击封面弹窗「${clicked}」入口`);
     await page.waitForTimeout(1200);
