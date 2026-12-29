@@ -40,7 +40,23 @@ const {
   createScheduledRecord,
   isExpiredScheduledRecord,
   buildTaskPayloadFromRecord,
+  scheduledPublishResult,
 } = require(schedulerBundle);
+
+for (const verified of [true, false]) {
+  const result = scheduledPublishResult({
+    status: true, needsAttention: true, publishMode: "draft", draftVerified: verified,
+    outcome: verified ? "draft_saved" : "draft_unverified", draftUnverified: !verified,
+  });
+  assert.strictEqual(result.publishStatus, verified ? "draft" : "draft_unverified");
+  assert.strictEqual(result.publishSuccessCount, verified ? 1 : 0);
+  assert.strictEqual(result.publishFailCount, 0);
+  assert.strictEqual(result.needsAttention, true);
+  assert.strictEqual(result.draftVerified, verified);
+}
+assert.strictEqual(scheduledPublishResult({ status: true }).publishSuccessCount, 1);
+assert.strictEqual(scheduledPublishResult({ status: false }).publishFailCount, 1);
+assert.strictEqual(scheduledPublishResult({ status: true, publishAbnormal: true }).publishStatus, "abnormal");
 const { parsePublishArgs, publishHelpText } = require(publishArgsBundle);
 
 const fixedNow = new Date(2026, 4, 5, 8, 0, 0).getTime();
@@ -93,6 +109,8 @@ const fixedNow = new Date(2026, 4, 5, 8, 0, 0).getTime();
   assert.strictEqual(r.bq, "#标签");
   assert.strictEqual(r.filePath, "/tmp/v.mp4");
   assert.strictEqual(r.publishOptions.link.value, "10000591263144");
+  assert.strictEqual(r.address, "广州");
+  assert.strictEqual(buildTaskPayloadFromRecord(r).data.address, "广州");
   assert.ok(r.scheduledPublishAt > fixedNow);
 })();
 
@@ -208,6 +226,7 @@ const fixedNow = new Date(2026, 4, 5, 8, 0, 0).getTime();
   );
   const payload = buildTaskPayloadFromRecord(scheduled);
   assert.strictEqual(payload.data.description, "视频号简介");
+  assert.strictEqual(payload.data.address, "");
   assert.strictEqual(
     payload.data.shortTitle,
     "",

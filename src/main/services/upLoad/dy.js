@@ -1,3 +1,4 @@
+import { selectVideoLocation } from "./selectVideoLocation.js";
 import path from "path";
 import fs from "fs";
 import { BrowserWindow } from "electron";
@@ -660,20 +661,88 @@ async function selectDyCreativeStatementWithRetry(page, data, maxMs = 60000) {
   throw lastErr || new Error("抖音自主声明选择失败");
 }
 
-async function clickDyPublish(page, isDraftMode) {
+// 抖音“暂存离开”会跳到上传页。跳转本身不算成功，重新进入投稿页后
+// 仅核对平台恢复的内容，不重新填表、不点另一条草稿、也不重试保存。
+async function readDyDraftText(page) {
+  return page.evaluate((selector) => {
+    const title = document.querySelector("input.semi-input");
+    const editor = document.querySelector(selector);
+    const clean = (s) => String(s || "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
+    if (!title?.getClientRects().length || !editor?.getClientRects().length) return null;
+    return { title: clean(title.value), caption: clean(editor.textContent) };
+  }, DY_EDITOR_SELECTOR);
+}
+
+async function saveDyLocationDraft(page, data, window, event, verifyLocation) {
+  const urlBefore = readPageUrl(page);
+  const textBefore = await readPageText(page);
+  let initial;
+  let draftVerdictOverride = { outcome: "unverified", evidence: "未能在抖音暂存页核对本次标题、简介及位置" };
+  try {
+    await clickDyPublish(page, true, async () => {
+      if (!/^https:\/\/creator\.douyin\.com\/creator-micro\/content\/post\/video\/?(?:\?|$)/.test(urlBefore)) {
+        throw new Error("抖音视频编辑页地址不符，已中止提交");
+      }
+      initial = await readDyDraftText(page);
+      if (!initial || (!initial.title && !initial.caption)) throw new Error("缺少可核验的抖音草稿内容");
+      await verifyLocation();
+      if (readPageUrl(page) !== urlBefore) throw new Error("抖音页面已切换，已中止提交");
+    });
+  } catch (error) {
+    error.noRetry = true;
+    throw error;
+  }
+  try {
+    await page.waitForFunction(() => {
+      if (location.origin !== "https://creator.douyin.com" || location.pathname !== "/creator-micro/content/upload") return false;
+      return Array.from(document.querySelectorAll("button,a,span")).some((el) =>
+        el.innerText.trim() === "继续编辑" && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+    }, { timeout: 15000, polling: 300 });
+    await page.goto(urlBefore, { waitUntil: "domcontentloaded", timeout: 30000 });
+    const end = Date.now() + 15000;
+    const sameText = (item) => item && item.title === initial.title && item.caption === initial.caption;
+    do {
+      if (sameText(await readDyDraftText(page)) &&
+          /^https:\/\/creator\.douyin\.com\/creator-micro\/content\/post\/video\/?(?:\?|$)/.test(readPageUrl(page))) {
+        const editorUrl = readPageUrl(page);
+        await verifyLocation(true);
+        // 地点可能晚于编辑器恢复，等待期间账号或文案可能变化。
+        if (!sameText(await readDyDraftText(page)) || readPageUrl(page) !== editorUrl) break;
+        draftVerdictOverride = { outcome: "verified", evidence: "重新打开抖音暂存页，标题、简介和位置一致" };
+        break;
+      }
+      await page.waitForTimeout(350);
+    } while (Date.now() < end);
+  } catch (_) { /* 提交已发出，重开失败时仅提示核对 */ }
+  await replyPublishOutcome({
+    page, data, window, event, urlBefore, textBefore, isDraftMode: true, draftVerdictOverride,
+    successMessage: "已确认抖音草稿保存成功",
+    extraPayload: draftVerdictOverride.outcome === "verified" ? {} : { draftUnverified: true },
+  });
+}
+
+async function clickDyPublish(page, isDraftMode, beforeClick) {
   const submitSelector = isDraftMode
     ? "#popover-tip-container+button"
     : "#popover-tip-container";
   const submitBtn = await page.waitForSelector(submitSelector, {
     timeout: WAIT_SELECTOR_APPEAR_MS,
   });
+  if (beforeClick) await beforeClick();
   const btnInfo = await submitBtn
     .evaluate((el) => ({
       tag: el.tagName,
-      text: String(el.innerText || el.textContent || "").trim().slice(0, 40),
-      disabled: Boolean(el.disabled),
+      text: String(el.innerText || el.textContent || "").replace(/\s+/g, "").slice(0, 40),
+      disabled: Boolean(el.disabled || el.getAttribute("aria-disabled") === "true" || el.isConnected === false),
     }))
     .catch(() => null);
+  // 草稿测试不能只相信按钮顺序；入口改版时宁可中止，也不能误触公开发布。
+  if (isDraftMode && (!btnInfo || btnInfo.disabled ||
+    !/^(?:暂存离开|(?:暂存|存|存为|保存|保存为|存入|保存至|保存到)草稿(?:箱)?)$/.test(btnInfo.text.replace(/\s+/g, "")))) {
+    const error = new Error("未能确认抖音存草稿按钮，已中止提交");
+    error.noRetry = true;
+    throw error;
+  }
   await submitBtn.click({ delay: 200 });
   console.log(
     isDraftMode
@@ -1850,6 +1919,7 @@ export default async function (page, data, window, event) {
       await selectDyVideoCollection(page, collectionName);
     }
 
+    const verifyLocation = await selectVideoLocation(page, "抖音", data.data?.address);
     // 挂车未确认成功时必须进入同一失败分支，不能继续发布无商品的视频。
     const productLink = resolveVideoLinkOption("抖音", data.publishOptions);
     if (productLink.enabled) await attachDyProductLink(page, productLink);
@@ -1858,6 +1928,11 @@ export default async function (page, data, window, event) {
     // 复核不过自动重填一轮，仍不过则中止——绝不带重复/空简介点发布
     await verifyDyDescriptionBeforePublish(page, text, data);
 
+    if (isDraftMode && verifyLocation) {
+      await saveDyLocationDraft(page, data, window, event, verifyLocation);
+      return;
+    }
+    if (verifyLocation) await verifyLocation();
     const urlBefore = readPageUrl(page);
     const textBefore = await readPageText(page);
     const publishClickedAt = Date.now();

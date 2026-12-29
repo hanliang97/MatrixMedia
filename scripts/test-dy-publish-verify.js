@@ -20,15 +20,19 @@ const root = path.join(__dirname, "..");
 const outDir = path.join(root, "test/.cache");
 fs.mkdirSync(outDir, { recursive: true });
 const outfile = path.join(outDir, "dyPublishVerify.cjs");
+const dyFile = path.join(root, "src/main/services/upLoad/dy.js");
 buildSync({
-  entryPoints: [path.join(root, "src/main/services/upLoad/dy.js")],
+  stdin: {
+    contents: fs.readFileSync(dyFile, "utf8") + "\nexport { saveDyLocationDraft };",
+    resolveDir: path.dirname(dyFile), sourcefile: dyFile,
+  },
   bundle: true,
   platform: "node",
   format: "cjs",
   outfile,
   external: ["electron"],
 });
-const { verifyDyPublishLanded } = require(outfile);
+const { verifyDyPublishLanded, saveDyLocationDraft } = require(outfile);
 
 const NOW = Date.now();
 // 与平台接口原始字段一致：description / create_time（秒）
@@ -58,7 +62,74 @@ function createPage({ rounds }) {
   };
 }
 
+// 在 test bundle 中额外导出私有函数，用仿真 DOM 跑真实的暂存、恢复判断和回执。
+async function testDyLocationDraft(mode) {
+  const editor = "https://creator.douyin.com/creator-micro/content/post/video?enter_from=publish_page";
+  const upload = "https://creator.douyin.com/creator-micro/content/upload";
+  const login = "https://creator.douyin.com/login";
+  const blocked = ["wrong-button", "switch", "aria-disabled", "detached", "suffix"].includes(mode);
+  let url = editor, reopened = false, changed = false, replies = [], clicks = 0, checks = [];
+  const visible = { getClientRects: () => [{}] };
+  const document = {
+    querySelector: (s) => s === "input.semi-input"
+      ? { ...visible, value: "同一标题" }
+      : { ...visible, textContent: reopened && (mode === "caption" || changed) ? "另一条简介" : "本次简介" },
+    querySelectorAll: () => [{ ...visible, innerText: "继续编辑" }],
+  };
+  const run = (fn, ...args) => require("node:vm").runInNewContext("(" + fn + ")(...args)", {
+    args, document, location: new URL(url), getComputedStyle: () => ({ visibility: "visible" }),
+  });
+  const page = {
+    url: () => url,
+    evaluate: async (fn, selector) => selector ? run(fn, selector) : "",
+    waitForSelector: async (selector) => {
+      assert.strictEqual(selector, "#popover-tip-container+button");
+      if (mode === "switch") url = login;
+      return {
+        evaluate: async (fn) => fn({
+          ...visible, tagName: "BUTTON", disabled: false, isConnected: mode !== "detached",
+          getAttribute: (key) => mode === "aria-disabled" && key === "aria-disabled" ? "true" : null,
+          innerText: mode === "wrong-button" ? "发布" : "暂存离开" + (mode === "suffix" ? " ".repeat(40) + "并发布" : ""),
+        }),
+        click: async () => {
+          clicks++;
+          if (mode === "click-error") throw new Error("点击后上下文断开");
+          url = mode === "login" ? login : upload;
+        },
+      };
+    },
+    waitForFunction: async (fn) => { if (!run(fn)) throw new Error("未出现上传页继续编辑"); },
+    goto: async (target) => { url = target; reopened = true; },
+    waitForTimeout: async () => { throw new Error("模拟恢复阶段等待超时"); },
+  };
+  const event = { reply: (_, payload) => replies.push(payload) };
+  const data = { pt: "抖音", publishMode: "draft", data: { address: "天河公园", title: "同一标题", description: "本次简介" } };
+  const request = saveDyLocationDraft(page, data, null, event, async (restored = false) => {
+    checks.push(restored);
+    if (restored && mode === "login-late") url = login;
+    if (restored && mode === "caption-late") changed = true;
+    if (restored && mode === "location") throw new Error("位置不一致");
+  });
+  if (blocked || mode === "click-error") {
+    await assert.rejects(request, (err) => err.noRetry === true);
+    assert.strictEqual(replies.length, 0);
+  } else {
+    await request;
+    assert.strictEqual(replies.length, 1);
+    assert.strictEqual(replies[0].draftVerified, mode === "ok");
+    assert.strictEqual(!!replies[0].draftUnverified, mode !== "ok");
+    assert.strictEqual(!!replies[0].needsAttention, mode !== "ok");
+    assert.strictEqual(reopened, mode !== "login");
+  }
+  assert.deepStrictEqual(checks, ["ok", "location", "login-late", "caption-late"].includes(mode) ? [false, true] : [false], mode);
+  assert.strictEqual(clicks, blocked ? 0 : 1, mode);
+}
+
 (async () => {
+  for (const mode of ["ok", "caption", "location", "login", "wrong-button", "click-error",
+    "switch", "login-late", "caption-late", "aria-disabled", "detached", "suffix"]) {
+    await testDyLocationDraft(mode);
+  }
   for (const fields of ['"id":7612345678901234018', '"id":7612345678901234000,"aweme_id":"7612345678901234018"']) {
     const raw = `{"status_code":0,"items":[{${fields},"description":"精度测试","create_time":${Math.floor(NOW / 1000)}}]}`;
     const page = createPage({ rounds: [{ raw }] });

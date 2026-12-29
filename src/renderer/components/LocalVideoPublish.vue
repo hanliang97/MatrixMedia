@@ -287,6 +287,14 @@
             >禁止下载此作品（仅快手生效：取消勾选「允许下载此作品」并校验终态，未确认会中止发布）</el-checkbox
           >
         </el-form-item>
+        <el-form-item label="所在位置">
+          <el-input
+            v-model="form.address"
+            clearable
+            placeholder="选填，地点全名或 省/市/区|地点全名"
+          />
+          <p class="bt2-tip">仅抖音、快手和视频号。重名、找不到或无法确认时会中止提交。</p>
+        </el-form-item>
         <el-form-item label="添加合集">
           <el-input
             v-model="form.collection"
@@ -808,6 +816,8 @@ import {
   normalizeVideoTags,
   validatePlatformTitle,
 } from "../../shared/videoMetadata.js";
+import { parseVideoAddress } from "../../shared/videoLocation.js";
+import { scheduledKey } from "../../main/services/scheduledDedupe.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
 import AiGenerateButton from "@/components/ai/AiGenerateButton.vue";
 
@@ -884,6 +894,7 @@ export default {
         // 横版封面绝对路径（4:3，如 1440×1080；B 站优先使用）
         horizontalCoverPath: "",
         noDownload: false,
+        address: "",
         collection: "",
       },
       thisShow: false,
@@ -1143,6 +1154,7 @@ export default {
         coverPath: "",
         horizontalCoverPath: "",
         noDownload: false,
+        address: "",
         collection: "",
       };
       this.thisShow = false;
@@ -1193,6 +1205,7 @@ export default {
           ? resolvePath(form.horizontalCoverPath.trim())
           : "",
         noDownload: form.noDownload === true,
+        address: String(form.address || "").trim(),
         collection: String(form.collection || "").trim(),
       };
       this.bqTags = parseBqToTags(form.tags || form.bq);
@@ -1311,6 +1324,7 @@ export default {
           coverPath: (this.form.coverPath || "").trim(),
           horizontalCoverPath: (this.form.horizontalCoverPath || "").trim(),
           noDownload: this.form.noDownload === true,
+          address: String(this.form.address || "").trim(),
           collection: String(this.form.collection || "").trim(),
         },
       };
@@ -1890,12 +1904,25 @@ export default {
       this.attrsVisible = false;
       this.metaVisible = true;
     },
+    validateVideoLocation(platforms) {
+      if (!String(this.form?.address || "").trim()) return true;
+      try {
+        for (const platform of platforms) {
+          parseVideoAddress(this.form.address, platform.pt);
+        }
+        return true;
+      } catch (error) {
+        this.$message.warning(error.message);
+        return false;
+      }
+    },
     onPlatformNext() {
       const platforms = this.checkedPlatformNodes;
       if (!platforms.length) {
         this.$message.warning("请至少选择一个平台");
         return;
       }
+      if (!this.validateVideoLocation(platforms)) return;
       // 先打开第 3 步，再关第 2 步，避免 platform close 误触发 resetState
       this.attrsVisible = true;
       this.platformVisible = false;
@@ -1954,6 +1981,7 @@ export default {
       this.republishContext = null;
       this.republishTextOtherName = "";
       this.form.noDownload = false;
+      this.form.address = "";
       this.form.collection = "";
       this.dirBatchFiles = [];
       this.attrsVisible = false;
@@ -2029,6 +2057,35 @@ export default {
       }
     },
 
+    // 桌面端直接写入本地排期，和 CLI 使用同一身份键，不能让更换地点的任务静默失效。
+    async writeLocalSchedules(requests) {
+      if (!requests.length) return 0;
+      const history = await dataRequest({ type: "get", fileName: "pushData", item: { page: 1, pageSize: 10000 } });
+      if (!history?.success || !history.data) {
+        this.$message.warning("无法核对已排期的地点，本次未创建本地定时任务");
+        return requests.length;
+      }
+      const pending = new Map();
+      for (const group of Object.values(history.data)) {
+        for (const row of group) {
+          if (row?.scheduledTask && row.publishStatus === "scheduled") pending.set(scheduledKey(row), row);
+        }
+      }
+      const writes = [];
+      for (const request of requests) {
+        const key = scheduledKey(request.item);
+        const existing = pending.get(key);
+        if (existing && (existing.address || request.item.address)) continue;
+        pending.set(key, request.item);
+        writes.push(dataRequest(request));
+      }
+      const duplicates = requests.length - writes.length;
+      const failed = (await Promise.all(writes)).filter(result => !result?.success).length;
+      if (duplicates) this.$message.warning(`已跳过 ${duplicates} 个重复排期，原任务地点未更改，请核对发布历史`);
+      if (failed) this.$message.warning(`${failed} 个定时任务未能写入，请核对发布历史`);
+      return duplicates + failed;
+    },
+
     async doSubmitBatchPublish(mode = "publish") {
       const isDraftMode = mode === "draft";
       // Directory batch mode
@@ -2045,6 +2102,7 @@ export default {
         this.$message.warning("请至少选择一个平台");
         return;
       }
+      if (!this.validateVideoLocation(platforms)) return;
       const linkError = this.validatePlatformVideoLinks(platforms);
       if (linkError) {
         this.$message.warning(linkError);
@@ -2133,7 +2191,7 @@ export default {
         const schedule = this.scheduleForPlatform(p, isDraftMode);
         if (schedule.mode === "local") {
           scheduledWriteTasks.push(
-            dataRequest({
+            {
               type: "add",
               fileName: "pushData",
               item: {
@@ -2153,6 +2211,7 @@ export default {
                 bq: video.data.bq,
                 creativeStatement: video.data.creativeStatement,
                 noDownload: video.data.noDownload === true,
+                address: video.data.address || "",
                 collection: video.data.collection || "",
                 publishOptions: video.publishOptions,
                 coverPath: video.data.coverPath || "",
@@ -2181,7 +2240,7 @@ export default {
                 lastPublishMessage: "等待定时发布",
                 lastPublishAt: Date.now(),
               },
-            })
+            }
           );
           submitted++;
           scheduledSubmitted++;
@@ -2231,6 +2290,7 @@ export default {
               bq: video.data.bq,
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
+              address: video.data.address || "",
               collection: video.data.collection || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
@@ -2270,6 +2330,7 @@ export default {
               bq: video.data.bq,
               creativeStatement: video.data.creativeStatement,
               noDownload: video.data.noDownload === true,
+              address: video.data.address || "",
               collection: video.data.collection || "",
               publishOptions: video.publishOptions,
               ...schedule.fields,
@@ -2316,7 +2377,10 @@ export default {
       }
 
       if (this.scheduledPublish && !isDraftMode) {
-        await Promise.all(scheduledWriteTasks);
+        const skipped = await this.writeLocalSchedules(scheduledWriteTasks);
+        submitted -= skipped;
+        scheduledSubmitted -= skipped;
+        if (skipped && !submitted) return;
         ipcRenderer.send("scheduledPublish:refresh");
       }
       if (submitted === 0) {
@@ -2509,6 +2573,8 @@ export default {
         this.$message.warning("请至少选择一个平台");
         return;
       }
+      if (!this.validateVideoLocation(platforms)) return;
+      const address = String(this.form?.address || "").trim();
       // 目录批量尚未传递账号级挂车参数，显式阻断，不能静默丢弃后裸发。
       if (platforms.some((row) =>
         /抖音|快手/.test(String(row.pt || "")) &&
@@ -2639,7 +2705,7 @@ export default {
 
           if (schedule.mode === "local") {
             scheduledWriteTasks.push(
-              dataRequest({
+              {
                 type: "add",
                 fileName: "pushData",
                 item: {
@@ -2658,6 +2724,7 @@ export default {
                   creativeStatement,
                   coverPath: fileRow.coverResolved || "",
                   noDownload: this.form.noDownload === true,
+                  address,
                   collection: String(this.form.collection || "").trim(),
                   filePath,
                   useragent: this.ptConfig[p.pt].useragent,
@@ -2689,7 +2756,7 @@ export default {
                   lastPublishMessage: "等待定时发布",
                   lastPublishAt: Date.now(),
                 },
-              })
+              }
             );
             submitted++;
             scheduledSubmitted++;
@@ -2713,6 +2780,7 @@ export default {
               creativeStatement,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
+              address,
               collection: String(this.form.collection || "").trim(),
             },
             textOtherName,
@@ -2745,6 +2813,7 @@ export default {
               creativeStatement,
               coverPath: fileRow.coverResolved || "",
               noDownload: this.form.noDownload === true,
+              address,
               collection: String(this.form.collection || "").trim(),
               filePath,
               useragent: this.ptConfig[p.pt].useragent,
@@ -2791,7 +2860,10 @@ export default {
       }
 
       if (this.scheduledPublish && !isDraftMode) {
-        await Promise.all(scheduledWriteTasks);
+        const skipped = await this.writeLocalSchedules(scheduledWriteTasks);
+        submitted -= skipped;
+        scheduledSubmitted -= skipped;
+        if (skipped && !submitted) return;
         ipcRenderer.send("scheduledPublish:refresh");
       }
 

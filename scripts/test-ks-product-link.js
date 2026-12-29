@@ -162,6 +162,11 @@ async function main() {
   // 原样执行 ks.js 的发布分支，只替换外部系统依赖；挂车模块使用真实实现。
   const imports = {
     "./ksProductLink.js": url(moduleSource),
+    "./ksDraftReadback.js": url(fs.readFileSync(path.join(root, "src/main/services/upLoad/ksDraftReadback.js"), "utf8")),
+    "./selectVideoLocation.js": url(`export async function selectVideoLocation(page, pt, address) {
+      if (address) throw new Error("挂车用例不应设置位置");
+      return null;
+    }`),
     "./textReadback.js": url(textReadbackSource),
     "../coverCompat.js": url(`export const normalizeCoverForUpload=async(p)=>p;`),
     "./publishOutcome.js": url(`

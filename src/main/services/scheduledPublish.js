@@ -117,6 +117,7 @@ export function buildTaskPayloadFromRecord(record) {
       horizontalCoverPath: record.horizontalCoverPath || "",
       // 快手禁下载红线参数：定时触发时从记录字段回传（GUI 勾选/CLI --no-download 落档）
       noDownload: record.noDownload === true,
+      address: String(record.address || "").trim(),
       collection: String(record.collection || "").trim(),
     },
     textOtherName: record.textOtherName || "",
@@ -218,6 +219,23 @@ export function shouldStillPublishScheduledRecord(date, id) {
   return { ok: true };
 }
 
+// 定时发布遇到视频号挂链失败时可能转存带位置的草稿，不能计作公开发布成功。
+export function scheduledPublishResult(payload) {
+  const ok = payload?.status === true;
+  const abnormal = ok && payload.publishAbnormal === true;
+  const draft = ok && !abnormal && payload.needsAttention === true && payload.outcome === "draft_saved";
+  const unverified = ok && !abnormal && (payload.draftUnverified === true || payload.outcome === "draft_unverified");
+  const status = abnormal ? "abnormal" : unverified ? "draft_unverified" : draft ? "draft" : ok ? "success" : "failed";
+  return {
+    publishStatus: status,
+    publishSuccessCount: status === "success" || status === "draft" ? 1 : 0,
+    publishFailCount: ok ? 0 : 1,
+    publishAbnormalCount: abnormal ? 1 : 0,
+    ...(draft || unverified ? { needsAttention: true, publishMode: "draft", publishToDraft: true } : {}),
+    ...(typeof payload?.draftVerified === "boolean" ? { draftVerified: payload.draftVerified } : {}),
+  };
+}
+
 function finishScheduledRecord(record, payload) {
   if (payload && payload.skipped) {
     updateRecord(record, {
@@ -231,22 +249,19 @@ function finishScheduledRecord(record, payload) {
     return;
   }
   const ok = payload && payload.status === true;
-  const abnormal = ok && payload.publishAbnormal === true;
-  const unverifiedDraft = ok && payload.draftUnverified === true;
+  const result = scheduledPublishResult(payload);
   // 失败/异常时主进程已在发布页截了图，落库后视频管理里可点开回看
   const failScreenshot =
     (payload && payload.failScreenshot) || record.failScreenshot;
   updateRecord(record, {
-    publishStatus: abnormal ? "abnormal" : unverifiedDraft ? "draft_unverified" : ok ? "success" : "failed",
-    publishSuccessCount: ok && !abnormal && !unverifiedDraft ? 1 : 0,
-    publishFailCount: ok ? 0 : 1,
-    publishAbnormalCount: abnormal ? 1 : 0,
-    ...(ok && !abnormal ? {} : { failScreenshot }),
+    ...result,
+    ...(ok && !result.publishAbnormalCount ? {} : { failScreenshot }),
     ...(record.textType === "article" && payload?.title ? { bt: payload.title, textOtherName: payload.title, bookName: payload.title } : {}),
     ...(payload?.reviewStatus === "pending" ? { reviewStatus: "pending" } : {}),
     ...(payload?.publishVerified && payload.publishWorkUrl ? { publishVerified: true, publishWorkUrl: payload.publishWorkUrl } : {}),
     lastPublishMessage:
-      (payload && payload.message) || (ok ? "发布成功" : "发布失败"),
+      payload?.message || (result.publishStatus === "draft" ? "已转存草稿" :
+        result.publishStatus === "draft_unverified" ? "草稿待核对" : ok ? "发布成功" : "发布失败"),
     lastPublishAt: Date.now(),
   });
 }
