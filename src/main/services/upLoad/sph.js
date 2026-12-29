@@ -514,6 +514,49 @@ export async function verifySphPublishLanded(
   return { verified: false, evidence: lastNote };
 }
 
+// 浏览器端：出镜人提醒可能在转码期间或点击发表后才出现。每次重新取影子树，
+// 只确认这条提醒，不点其他弹窗的主按钮，也不再次点击发表。
+export function watchSphAppearanceNoticeInPage() {
+  let lastButton = null;
+  const textOf = (el) => String(el.innerText || "").replace(/\s+/g, "");
+  const visible = (el) => {
+    if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 &&
+      r.left < window.innerWidth && r.top < window.innerHeight;
+  };
+  const check = () => {
+    const shadow = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot;
+    for (const root of [shadow, document]) {
+      if (!root) continue;
+      for (const dialog of root.querySelectorAll('.weui-desktop-dialog, [role="dialog"], .ant-modal-content')) {
+        if (!visible(dialog)) continue;
+        const text = textOf(dialog);
+        if (!text.includes("以下事项需注意") ||
+            !/出镜人身份验证|真人出镜.*出镜人形象完成验证/.test(text)) continue;
+        for (const button of dialog.querySelectorAll('button, [role="button"], .weui-desktop-btn')) {
+          if (textOf(button) !== "我知道了" || !visible(button) ||
+              button.disabled || button.getAttribute("aria-disabled") === "true" ||
+              button.classList.contains("weui-desktop-btn_disabled")) continue;
+          if (button !== lastButton) {
+            lastButton = button;
+            button.click();
+          }
+          break;
+        }
+        return dialog;
+      }
+    }
+    lastButton = null;
+    return null;
+  };
+  check();
+  const timer = setInterval(check, 300);
+  return { check, stop: () => clearInterval(timer) };
+}
+
 /**
  * 读取发表页当前「可见」弹窗/toast 的文本。
  * 视频号保存成功的 toast 文案是「已保存」（绿色对勾，存活约 2-3 秒）；
@@ -521,9 +564,11 @@ export async function verifySphPublishLanded(
  * 只看 computed display/visibility 会把模板当真——必须用 checkVisibility。
  * @returns {Promise<string[]>} 当前可见的弹窗/toast 文本列表（可能多个并存）
  */
-async function readVisibleSphDialogTexts(page) {
+async function readVisibleSphDialogTexts(page, notices) {
   try {
-    return await page.evaluate(() => {
+    return await page.evaluate((watcher) => {
+      // 弹窗可能恰好在两次检查之间出现，关闭动画期间也不能把它当作草稿被拒。
+      const notice = watcher.check();
       const app = document.querySelector("wujie-app.wujie_iframe");
       const root = app && app.shadowRoot;
       if (!root) return [];
@@ -532,6 +577,7 @@ async function readVisibleSphDialogTexts(page) {
       );
       const out = [];
       for (const d of nodes) {
+        if (notice && (notice.contains(d) || d.contains(notice))) continue;
         let visible = false;
         try {
           visible =
@@ -559,7 +605,7 @@ async function readVisibleSphDialogTexts(page) {
         if (out.length >= 5) break;
       }
       return out;
-    });
+    }, notices);
   } catch (_) {
     return [];
   }
@@ -573,7 +619,7 @@ async function clickSphPublishButton(page) {
   await page.waitForTimeout(1000);
 }
 
-async function waitSphUploadProcessing(page) {
+async function waitSphUploadProcessing(page, notices) {
   await pollPageUntil(
     page,
     () => {
@@ -587,15 +633,25 @@ async function waitSphUploadProcessing(page) {
     "等待视频处理超时（未出现「删除」标签）"
   );
   await page.waitForTimeout(2000);
+
+  // 确认弹窗已关闭再操作封面或提交。没有弹窗时立即返回。
+  try {
+    await page.waitForFunction((watcher) => !watcher.check(), {
+      polling: 150, timeout: 5000,
+    }, notices);
+  } catch (error) {
+    if (error.name !== "TimeoutError") throw error;
+    throw new Error("视频号出镜人验证提醒未关闭，请检查「我知道了」按钮");
+  }
 }
 
-async function fallbackLinkFailureToDraft(page, data, window, event, error) {
+async function fallbackLinkFailureToDraft(page, data, window, event, error, notices) {
   const detail =
     (error && error.message) ||
     (typeof error === "string" ? error : String(error));
   try {
     // 链接在表单前半段填写；失败时仍需等待视频处理完成后才能可靠保存草稿。
-    await waitSphUploadProcessing(page);
+    await waitSphUploadProcessing(page, notices);
     await clickSphDraftButton(page);
     event.reply("puppeteerFile-done", {
       ...data,
@@ -665,22 +721,21 @@ export default async function (page, data, window, event) {
 }
 
 async function publishSphVideo(page, data, window, event, native = null) {
-  const isDraftMode =
-    data.publishMode === "draft" || data.publishToDraft === true;
-
   console.log(data);
   await page.waitForTimeout(1000 * 5);
+  let notices;
   try {
-    const sel = 'wujie-app.wujie_iframe >>> input[type="file"]';
-
-    const uploadInput = await page.waitForSelector(sel, {
-      timeout: WAIT_SELECTOR_APPEAR_MS,
-    });
+    // 上传控件可能晚于 wujie 容器挂载，外层文档的 MutationObserver 看不到影子树内的变化。
+    const uploadInput = await page.waitForFunction(
+      () => document.querySelector("wujie-app.wujie_iframe")?.shadowRoot?.querySelector('input[type="file"]'),
+      { polling: 400, timeout: WAIT_SELECTOR_APPEAR_MS }
+    );
     if (!uploadInput) throw new Error("上传 input 不存在");
     await uploadInput.uploadFile(path.resolve(data.filePath));
     await uploadInput.evaluate((el) => {
       el.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    notices = await page.evaluateHandle(watchSphAppearanceNoticeInPage);
   } catch (err) {
     console.error("❌ 文件上传失败:", err);
     // 上传失败必须阻断：文件没进上传区还继续填表点发表，会发出残缺作品（PR #52）
@@ -695,6 +750,18 @@ async function publishSphVideo(page, data, window, event, native = null) {
     return;
   }
 
+  try {
+    await completeSphVideo(page, data, window, event, native, notices);
+  } finally {
+    // 发布后可能已跳转或关窗，旧页面的执行上下文随之销毁。
+    await notices.evaluate((watcher) => watcher.stop()).catch(() => {});
+    await notices.dispose().catch(() => {});
+  }
+}
+
+async function completeSphVideo(page, data, window, event, native, notices) {
+  const isDraftMode =
+    data.publishMode === "draft" || data.publishToDraft === true;
   let text;
   try {
     text = native?.text || buildSphVideoText(data);
@@ -805,7 +872,8 @@ async function publishSphVideo(page, data, window, event, native = null) {
           data,
           window,
           event,
-          linkError
+          linkError,
+          notices
         );
         if (handled) return;
       }
@@ -824,7 +892,7 @@ async function publishSphVideo(page, data, window, event, native = null) {
     }
 
     await tryDeclareOriginal(page);
-    await waitSphUploadProcessing(page);
+    await waitSphUploadProcessing(page, notices);
 
     // 自定义封面：仅当传入 coverPath；失败抛错中止本次发布
     // （封面是缩略图点击的命脉，不允许静默跳过——与抖音流程同策略）
@@ -867,7 +935,7 @@ async function publishSphVideo(page, data, window, event, native = null) {
       const deadline = Date.now() + 6000;
       do {
         try {
-          const visible = await readVisibleSphDialogTexts(page);
+          const visible = await readVisibleSphDialogTexts(page, notices);
           // 「将此次编辑保留?」为常驻隐藏模板（保存成功后仍会误捕），排除
           const bad = visible.find((t) => !/将此次编辑保留/.test(t));
           if (bad) {

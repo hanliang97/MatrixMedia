@@ -27,7 +27,53 @@ buildSync({
   outfile,
   external: ["electron"],
 });
-const { verifySphPublishLanded } = require(outfile);
+const { verifySphPublishLanded, watchSphAppearanceNoticeInPage } = require(outfile);
+
+// 像 Puppeteer 一样将函数单独注入，确保不依赖打包前的模块作用域。
+function testAppearanceNotice() {
+  const root = { dialogs: [], querySelectorAll() { return this.dialogs; } };
+  const document = { ...root, querySelector: () => ({ shadowRoot: root }) };
+  let tick;
+  const watcher = require("node:vm").runInNewContext(`(${watchSphAppearanceNoticeInPage})()`, {
+    document,
+    window: { innerWidth: 1024, innerHeight: 768 },
+    setInterval(fn) { tick = fn; return 1; },
+    clearInterval(id) { assert.equal(id, 1); tick = null; },
+  });
+  assert.equal(watcher.check(), null, "无提醒时直接继续");
+  const visible = {
+    checkVisibility: () => true,
+    getBoundingClientRect: () => ({ width: 120, height: 40, left: 20, top: 30, right: 140, bottom: 70 }),
+  };
+  const button = {
+    ...visible, innerText: "我 知道了", getAttribute: () => null,
+    classList: { contains: () => false }, disabled: true,
+    click() { this.count++; }, count: 0,
+  };
+  const wrong = { ...button, disabled: false, click: () => assert.fail("误点无关按钮") };
+  const dialog = {
+    ...visible, innerText: "以下事项需注意\n真人出镜需要用出镜人形象完成验证",
+    querySelectorAll: () => [{ ...wrong, innerText: "去验证" }, button],
+  };
+  root.dialogs = [
+    { ...dialog, checkVisibility: () => false, querySelectorAll: () => [wrong] },
+    { ...dialog, innerText: "以下事项需注意 声明原创", querySelectorAll: () => [wrong] },
+    dialog,
+  ];
+  tick();
+  assert.equal(button.count, 0, "按钮禁用时等待");
+  button.disabled = false;
+  tick();
+  assert.equal(watcher.check(), dialog);
+  assert.equal(button.count, 1, "延迟出现的提醒只点一次");
+  root.dialogs = [];
+  assert.equal(watcher.check(), null, "关闭后恢复流程");
+  document.dialogs = [{ ...dialog, innerText: "以下事项需注意 请完成出镜人身份验证" }];
+  tick();
+  assert.equal(button.count, 2, "挂在外层页面的提醒也能处理");
+  watcher.stop();
+  assert.equal(tick, null, "任务结束后停止检查");
+}
 
 const NOW = Date.now();
 // post_list 原始结构：desc.description / desc.shortTitle[0].shortTitle / createTime（秒）
@@ -59,6 +105,7 @@ function createPage({ rounds }) {
 }
 
 (async () => {
+  testAppearanceNotice();
   // 1. description 命中
   {
     const page = createPage({ rounds: [{ items: [workDesc("o1", "新作品标题", NOW)] }] });
