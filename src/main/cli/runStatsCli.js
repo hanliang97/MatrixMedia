@@ -64,12 +64,12 @@ export async function runStatsCli({ action, platform, phone, accountId: requeste
     let data, meta;
     try {
       const partition = buildAccountPartition(account.accountKey, platform);
-      data = await collectAccount({ partition, platform });
+      data = await collectAccount({ partition, platform, accountId });
       meta = store.saveCollection(accountId, data);
     } catch (err) {
-      let message = err?.code === "NOT_LOGGED_IN" ? "登录已失效，请重新登录" : "同步失败，请检查登录状态、网络和本地统计目录";
+      let message;
       try {
-        store.recordCollectionFailure(accountId, err);
+        message = store.recordCollectionFailure(accountId, err, data ? "WRITE" : "COLLECT") || "账号历史归属待确认";
       } catch (_) {
         message = "同步失败，无法保存失败状态，请检查本地统计目录";
       }

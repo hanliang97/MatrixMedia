@@ -16,6 +16,7 @@ const path = require("path");
 const { randomUUID } = require("crypto");
 const { app } = require("electron");
 const accountRegistry = require("./accountRegistry");
+const { describeFailure, failureCode } = require("./failure");
 const { workKeys, webLink } = require("../../../shared/ledgerLink.cjs");
 
 const METRIC_KEYS = ["fans", "plays", "likes", "comments", "favorites", "shares"];
@@ -382,6 +383,7 @@ function collectionMeta(data) {
     lastSuccessAt,
     lastErrorCode: "",
     lastError: "",
+    hasFailureScreenshot: false,
     workCount: data.works.length,
     overview: data.overview || {},
     collection: data.collection || {},
@@ -484,14 +486,17 @@ function collectionReport(meta, latest) {
 }
 
 // 失败只记录本次尝试，保留最近成功时间和数据，不保存平台返回的网页内容。
-function recordCollectionFailure(accountId, error) {
+function recordCollectionFailure(accountId, error, stage) {
   if (ledgerConflictIds().has(accountId)) return;
-  const login = error?.code === "NOT_LOGGED_IN";
+  const code = failureCode(error, stage);
+  const { reason, advice } = describeFailure(code);
   writeMetaById(accountId, {
-    lastAttemptAt: Date.now(),
-    lastErrorCode: login ? "NOT_LOGGED_IN" : "COLLECTION_FAILED",
-    lastError: login ? "登录已失效，请重新登录" : "同步失败，请检查登录状态和网络后重试",
+    lastAttemptAt: error?.at || Date.now(),
+    lastErrorCode: code,
+    lastError: reason,
+    hasFailureScreenshot: error?.hasScreenshot === true,
   });
+  return reason + "，" + advice;
 }
 
 /* ---------------- legacy migration ---------------- */
