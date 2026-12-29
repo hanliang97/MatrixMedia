@@ -1,6 +1,7 @@
 "use strict";
 
 const { ADAPTERS } = require("./adapters");
+const { describeFailure } = require("./failure");
 const { webLink, workKeys } = require("../../../shared/ledgerLink.cjs");
 
 function metric(value) {
@@ -80,9 +81,28 @@ function summarize(account, snapshot, blocked = "", rows = workRows(snapshot.wor
            result.workCount !== null) result.status = "成功";
   else result.status = "部分成功";
   if (result.status === "失败") {
-    result.hint = meta.lastErrorCode === "NOT_LOGGED_IN" ? "请在媒体平台管理重新登录" : "同步失败，请检查平台登录状态或稍后重试";
+    result.issue = {
+      ...describeFailure(meta.lastErrorCode), at: timestamp(meta.lastAttemptAt),
+      hasScreenshot: meta.hasFailureScreenshot === true && !!timestamp(meta.lastAttemptAt),
+    };
+    result.hint = result.issue.reason + "，" + result.issue.advice;
+  } else if (result.status === "读取失败") {
+    result.issue = describeFailure("READ");
+    result.hint = result.issue.reason;
   } else if (result.status === "部分成功") {
-    result.hint = result.paginationComplete ? "部分指标缺失或统计范围未确认" : "未确认作品列表已全部采集";
+    const missing = [];
+    if (result.fans === null) missing.push("未获取粉丝数");
+    for (const [key, label] of [["plays", "阅读 / 播放"], ["comments", "评论"]]) {
+      if (result[key] === null) missing.push("未获取" + label + "数");
+      else if (result[key + "Scope"] === "部分") missing.push("仅获取部分" + label + "数据");
+      else if (result[key + "Scope"] === "范围未知") missing.push(label + "统计范围未确认");
+      else if (result[key + "Scope"] !== "累计") missing.push(label + "仅覆盖" + result[key + "Scope"]);
+    }
+    if (!result.paginationComplete) missing.push("未确认作品列表已全部采集");
+    else if (result.workCount === null) missing.push("未确认作品总数");
+    result.hint = missing.join("，");
+    result.issue = { stage: "核对统计数据", reason: result.hint, at: result.lastSuccessAt,
+      advice: "可稍后重新同步。台账只汇总已确认的累计数据。" };
   } else if (result.status === "待接入") {
     result.hint = "该平台暂无账号统计接口";
   }

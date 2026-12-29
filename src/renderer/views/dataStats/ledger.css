@@ -67,6 +67,10 @@ tbody tr:hover { background: var(--bg); }
 th.drill { background: var(--bg); }
 .badge { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 12px; }
 .badge::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+button.issue-link { font-size: 12px; text-decoration: underline dotted; text-underline-offset: 3px; }
+button.issue-link:hover { text-decoration-style: solid; }
+button.issue-link.bad { color: var(--err); }
+button.issue-link.warn { color: var(--warn); }
 .ok { color: var(--ok); }
 .bad { color: var(--err); }
 .warn { color: var(--warn); }

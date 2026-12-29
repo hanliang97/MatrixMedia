@@ -11,6 +11,8 @@ const { BrowserWindow } = require("electron");
 const { baseDir } = require("./store");
 const { ADAPTERS } = require("./adapters");
 const { PRELOAD_SOURCE } = require("./preloadSource");
+const { collectionErrorCode, describeFailure } = require("./failure");
+const { captureFailure } = require("./failureScreenshot");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,11 +32,12 @@ function ensureSnifferPreloadPath() {
  * @param {object} opts
  * @param {string} opts.partition  例如 persist:123抖音
  * @param {string} opts.platform   平台中文名（ADAPTERS 键）
+ * @param {string} [opts.accountId] 仅统计同步传入，发布核对不保存台账截图
  * @param {number} [opts.timeoutMs] 单账号总超时
  * @param {AbortSignal} [opts.signal] 调用方已取得回执或到达核验时限时关闭隐藏窗口
  * @returns {Promise<{overview, fansHistory, works, collectedAt}>}
  */
-async function collectAccount({ partition, platform, timeoutMs = 120000, worksOnly = false, recent = false, article = false, signal }) {
+async function collectAccount({ partition, platform, accountId, timeoutMs = 120000, worksOnly = false, recent = false, article = false, signal }) {
   signal?.throwIfAborted();
   const adapter = article
     ? require("./articleAdapters").articleAdapter(platform, require("../../config/ptConfig").default[platform])
@@ -66,11 +69,13 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
     }
   };
   signal?.addEventListener("abort", closeWindow, { once: true });
+  let phase = "PAGE_LOAD";
+  let crashed = false;
   try {
     if (article) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     if (adapter.userAgent) win.webContents.setUserAgent(adapter.userAgent);
     win.webContents.on("render-process-gone", () => {
-      /* 窗口崩溃由超时兜底 */
+      crashed = true;
     });
 
     // 签名嗅探（如快手 __NS_sig3）：页面自身请求带出的签名，捕获后注入页面复用
@@ -102,6 +107,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
       throw err;
     }
 
+    phase = "PAGE_INIT";
     await sleep(adapter.settleMs || 5000); // 等平台 SDK 初始化
     signal?.throwIfAborted();
 
@@ -118,6 +124,7 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
       );
     }
 
+    phase = "COLLECT";
     const result = await Promise.race([
       (async () => {
         if (adapter.openHistory) await adapter.openHistory(win.webContents);
@@ -146,6 +153,12 @@ async function collectAccount({ partition, platform, timeoutMs = 120000, worksOn
       collection: result.collection || {},
       collectedAt: Date.now(),
     };
+  } catch (error) {
+    if (!accountId || signal?.aborted) throw error;
+    const at = Date.now();
+    const code = crashed ? "PAGE_GONE" : collectionErrorCode(error, phase);
+    const hasScreenshot = !crashed && await captureFailure(win, accountId, at);
+    throw Object.assign(new Error(describeFailure(code).reason), { code, at, hasScreenshot });
   } finally {
     signal?.removeEventListener("abort", closeWindow);
     closeWindow();

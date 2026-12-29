@@ -366,6 +366,7 @@ curl -X POST http://127.0.0.1:30088/publish \
 - 平台支持短码（`dy` `sph` `blbl` `bjh` `tt` `ks` `xhs`）或中文名
 - 必须提供当前 GUI 的 `X-Matrix-Token`。以下示例从本机环境变量读取，勿将其写入脚本或提交到版本库。
 - `POST /stats/sync` 和 `GET /stats` 都返回 `overview`、`workCount`、`lastSuccessAt`、`metricMeta` 和 `collection`。各项指标应结合来源、范围和完整性使用，部分作品合计不计入累计。
+- `POST /stats/sync` 采集失败时会尝试保存平台页面截图，仅在本机保留 14 天。点击桌面端「账号台账」中的「失败」查看详情，HTTP 响应不包含截图。
 - `GET /stats/work` 的 `title` 与 `workId` 二选一：两个都给或都不给返回 `400`；ID 不存在或在本库重复时返回 `success=false`，不会回退到标题查询。同一账号有同名视频时只能按 `workId` 区分。
 
 ```bash

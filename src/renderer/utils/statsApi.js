@@ -93,6 +93,12 @@ export function getLedgerAccounts() {
   return ipcRenderer.invoke("stats:ledger");
 }
 
+export function viewFailureScreenshot(row, external = false) {
+  return ipcRenderer.invoke("stats:failure-screenshot", {
+    accountId: row.accountId, at: row.issue.at, external,
+  });
+}
+
 export function getLedgerWorks(accountId) {
   if (!accountId) throw new Error("缺少账号 ID");
   return ipcRenderer.invoke("stats:ledger", { accountId });

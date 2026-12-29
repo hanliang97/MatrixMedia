@@ -213,13 +213,15 @@ router.post("/stats/sync", async function (req, res) {
   }
   const startedAt = Date.now();
   let identity;
+  let data;
   try {
     const { collectAccount } = require("../../services/dataStats/collector.js");
     const store = require("../../services/dataStats/store.js");
     identity = await registerStatsIdentity(store, phone, pt, accountKey);
-    const data = await collectAccount({
+    data = await collectAccount({
       partition: identity.partition,
       platform: pt,
+      accountId: identity.accountId,
     });
     const meta = store.saveCollection(identity.accountId, data);
     store.tryAppendCollectLog({
@@ -243,10 +245,10 @@ router.post("/stats/sync", async function (req, res) {
       fansHistoryPoints: data.fansHistory.length,
     });
   } catch (error) {
-    const message = String((error && error.message) || error);
+    let message = identity ? "无法保存同步失败记录，请检查本地统计目录" : String((error && error.message) || error);
     try {
       const store = require("../../services/dataStats/store.js");
-      if (identity) store.recordCollectionFailure(identity.accountId, error);
+      if (identity) message = store.recordCollectionFailure(identity.accountId, error, data ? "WRITE" : "COLLECT") || "账号历史归属待确认";
       store.tryAppendCollectLog({
         startedAt,
         finishedAt: Date.now(),
