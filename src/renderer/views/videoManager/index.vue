@@ -114,37 +114,41 @@
                     </template>
                   </div>
                   <div class="progress-detail">
-                    <span class="progress-count"
-                      >重发 {{ normalizeCount(sub.republishCount) }} 次</span
-                    >
-                    <span class="progress-count success"
-                      >成功 {{ normalizeCount(sub.publishSuccessCount) }}</span
-                    >
-                    <span
-                      class="progress-count fail"
-                      :class="{ 'fail-clickable': hasFailScreenshot(sub) }"
-                      :title="
-                        hasFailScreenshot(sub)
-                          ? '点击查看发布失败时的页面截图'
-                          : ''
-                      "
-                      @click="hasFailScreenshot(sub) && openFailScreenshot(scope.row, sub)"
-                      >失败 {{ normalizeCount(sub.publishFailCount) }}</span
-                    >
-                    <span
-                      v-if="normalizeCount(sub.publishAbnormalCount) > 0"
-                      class="progress-count fail"
-                      :class="{ 'fail-clickable': hasFailScreenshot(sub) }"
-                      :title="
-                        hasFailScreenshot(sub)
-                          ? '点击查看发布异常时的页面截图'
-                          : ''
-                      "
-                      @click="hasFailScreenshot(sub) && openFailScreenshot(scope.row, sub)"
-                      >异常
-                      {{ normalizeCount(sub.publishAbnormalCount) }}</span
-                    >
+                    <template v-if="showPublishCounts(sub)">
+                      <span class="progress-count"
+                        >重发 {{ normalizeCount(sub.republishCount) }} 次</span
+                      >
+                      <span class="progress-count success"
+                        >成功 {{ normalizeCount(sub.publishSuccessCount) }}</span
+                      >
+                      <span
+                        class="progress-count fail"
+                        :class="{ 'fail-clickable': hasFailScreenshot(sub) }"
+                        :title="
+                          hasFailScreenshot(sub)
+                            ? '点击查看发布失败时的页面截图'
+                            : ''
+                        "
+                        @click="hasFailScreenshot(sub) && openFailScreenshot(scope.row, sub)"
+                        >失败 {{ normalizeCount(sub.publishFailCount) }}</span
+                      >
+                      <span
+                        v-if="normalizeCount(sub.publishAbnormalCount) > 0"
+                        class="progress-count fail"
+                        :class="{ 'fail-clickable': hasFailScreenshot(sub) }"
+                        :title="
+                          hasFailScreenshot(sub)
+                            ? '点击查看发布异常时的页面截图'
+                            : ''
+                        "
+                        @click="hasFailScreenshot(sub) && openFailScreenshot(scope.row, sub)"
+                        >异常
+                        {{ normalizeCount(sub.publishAbnormalCount) }}</span
+                      >
+                    </template>
+                    <ScheduleStatus v-if="isScheduled(sub)" :record="sub" />
                     <el-tag
+                      v-else
                       size="mini"
                       :type="publishStatusType(sub.publishStatus, sub.reviewStatus, workLinkStatus(sub))"
                       >{{ publishStatusText(sub.publishStatus, sub.reviewStatus, sub.pt, workLinkStatus(sub)) }}</el-tag
@@ -188,11 +192,10 @@
                   获取状态
                 </el-button>
                 <el-popconfirm
-                  confirm-button-text="删除"
+                  v-bind="deleteConfirmOptions(scope.row)"
                   cancel-button-text="取消"
                   icon="el-icon-info"
                   icon-color="red"
-                  title="确定删除这条记录吗？"
                   @confirm="handleDelete(scope.row, index)"
                 >
                   <el-button slot="reference" type="danger" size="mini"
@@ -270,6 +273,8 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
+import ScheduleStatus from "./ScheduleStatus.vue";
+import { deleteConfirmOptions } from "./scheduleDisplay.js";
 import { articleDocumentPath } from "@/utils/articleRepublish";
 import { recordZhihuStatement } from "../../../shared/zhihuStatement.js";
 import { recordGzhStatement, recordGzhMassNotify } from "../../../shared/gzhStatement.js";
@@ -298,6 +303,7 @@ export default {
   components: {
     LocalVideoPublish,
     LocalArticlePublish,
+    ScheduleStatus,
   },
   data() {
     return {
@@ -365,6 +371,7 @@ export default {
   },
   methods: {
     accountDisplayLabel,
+    deleteConfirmOptions,
     startActiveWindowPolling() {
       this.refreshActivePublishWindows();
       if (this._activeWindowTimer) return;
@@ -644,6 +651,13 @@ export default {
       const n = Number(v);
       return Number.isFinite(n) && n >= 0 ? n : 0;
     },
+    isScheduled(row) {
+      return row.publishStatus === "scheduled" || row.publishStatus === "native_scheduled";
+    },
+    showPublishCounts(row) {
+      return !this.isScheduled(row) || row.republishCount > 0 || row.publishSuccessCount > 0 ||
+        row.publishFailCount > 0 || row.publishAbnormalCount > 0;
+    },
     // ── 发布失败截图 ────────────────────────────────────────────
     // 主进程在平台 handler 失败、或「发布会话疑似没发出去」时截图，
     // 文件名随 donePayload.failScreenshot 返回。这里只负责落库 + 展示。
@@ -719,7 +733,7 @@ export default {
         status === "abnormal"
       )
         return "danger";
-      if (status === "scheduled" || status === "native_scheduled" || status === "skipped") return "info";
+      if (status === "skipped") return "info";
       if (status === "draft") return "info";
       // 草稿点了保存但平台无草稿箱可核验：不算失败，用 warning 提示人工确认
       if (status === "draft_unverified") return "warning";
