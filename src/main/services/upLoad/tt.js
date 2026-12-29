@@ -1,6 +1,5 @@
 import path from "path";
-import fs from "fs";
-import { normalizeCoverForUpload } from "../coverCompat.js";
+import { setToutiaoVideoCover } from "./ttVideoCover.js";
 import {
   readPageUrl,
   replyPublishFailure,
@@ -350,26 +349,18 @@ async function setToutiaoCover(
 ) {
   const coverMode = getToutiaoCoverMode({ hasTagSelector });
   const coverItemSelector = getToutiaoCoverItemSelector();
-  // 用户传了封面就必须用用户的图，不许静默降级成系统候选图；
-  // 只有没传封面时才走系统候选图兜底。
-  const useCustomCover = Boolean(userCoverPath);
-  const srcBefore = useCustomCover ? await readToutiaoCoverSrc(page) : "";
+  if (userCoverPath) {
+    await setToutiaoVideoCover(page, userCoverPath, hasTagSelector, setPublishStage);
+    setPublishStage("封面设置完成");
+    return;
+  }
+  // 老版提供候选图，新版可以直接进入下一步。
   let coverItems = [];
-  if (useCustomCover) {
-    setPublishStage("上传自定义封面");
-    await uploadToutiaoCoverFile(page, userCoverPath);
-  } else {
-    // 新版头条不再让用户从系统封面里挑一张，弹窗一打开就能直接「下一步」。
-    // 给候选图一个短超时，找到就挑第一张兼容老版；找不到直接跳过进入下一步。
-    try {
-      await page.waitForSelector(coverItemSelector, {
-        visible: true,
-        timeout: 5000,
-      });
-      coverItems = await page.$$(coverItemSelector);
-    } catch (_) {
-      /* 新版无候选图，跳过 */
-    }
+  try {
+    await page.waitForSelector(coverItemSelector, { visible: true, timeout: 5000 });
+    coverItems = await page.$$(coverItemSelector);
+  } catch (_) {
+    /* 新版无候选图 */
   }
   if (coverItems.length) {
     await coverItems[0].evaluate((element) => {
@@ -378,7 +369,7 @@ async function setToutiaoCover(
     });
     await page.waitForTimeout(3000);
     console.log(`选择${coverMode === "horizontal" ? "横屏" : "竖屏"}系统封面`);
-  } else if (!useCustomCover) {
+  } else {
     console.log("头条封面弹窗无系统候选图，直接进入下一步");
   }
   // 「下一步」按钮：新版结构是 .footer.undefined > .m-button.red，老版是 .m-poster-upgrade .footer .m-button。
@@ -509,8 +500,6 @@ async function setToutiaoCover(
 
   // 裁剪按钮：新版很可能自动完成裁剪，按钮永远 cannot-click。
   // 缩短等待 + 失败后无条件继续，不再阻断后续 btn-sure 流程。
-  // 但用户传了封面时不能这样放水：裁剪按钮不可点说明编辑器里没有用户的图，
-  // 封面没设上，直接中止发布。
   const clipBtn = await page.$(".base-content-wrap .clip-btn");
   if (clipBtn) {
     try {
@@ -518,7 +507,7 @@ async function setToutiaoCover(
         page,
         ".base-content-wrap .clip-btn",
         "头条封面裁剪按钮",
-        useCustomCover ? 15000 : 3000
+        3000
       );
       await page.waitForTimeout(500);
       setPublishStage("裁剪完成");
@@ -526,18 +515,10 @@ async function setToutiaoCover(
     } catch (e) {
       console.log("[tt] 裁剪按钮点击失败，跳过:", e?.message || e);
       await dumpCoverEditorState("clip-fail");
-      if (useCustomCover) {
-        throw new Error(
-          `用户封面已上传但裁剪按钮不可点，封面未设上：${e?.message || e}`
-        );
-      }
       // 不管 bg 检测是否通过，都继续往下走，让 btn-sure 接管。
     }
   } else {
     console.log("[tt] 没有裁剪按钮，跳过裁剪步骤");
-    if (useCustomCover) {
-      throw new Error("用户封面已上传但封面编辑器未出现裁剪按钮，封面未设上");
-    }
   }
   setPublishStage("点击确认");
   console.log("[tt] 准备点击封面确认按钮 .base-content-wrap .btn-sure");
@@ -591,25 +572,6 @@ async function setToutiaoCover(
   }
   setPublishStage("等待封面设置生效");
   await waitCoverDialogClosed();
-  if (useCustomCover) {
-    // 回读校验：弹窗关了不代表封面换成了用户的图，必须确认槽位图片确实变了
-    setPublishStage("校验封面已生效");
-    const srcAfter = await readToutiaoCoverSrc(page);
-    if (!srcAfter || srcAfter === srcBefore) {
-      throw new Error(
-        `头条封面设置后槽位图片未变化，封面未设上（设置前=${(
-          srcBefore || "无"
-        ).slice(0, 120)}，设置后=${(srcAfter || "无").slice(0, 120)}）`
-      );
-    }
-    const cdn = /byteimg|toutiaoimg|bytecdn|ixigua/.test(srcAfter);
-    console.log(
-      `[tt] 自定义封面已设置并校验通过（src变化=true, CDN=${cdn}）: ${srcAfter.slice(
-        0,
-        120
-      )}`
-    );
-  }
   setPublishStage("封面设置完成");
   console.log("[tt] 封面设置流程结束");
 }
@@ -710,93 +672,6 @@ export async function verifyTtPublishLanded(
     await page.waitForTimeout(intervalMs).catch(() => {});
   }
   return { verified: false, evidence: "作品管理页暂未出现本次作品" };
-}
-
-/** 读取表单封面槽位当前图片（img src / background-image），用于设置前后对比 */
-async function readToutiaoCoverSrc(page) {
-  return page
-    .evaluate((selector) => {
-      const trigger = document.querySelector(selector);
-      if (!trigger) return "";
-      const urls = [];
-      let node = trigger;
-      for (let depth = 0; node && depth < 4; depth += 1, node = node.parentElement) {
-        for (const img of node.querySelectorAll("img")) {
-          if (img.src) urls.push(img.src);
-        }
-        const bg = (window.getComputedStyle(node) || {}).backgroundImage || "";
-        const match = /url\(\s*['"]?(.*?)['"]?\s*\)/.exec(bg);
-        if (match && match[1]) urls.push(match[1]);
-      }
-      return [...new Set(urls)].join("|");
-    }, getToutiaoCoverTriggerSelector())
-    .catch(() => "");
-}
-
-/**
- * 在已打开的头条封面弹窗里上传用户指定的封面图：
- * 优先直接用弹窗内的图片 file input，没有就先点「上传封面」类入口再找 input。
- */
-async function uploadToutiaoCoverFile(page, coverPath) {
-  if (!fs.existsSync(coverPath)) {
-    throw new Error(`封面文件不存在: ${coverPath}`);
-  }
-  // 封面归一：非 3:4 源图居中裁切成 1080×1440 jpg（失败回退原图，不阻断发布）
-  const uploadPath = await normalizeCoverForUpload(coverPath);
-  const findInput = () =>
-    page.evaluateHandle(() => {
-      const dialog =
-        document.querySelector("body .Dialog-container .m-poster-upgrade") ||
-        document.querySelector("body .Dialog-container");
-      if (!dialog) return null;
-      const inputs = [...dialog.querySelectorAll('input[type="file"]')].filter(
-        (el) => !/video/.test(el.getAttribute("accept") || "")
-      );
-      return inputs[0] || null;
-    });
-  let inputEl = (await findInput()).asElement();
-  // 弹窗外壳先于内容渲染：刚打开时是白屏，入口要轮询等它出现，不能只查一次
-  let clicked = "";
-  const COVER_ENTRY_WAIT_MS = 30000;
-  const deadline = Date.now() + COVER_ENTRY_WAIT_MS;
-  while (!inputEl && !clicked) {
-    clicked = await page.evaluate(() => {
-      const dialog =
-        document.querySelector("body .Dialog-container .m-poster-upgrade") ||
-        document.querySelector("body .Dialog-container");
-      if (!dialog) return "";
-      const labels = ["上传封面", "本地上传", "上传图片"];
-      for (const el of dialog.querySelectorAll(
-        "button, [role='button'], span, div, a, label"
-      )) {
-        const text = String(el.textContent || "").replace(/\s+/g, "");
-        if (el.children.length > 2 || !labels.includes(text)) continue;
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height) continue;
-        el.click();
-        return text;
-      }
-      return "";
-    });
-    if (clicked || Date.now() >= deadline) break;
-    await page.waitForTimeout(500);
-  }
-  if (!inputEl) {
-    if (!clicked) {
-      throw new Error(
-        `头条封面弹窗内未找到「上传封面」入口或图片 file input（已等待 ${COVER_ENTRY_WAIT_MS}ms）`
-      );
-    }
-    console.log(`[tt] 已点击封面弹窗「${clicked}」入口`);
-    await page.waitForTimeout(1200);
-    inputEl = (await findInput()).asElement();
-    if (!inputEl) {
-      throw new Error(`头条封面弹窗点击「${clicked}」后仍未找到图片 file input`);
-    }
-  }
-  await inputEl.uploadFile(path.resolve(uploadPath));
-  console.log("[tt] 封面文件已注入上传区:", uploadPath);
-  await page.waitForTimeout(3000);
 }
 
 async function waitForToutiaoUploadProgressComplete(page) {
