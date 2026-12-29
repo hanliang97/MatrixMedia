@@ -86,6 +86,15 @@ async function test(dir) {
     plays: {value:13235, covered:2}, comments:{value:32, covered:2} });
   assert.equal(ui.ledgerTotals(rows.slice(3)).plays.value, null);
   assert.equal(ui.ledgerTotals(rows.slice(0,1)).comments.value, 0);
+  const compared = [
+    { ...rows[0], batchStartedAt: 10, previous: { plays: 12000, comments: 5 } },
+    { ...rows[2], status: "成功", batchStartedAt: 10, previous: { plays: 900 } },
+    { ...rows[0], batchStartedAt: 9, previous: { plays: 2000 } },
+  ];
+  assert.deepEqual(ui.ledgerTotals(compared).plays.change, { batch: 10, count: 2, previous: 12900, current: 13235 });
+  assert.deepEqual(ui.ledgerTotals(compared).comments.change, { batch: 10, count: 1, previous: 5, current: 0 });
+  assert.equal(ui.ledgerTotals(compared.slice(1), compared).plays.change.current, 890);
+  assert.equal(ui.ledgerTotals(compared.slice(2), compared).plays.change, undefined);
   assert.equal(ui.filterAccounts(rows, "抖音", "设计组").length, 1);
   const sorted = ui.sortLedger(rows, {key:"plays",direction:"asc"});
   assert.equal(sorted[0].accountId, ids[1]);

@@ -16,27 +16,81 @@ function timestamp(value) {
   return ms;
 }
 
-// 只返回展示字段，不暴露登录分区、代理、原始错误或历史封闭值。
-function workRows(works) {
+function lifetimeSource(meta, key) {
+  const info = meta.metricMeta?.[key];
+  if (info?.scope !== "lifetime" || info.complete !== true) return null;
+  if (info.source === "creator-dashboard" ||
+      (info.source === "works-sum" && meta.collection?.paginationComplete === true)) return info.source;
+  return null;
+}
+
+function collectedCount(meta, count) {
+  return count || (meta.collection?.paginationComplete && metric(meta.workCount) === 0 ? 0 : null);
+}
+
+// 日快照会被同日后续同步覆盖。只保留上一轮的可比字段，不逐轮嵌套历史。
+function comparisonBase({ meta, works }, at, dailyEntry) {
+  at = timestamp(at);
+  if (!at) return null;
+  const values = meta.overview || dailyEntry || {};
+  const previous = { at, fans: metric(values.fans), workCount: collectedCount(meta, uniqueWorks(works).size) };
+  for (const key of ["plays", "comments"]) {
+    const source = lifetimeSource(meta, key);
+    if (source) {
+      previous[key] = metric(values[key]);
+      previous[key + "Source"] = source;
+    }
+  }
+  return previous;
+}
+
+function comparableValues(row, previous, keys) {
+  const values = {};
+  for (const key of keys) {
+    const value = metric(previous?.[key]);
+    if (value !== null && Number.isFinite(row[key])) values[key] = value;
+  }
+  return values;
+}
+
+// 已采集作品数和明细使用同一套去重规则。仅查看账号时无需格式化和排序全部作品。
+function uniqueWorks(works) {
   const unique = new Map();
   const keyOf = workKeys(works);
   for (const work of works) {
     if (!work || typeof work !== "object") throw new Error("作品数据格式无效");
-    const url = webLink(work.url);
     const key = keyOf(work) || Symbol();
-    if (unique.has(key) && unique.get(key).updatedAt > (timestamp(work.updatedAt) || 0)) continue;
-    unique.set(key, {
+    if (unique.has(key) && timestamp(unique.get(key).updatedAt) > (timestamp(work.updatedAt) || 0)) continue;
+    unique.set(key, work);
+  }
+  return unique;
+}
+
+// 只返回展示字段，不暴露登录分区、代理、原始错误或历史封闭值。
+function workRows(works, meta = {}) {
+  const previousAt = !meta.lastError && timestamp(meta.previous?.at);
+  const currentAt = timestamp(meta.lastSuccessAt);
+  return Array.from(uniqueWorks(works).values(), work => {
+    const row = {
       title: work.title === "(无标题)" ? "" : String(work.title || ""),
-      url, publishTime: timestamp(work.publishTime), updatedAt: timestamp(work.updatedAt),
+      url: webLink(work.url), publishTime: timestamp(work.publishTime), updatedAt: timestamp(work.updatedAt),
       play: metric(work.play), like: metric(work.like), comment: metric(work.comment),
       favorite: metric(work.favorite), share: metric(work.share),
-    });
-  }
-  return Array.from(unique.values()).sort((a, b) => (b.publishTime || 0) - (a.publishTime || 0));
+    };
+    if (previousAt && currentAt && row.updatedAt === currentAt) {
+      if (timestamp(work.firstSeenAt) === row.updatedAt) row.isNew = true;
+      else if (work.previousStats) {
+        row.previousAt = previousAt;
+        row.previous = comparableValues(row, work.previousStats, ["play", "like", "comment", "favorite", "share"]);
+      }
+    }
+    return row;
+  }).sort((a, b) => (b.publishTime || 0) - (a.publishTime || 0));
 }
 
 // 按账号读最近一次快照，绝不把多天的存量指标累加。无口径的旧快照仅供逐行查看。
-function summarize(account, snapshot, blocked = "", rows = workRows(snapshot.works || [])) {
+function summarize(account, snapshot, blocked = "") {
+  const count = uniqueWorks(snapshot.works || []).size;
   const { accountId, accountName, groupNames = [], platform } = account;
   const { meta = {}, daily = {} } = snapshot;
   const dates = Object.keys(daily).sort().reverse();
@@ -53,18 +107,18 @@ function summarize(account, snapshot, blocked = "", rows = workRows(snapshot.wor
     accountId, platform, accountName, groups: groupNames.join("、"),
     canSync: !blocked && Object.hasOwn(ADAPTERS, platform),
     lastAttemptAt: timestamp(meta.lastAttemptAt) || timestamp(meta.lastCollectAt),
+    batchStartedAt: timestamp(meta.batchStartedAt),
     paginationComplete: meta.collection?.paginationComplete === true,
     homepage: webLink(account.homepage || account.homepageUrl || account.profileUrl) || webLink(meta.homepage || meta.homepageUrl || meta.profileUrl),
     fans: latest("fans"),
-    workCount: rows.length || (meta.collection?.paginationComplete && metric(meta.workCount) === 0 ? 0 : null),
+    workCount: collectedCount(meta, count),
     lastSuccessAt: timestamp(meta.lastSuccessAt) || (!meta.lastError ? timestamp(meta.lastCollectAt) : null),
   };
   for (const key of ["plays", "comments"]) {
     const info = meta.metricMeta?.[key];
     const value = latest(key);
     const summed = info?.source === "works-sum";
-    const lifetime = info?.scope === "lifetime" && info.complete === true &&
-      (info.source === "creator-dashboard" || (summed && meta.collection?.paginationComplete === true));
+    const lifetime = lifetimeSource(meta, key);
     result[key] = value;
     result[key + "Source"] = value === null ? "" : summed ? "作品合计" :
       info?.source === "creator-dashboard" ? "平台看板" : "来源未知";
@@ -72,7 +126,15 @@ function summarize(account, snapshot, blocked = "", rows = workRows(snapshot.wor
       info?.scope === "last-30-days" ? "近30天" :
       summed || info?.complete === false ? "部分" : "范围未知";
   }
-  const hasData = rows.length || dates.length || meta.overview || result.lastSuccessAt;
+  if (!blocked && !meta.lastError && result.lastSuccessAt && timestamp(meta.previous?.at)) {
+    result.previousAt = timestamp(meta.previous.at);
+    const keys = ["fans", "workCount"];
+    for (const key of ["plays", "comments"]) {
+      if (result[key + "Scope"] === "累计" && lifetimeSource(meta, key) === meta.previous[key + "Source"]) keys.push(key);
+    }
+    result.previous = comparableValues(result, meta.previous, keys);
+  }
+  const hasData = count || dates.length || meta.overview || result.lastSuccessAt;
   if (blocked) result.status = blocked;
   else if (meta.lastError) result.status = "失败";
   else if (!hasData) result.status = result.canSync ? "待采集" : "待接入";
@@ -116,7 +178,8 @@ function readLedger(store, accounts, requestedId) {
   if (requestedId !== undefined) {
     if (!current.has(requestedId)) throw new Error("账号已不存在，请刷新台账");
     if (conflicts.has(requestedId)) throw new Error("该账号存在历史归属冲突，待人工确认");
-    return workRows(store.readLedgerSnapshot(requestedId).works);
+    const { works, meta } = store.readLedgerSnapshot(requestedId);
+    return workRows(works, meta);
   }
   return accounts.map(account => {
     if (conflicts.has(account.accountId)) return summarize(account, {}, "待确认");
@@ -128,4 +191,4 @@ function readLedger(store, accounts, requestedId) {
   });
 }
 
-module.exports = { readLedger, summarize, workRows };
+module.exports = { readLedger, summarize, workRows, comparisonBase };

@@ -94,6 +94,20 @@ if (!process.versions.electron) {
         });
       }
       await pause(650);
+      if (calls.length === 1) {
+        // 在独立实例中连续写入两次，覆盖同日增减、真实零和首次出现的作品。
+        const store = require("../src/main/services/dataStats/store");
+        const id = accountIds[0];
+        const { meta, works, daily } = store.readLedgerSnapshot(id);
+        const base = { ...meta, overview: daily["2026-12-16"], works, collectedAt: meta.lastSuccessAt };
+        store.saveCollection(id, base);
+        store.saveCollection(id, {
+          ...base, collectedAt: base.collectedAt + 3600000,
+          overview: { fans: 508, plays: 20865, comments: 32 },
+          works: [{ ...works[0], play: 4540, like: 68, comment: 12 }, works[1],
+            { workId: "new", title: "新作品样本", play: 1280, publishTime: base.collectedAt }],
+        });
+      }
       return { results: accountIds.map(accountId => ({ accountId, success: true })) };
     });
   };
@@ -364,6 +378,17 @@ if (!process.versions.electron) {
     assert.equal(calls[0].length, 4);
     assert.equal(new Set(calls[0]).size, 4);
     await wait("!document.querySelector('.sync-progress')");
+    const changes = selector => js("Array.from(document.querySelectorAll(" + JSON.stringify(selector + " .ledger-change") + "),el=>el.innerText)");
+    assert.deepEqual(await changes(".ledger .metrics"), ["+8,520", "+32"]);
+    assert.deepEqual(await changes(".ledger tbody tr:first-child"), ["-12", "+8,520", "+32", "+1"]);
+    await pause(2600);
+    await shot("ledger-changes");
+    const gain = "document.querySelector('.ledger td.plays .increase')";
+    await js(gain + ".dispatchEvent(new MouseEvent('mouseenter'))");
+    await wait("Array.from(document.querySelectorAll('.change-detail')).some(el=>el.offsetWidth && el.innerText.includes('12,345') && el.innerText.includes('20,865') && el.innerText.includes('+69.02%'))");
+    await pause(1200);
+    await shot("ledger-change-hover");
+    await js(gain + ".dispatchEvent(new MouseEvent('mouseleave'))");
     await click(".ledger tbody tr:first-child .sync-row");
     await wait("!document.querySelector('.sync-progress')");
     assert.deepEqual(calls[1], [calls[0][0]]);
@@ -384,8 +409,11 @@ if (!process.versions.electron) {
     const account = fs.readFileSync(output("export1.csv"),"utf8");
     assert.ok(!account.includes("主页") && !account.includes("https://example.org/creator/a"));
     assert.ok(account.includes("造物笔记") && !account.includes("图纸研究所"));
+    assert.ok(account.includes('"20865"') && !account.includes("+8,520"));
     await click(".ledger td.accountName button");
-    await wait(rows+"===2 && !!document.querySelector('.ledger table.works')");
+    await wait(rows+"===3 && !!document.querySelector('.ledger table.works')");
+    assert.deepEqual(await changes(".ledger table.works"), ["+3,280", "-2", "+12"]);
+    assert.equal(await js("document.querySelectorAll('.ledger .new-work').length"), 1);
     assert.equal(await js("document.querySelector('.ledger .ledger-id').textContent"), calls[0][0]);
     await pause(3100);
     await shot("works");
@@ -396,6 +424,7 @@ if (!process.versions.electron) {
     await click(".ledger .actions .export-ledger");
     const works = fs.readFileSync(output("export2.csv"),"utf8");
     assert.ok(works.includes("打印参数与成品对比") && !works.includes("专属作品"));
+    assert.ok(works.includes('"4540"') && !works.includes("+3,280"));
     await click(".ledger .back");
     await wait(rows+"===1");
     await search("无匹配");
@@ -419,7 +448,7 @@ if (!process.versions.electron) {
     await click('a[href="#/data-stats/analysis"] .leaf-title');
     await wait("!!document.querySelector('.data-stats-page .platform-card')");
     await wait("document.querySelector('.data-stats-page').innerText.includes('156')");
-    assert.ok(!await js("document.querySelector('.data-stats-page').innerText.includes('520')"));
+    assert.ok(!await js("document.querySelector('.data-stats-page').innerText.includes('508')"));
     fs.unlinkSync(index);
     await click('a[href="#/data-stats"] .leaf-title');
     await wait(rows+"===5");
@@ -443,6 +472,10 @@ if (!process.versions.electron) {
       const daily = JSON.parse(fs.readFileSync(file, "utf8"));
       daily["2026-12-16"].fans = fans;
       fs.writeFileSync(file, JSON.stringify(daily));
+      const metaFile = path.join(path.dirname(file), "meta.json");
+      const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+      meta.overview.fans = fans;
+      fs.writeFileSync(metaFile, JSON.stringify(meta));
     };
     const advance = async fans => {
       setFans(fans);

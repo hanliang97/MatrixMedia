@@ -17,6 +17,7 @@ const { randomUUID } = require("crypto");
 const { app } = require("electron");
 const accountRegistry = require("./accountRegistry");
 const { describeFailure, failureCode } = require("./failure");
+const { comparisonBase } = require("./ledger");
 const { workKeys, webLink } = require("../../../shared/ledgerLink.cjs");
 
 const METRIC_KEYS = ["fans", "plays", "likes", "comments", "favorites", "shares"];
@@ -284,12 +285,21 @@ function pickStats(w) {
  *   有效值（> 0）就补回去；已有有效值不覆盖（保留首次基线，#122）
  * - 展示时优先用封闭值（closedStats），未封闭用当前值
  */
-function mergeWorkRows(data, newWorks, now) {
+function mergeWorkRows(data, newWorks, now, previousAt) {
   const keyOf = workKeys([...data.works, ...(newWorks || [])]);
   const byKey = new Map(data.works.map(w => [keyOf(w), w]));
   // 首次全量导入时不做封闭：封闭语义是「两次采集之间出现了新发布」，
   // 首次导入没有历史基线，全部登记为未封闭
   const isFirstImport = data.works.length === 0;
+  // 覆盖前只取一次旧值，避免同一轮重复返回的作品互相比较。跳过上轮未采到的作品。
+  if (previousAt) {
+    for (const work of data.works) {
+      delete work.previousStats;
+      if (work.updatedAt !== previousAt) continue;
+      const { play, like, comment, favorite, share } = work;
+      work.previousStats = { play, like, comment, favorite, share };
+    }
+  }
 
   // 接口返回按发布时间倒序；先升序处理，便于「上一条」封闭逻辑
   const sorted = [...(newWorks || [])]
@@ -439,12 +449,17 @@ function recoverCollection() {
   fs.unlinkSync(file);
 }
 
-function saveCollection(accountId, data) {
+function saveCollection(accountId, data, batchStartedAt) {
   if (ledgerConflictIds().has(accountId)) throw new Error("历史统计归属待确认");
   const snapshot = readLedgerSnapshot(accountId);
   const meta = collectionMeta(data);
+  meta.batchStartedAt = batchStartedAt || meta.lastSuccessAt;
+  const at = Number(collectionReport(snapshot.meta).lastSuccessAt);
+  const legacyDay = !snapshot.meta.overview && at > 0 && at <= meta.lastSuccessAt
+    ? snapshot.daily[todayStr(at)] : null;
+  meta.previous = comparisonBase(snapshot, at, legacyDay);
   const daily = mergeDailyRows(snapshot.daily, data.overview, data.fansHistory, meta.lastSuccessAt);
-  const works = mergeWorkRows({ works: snapshot.works }, data.works, meta.lastSuccessAt);
+  const works = mergeWorkRows({ works: snapshot.works }, data.works, meta.lastSuccessAt, meta.previous?.at);
   const tx = { version: 1, id: randomUUID(), accountId, existed: fs.existsSync(accountDirById(accountId)) };
   const { target, stage, backup } = collectionPaths(tx);
   writeJson(collectionJournal(), tx);
@@ -486,12 +501,14 @@ function collectionReport(meta, latest) {
 }
 
 // 失败只记录本次尝试，保留最近成功时间和数据，不保存平台返回的网页内容。
-function recordCollectionFailure(accountId, error, stage) {
+function recordCollectionFailure(accountId, error, stage, batchStartedAt) {
   if (ledgerConflictIds().has(accountId)) return;
   const code = failureCode(error, stage);
   const { reason, advice } = describeFailure(code);
+  const lastAttemptAt = error?.at || Date.now();
   writeMetaById(accountId, {
-    lastAttemptAt: error?.at || Date.now(),
+    lastAttemptAt,
+    batchStartedAt: batchStartedAt || lastAttemptAt,
     lastErrorCode: code,
     lastError: reason,
     hasFailureScreenshot: error?.hasScreenshot === true,

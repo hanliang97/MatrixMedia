@@ -96,7 +96,7 @@ async function collectAccounts(accounts, sender) {
         accountId: acc.accountId,
       });
       stage = "WRITE";
-      store.saveCollection(acc.accountId, data);
+      store.saveCollection(acc.accountId, data, startedAt);
       results.push({
         group: acc.group,
         platform: acc.platform,
@@ -109,7 +109,7 @@ async function collectAccounts(accounts, sender) {
       let message = "无法读取本地统计文件，请检查账号快照";
       if (stage !== "READ") {
         try {
-          message = store.recordCollectionFailure(acc.accountId, err, stage) || "账号历史归属待确认";
+          message = store.recordCollectionFailure(acc.accountId, err, stage, startedAt) || "账号历史归属待确认";
         } catch (_) {
           message = "本地统计写入失败，请检查数据目录";
         }

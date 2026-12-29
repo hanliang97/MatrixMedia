@@ -30,12 +30,20 @@ export function sortLedger(rows, { key, direction }) {
   });
 }
 
-export function ledgerTotals(rows) {
+export function ledgerTotals(rows, allAccounts = rows) {
+  // 先确定最近一批，再按筛选范围汇总，避免把其他账号上一次的增长重复计入。
+  const batch = allAccounts.reduce((latest, row) => Math.max(latest, row.batchStartedAt || 0), 0);
   function total(key) {
     const known = rows.filter(row => row[key + "Scope"] === "累计" && Number.isFinite(row[key]));
+    const comparable = known.filter(row => batch && row.batchStartedAt === batch && Number.isFinite(row.previous?.[key]));
     return {
       value: known.length ? known.reduce((sum, row) => sum + row[key], 0) : null,
       covered: known.length,
+      ...(comparable.length && { change: {
+        count: comparable.length, batch,
+        previous: comparable.reduce((sum, row) => sum + row.previous[key], 0),
+        current: comparable.reduce((sum, row) => sum + row[key], 0),
+      } }),
     };
   }
   return {
