@@ -52,6 +52,7 @@ if (!process.versions.electron) {
   };
   // 只在这个独立 GUI 测试实例中替换采集入口，防止创建真实平台窗口。
   const calls = [];
+  const longTitle = "如何让 3D 打印的铰链转动顺畅？从轴孔间隙、打印方向、支撑位置到装配测试，逐项排查卡顿和松动的原因";
   const loginWindows = [];
   const loginChecks = [];
   let hold = false;
@@ -104,8 +105,10 @@ if (!process.versions.electron) {
         store.saveCollection(id, {
           ...base, collectedAt: base.collectedAt + 3600000,
           overview: { fans: 508, plays: 20865, comments: 32 },
-          works: [{ ...works[0], play: 4540, like: 68, comment: 12 }, works[1],
-            { workId: "new", title: "新作品样本", play: 1280, publishTime: base.collectedAt }],
+          works: [{ ...works[0], itemTitle: works[0].title, title: works[0].title + " 这是正文 #打印",
+            play: 4540, like: 68, comment: 12 }, works[1],
+            { workId: "new", itemTitle: longTitle, title: longTitle + " 这是正文 #铰链",
+              play: 1280, publishTime: base.collectedAt }],
         });
       }
       return { results: accountIds.map(accountId => ({ accountId, success: true })) };
@@ -417,6 +420,31 @@ if (!process.versions.electron) {
     assert.equal(await js("document.querySelector('.ledger .ledger-id').textContent"), calls[0][0]);
     await pause(3100);
     await shot("works");
+    const toggle = ".ledger td.title .title-toggle";
+    const title = "document.querySelector('.ledger td.title .title-text')";
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('.ledger td.title .title-text'), el => el.textContent)"),
+      [longTitle, "打印参数与成品对比", "第二次测试"]);
+    assert.equal(await js("document.querySelectorAll('.ledger td.title .title-toggle').length"), 1);
+    const collapsed = await js(title + ".offsetHeight");
+    assert.ok(await js(title + ".scrollWidth > " + title + ".clientWidth"));
+    await click(toggle);
+    assert.ok(await js(title + ".offsetHeight") > collapsed);
+    assert.equal(await js(title + ".innerText"), longTitle);
+    await shot("works-expanded");
+    await click(toggle);
+    assert.equal(await js(title + ".offsetHeight"), collapsed);
+    const originalSize = win.getSize();
+    win.setSize(1200, 800);
+    await wait("!document.querySelector('.ledger td.title .title-toggle')");
+    assert.equal(await js(title + ".offsetHeight"), collapsed);
+    await shot("works-compact");
+    win.setSize(...originalSize);
+    await wait("!!document.querySelector('.ledger td.title .title-toggle')");
+    await search("这是正文");
+    await wait(rows + "===0");
+    await search("");
+    await wait(rows + "===3");
+    console.log("✓ 作品明细只显示、搜索标题，仅溢出的一行可展开和收起");
     assert.equal(await js("document.querySelectorAll('td.url button').length"),1);
     await click(".ledger .actions .sync-ledger");
     await wait("!document.querySelector('.sync-progress')");
@@ -424,6 +452,7 @@ if (!process.versions.electron) {
     await click(".ledger .actions .export-ledger");
     const works = fs.readFileSync(output("export2.csv"),"utf8");
     assert.ok(works.includes("打印参数与成品对比") && !works.includes("专属作品"));
+    assert.ok(works.includes(longTitle) && !works.includes("这是正文"));
     assert.ok(works.includes('"4540"') && !works.includes("+3,280"));
     await click(".ledger .back");
     await wait(rows+"===1");

@@ -81,9 +81,7 @@
                       aria-haspopup="dialog" @click.stop="issueRow = row">{{ row.status }}</button>
                     <span v-else class="badge" :class="statusClass(row.status)" :title="row.hint">{{ row.status }}</span>
                   </template>
-                  <template v-else-if="key === 'title'">
-                    <span v-if="row.isNew" class="new-work" title="本次首次采集到的作品">新</span>{{ row.title || "—" }}
-                  </template>
+                  <ledger-work-title v-else-if="key === 'title'" :work="row" />
                   <template v-else-if="kind === 'number'">
                     <span class="cell-value">{{ number(row[key]) }}<ledger-change
                       v-if="row.previous && row.previous[key] != null && row.previous[key] !== row[key]"
@@ -139,6 +137,7 @@
 import statsSyncPage from "./statsSyncPage";
 import LedgerIssueDialog from "./components/LedgerIssueDialog.vue";
 import LedgerChange from "./components/LedgerChange.vue";
+import LedgerWorkTitle from "./components/LedgerWorkTitle.vue";
 import { PT_ICONS } from "./ptIcons";
 import {
   getLedgerAccounts, getLedgerWorks, exportLedger, openLedgerLink,
@@ -150,7 +149,7 @@ import {
 const formatter = new Intl.NumberFormat("zh-CN");
 export default {
   name: "AccountLedger",
-  components: { LedgerIssueDialog, LedgerChange },
+  components: { LedgerIssueDialog, LedgerChange, LedgerWorkTitle },
   mixins: [statsSyncPage],
   data() {
     return {

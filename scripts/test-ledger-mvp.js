@@ -107,6 +107,17 @@ async function test(dir) {
   await assert.rejects(get("ledger_missing"), /不存在/);
   assert.equal(webLink("javascript:alert(1)"), "");
   assert.equal(workRows([...works, ...works].map(w => ({...w,workId:"fixed"}))).length, 1);
+  const titles = workRows([
+    { itemTitle: " 周末探店 第二集 ", title: "周末探店 第二集 这次吃面 #美食" },
+    { itemTitle: "\u200B", title: "如何测量轴座？ 设计前先确认尺寸 #建模" },
+    { title: "设计笔记\n这是正文 #话题" },
+    { title: "C# 入门 第二课 #教程" },
+    { title: "打印技巧#模型" },
+    { title: "3D 打印装配检查 想让打印出来的零件顺利装配，需要先确认各个部件之间的间隙。 #装配" },
+    { title: "(无标题)" },
+  ], {}, "抖音").map(row => row.title);
+  assert.deepEqual(titles, ["周末探店 第二集", "如何测量轴座？", "设计笔记", "C# 入门 第二课", "打印技巧", "3D 打印装配检查", ""]);
+  assert.equal(workRows([{ title: "教程 #12 进阶" }], {}, "哔哩哔哩")[0].title, "教程 #12 进阶");
   const csv = ui.ledgerCsv(ui.filterAccounts(rows, "快手", "模型"), null);
   assert.ok(csv.startsWith("\uFEFF") && csv.includes("模型工坊") && !csv.includes("造物笔记"));
   assert.ok(csv.includes("阅读 / 播放来源") && csv.includes("评论来源") && csv.includes('"累计","平台看板"'));

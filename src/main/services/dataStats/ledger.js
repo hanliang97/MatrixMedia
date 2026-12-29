@@ -66,13 +66,31 @@ function uniqueWorks(works) {
   return unique;
 }
 
+function workTitle(work, platform) {
+  // 抖音的 title 可能是「标题 简介 #话题」，itemTitle 才是独立标题。
+  const title = String(work.itemTitle || "").replace(/[\u200B\uFEFF]/g, "").trim();
+  if (title && title !== "(无标题)") return title;
+  let text = String(work.title || "").trim();
+  if (["抖音", "快手", "视频号"].includes(platform)) {
+    // 旧快照先去掉换行后的正文和话题，不按第一个空格拆分多词标题。
+    text = text.split(/[\r\n]|\s{2,}|[#＃](?=\S)/u, 1)[0].trim();
+    if (platform === "抖音" && Array.from(text).length > 30) {
+      // 抖音视频标题最多 30 个码点。仅在有分隔空格时取范围内最后一个边界。
+      text = text.match(/^(.{1,30})\s/u)?.[1] || text;
+    } else if (text !== work.title) {
+      text = text.split(/(?<=[。！？!?])\s/u, 1)[0];
+    }
+  }
+  return text === "(无标题)" ? "" : text;
+}
+
 // 只返回展示字段，不暴露登录分区、代理、原始错误或历史封闭值。
-function workRows(works, meta = {}) {
+function workRows(works, meta = {}, platform) {
   const previousAt = !meta.lastError && timestamp(meta.previous?.at);
   const currentAt = timestamp(meta.lastSuccessAt);
   return Array.from(uniqueWorks(works).values(), work => {
     const row = {
-      title: work.title === "(无标题)" ? "" : String(work.title || ""),
+      title: workTitle(work, platform),
       url: webLink(work.url), publishTime: timestamp(work.publishTime), updatedAt: timestamp(work.updatedAt),
       play: metric(work.play), like: metric(work.like), comment: metric(work.comment),
       favorite: metric(work.favorite), share: metric(work.share),
@@ -179,7 +197,7 @@ function readLedger(store, accounts, requestedId) {
     if (!current.has(requestedId)) throw new Error("账号已不存在，请刷新台账");
     if (conflicts.has(requestedId)) throw new Error("该账号存在历史归属冲突，待人工确认");
     const { works, meta } = store.readLedgerSnapshot(requestedId);
-    return workRows(works, meta);
+    return workRows(works, meta, current.get(requestedId).platform);
   }
   return accounts.map(account => {
     if (conflicts.has(account.accountId)) return summarize(account, {}, "待确认");
