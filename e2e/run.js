@@ -48,6 +48,7 @@ function parseFlags(argv) {
     platforms: DEFAULT_PLATFORMS.join(","),
     video: "",
     phone: "",
+    collection: "",
     show: false,
     timeout: 300,
     yes: false,
@@ -82,6 +83,12 @@ function parseFlags(argv) {
     else if (a === "--confirm-draft") out.confirmDraft = true;
     else if (a === "--video") out.video = argv[++i];
     else if (a === "--phone") out.phone = argv[++i];
+    else if (a === "--collection") {
+      out.collection = (argv[++i] || "").trim();
+      if (!out.collection || out.collection.startsWith("-")) {
+        throw new Error("--collection 需要已有合集的完整名称");
+      }
+    }
     else if (a === "--show") out.show = true;
     else if (a === "--timeout") out.timeout = Number(argv[++i]) || 300;
     else if (a === "--yes" || a === "-y") out.yes = true;
@@ -118,6 +125,7 @@ function usage() {
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
   --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
+  --collection <名称>      指定已有视频合集（仅限单个平台 dy / xhs / tt）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
   --timeout <秒>           单平台超时，默认 300
   --yes, -y                非交互：跳过「后台草稿人工核对」
@@ -221,6 +229,9 @@ async function main() {
   if (!gzh && flags.confirmDraft) throw new Error("--confirm-draft 仅限 -p gzh");
   const articleOnly = zhihu || gzh;
   const codes = articleOnly ? [] : resolvePlatformCodes(flags.platforms);
+  if (flags.collection && (flags.article || codes.length !== 1 || !["dy", "xhs", "tt"].includes(codes[0]))) {
+    throw new Error("--collection 仅限单平台视频草稿，请单独指定 -p dy、-p xhs 或 -p tt");
+  }
   const ttOnly = codes.length === 1 && codes[0] === "tt";
   const article = flags.article && ttOnly ? path.resolve(flags.article) : "";
   const cover = flags.cover && ttOnly ? path.resolve(flags.cover) : "";
@@ -373,6 +384,7 @@ async function main() {
       ...(spec.tags ? ["--tags", spec.tags] : []),
       ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
+      ...(flags.collection ? ["--collection", flags.collection] : []),
       ...(flags.show ? ["--show"] : []),
       "--draft",
     ];

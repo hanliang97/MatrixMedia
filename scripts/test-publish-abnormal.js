@@ -45,7 +45,8 @@ async function testToutiaoDraft() {
   const footer = source.slice(source.indexOf("async function clickToutiaoFooterAction"), source.indexOf("async function setToutiaoCover"));
   const main = source.slice(source.indexOf("export default async function")).replace("export default", "");
   const { clickToutiaoDraftButton } = require("../src/main/services/upLoad/ttPublishMode.js");
-  async function run(mode, horizontal, draftText, blocked = false) {
+  async function run(mode, horizontal, draftText, blocked = false, readback) {
+    const collection = readback === undefined ? null : { field: ".album", text: "旅行日记", title: "" };
     const clicks = [];
     const button = (innerText, unavailable) => ({
       innerText, closest: () => unavailable, getBoundingClientRect: () => ({ width: 40, height: 20 }),
@@ -56,14 +57,18 @@ async function testToutiaoDraft() {
     const page = {
       waitForSelector() {}, waitForTimeout() {}, $$: () => [{ uploadFile() {} }],
       $: () => ({ click() {} }), keyboard: { press() {}, type() {} },
-      evaluate: fn => vm.runInNewContext("(" + fn.toString() + ")()", {
-        document: { querySelector: () => ({ querySelectorAll: () => buttons }) },
+      evaluate: (fn, ...args) => vm.runInNewContext("(" + fn.toString() + ")(...args)", {
+        args,
+        document: { querySelector: selector => selector === ".album"
+          ? { innerText: readback, getClientRects: () => [1], querySelector: () => null }
+          : { querySelectorAll: () => buttons } },
         window: { getComputedStyle: () => ({ visibility: "visible" }) },
       }),
     };
     const replies = [];
     const handler = vm.runInNewContext(footer + "\n(" + main + ")", {
       path, console: { log() {}, error() {}, warn() {} }, clickToutiaoDraftButton,
+      selectTtCollection: () => collection,
       selectTtCreativeStatement() {}, waitForToutiaoUploadProgressComplete() {},
       detectToutiaoHorizontal: () => horizontal, openToutiaoCoverDialog() {}, setToutiaoCover() {},
       dumpToutiaoPublishFooterState() {}, waitForToutiaoPublishFooterReady() {}, readPageUrl() {},
@@ -71,11 +76,19 @@ async function testToutiaoDraft() {
       replyPublishFailure: payload => replies.push(payload), replyPublishOutcome: payload => replies.push(payload),
       getErrorMessage: error => error.message,
     });
-    await handler(page, { ...mode, data: {}, filePath: "fixture.mp4" }, {}, {});
+    await handler(page, { ...mode, data: { collection: collection?.text }, filePath: "fixture.mp4" }, {}, {});
     assert.strictEqual(replies.length, 1);
     return { clicks, receipt: replies[0] };
   }
   for (const mode of [{ publishMode: "draft" }, { publishToDraft: true }]) {
+    const reset = await run(mode, true, "存草稿", false, "选择合集");
+    assert.deepStrictEqual(reset.clicks, [], "点击前已清空合集，不能提交");
+    assert.strictEqual(reset.receipt.extraPayload.noRetry, true);
+    const selected = await run(mode, true, "保存草稿", false, "旅行日记");
+    assert.deepStrictEqual(selected.clicks, ["保存草稿"]);
+    const portrait = await run(mode, false, "", false, "旅行日记");
+    assert.deepStrictEqual(portrait.clicks, []);
+    assert.strictEqual(portrait.receipt.extraPayload.noRetry, true);
     for (const horizontal of [false, true]) {
       for (const [label, blocked] of [["", false], ["发布", false], ["保存草稿", true]]) {
         const { clicks, receipt } = await run(mode, horizontal, label, blocked);
