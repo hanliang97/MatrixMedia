@@ -8,7 +8,8 @@
 const path = require("path");
 const fs = require("fs");
 const { BrowserWindow } = require("electron");
-const { baseDir } = require("./store");
+const { baseDir, readLedgerSnapshot } = require("./store");
+const { fillChannelsLinks } = require("./channelsLinks");
 const { ADAPTERS } = require("./adapters");
 const { PRELOAD_SOURCE } = require("./preloadSource");
 const { collectionErrorCode, describeFailure } = require("./failure");
@@ -72,8 +73,9 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
   let phase = "PAGE_LOAD";
   let crashed = false;
   try {
-    if (article) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    if (adapter.userAgent) win.webContents.setUserAgent(adapter.userAgent);
+    if (article || adapter.readFans) win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const userAgent = adapter.usePlatformAgent ? require("../../config/ptConfig").default[platform].useragent : adapter.userAgent;
+    if (userAgent) win.webContents.setUserAgent(userAgent);
     win.webContents.on("render-process-gone", () => {
       crashed = true;
     });
@@ -125,10 +127,15 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
     }
 
     phase = "COLLECT";
+    const startedAt = Date.now();
     const result = await Promise.race([
       (async () => {
-        if (adapter.openHistory) await adapter.openHistory(win.webContents);
-        return win.webContents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true);
+        const contents = win.webContents;
+        const fans = !worksOnly && adapter.readFans ? await adapter.readFans(contents) : null;
+        if (adapter.openHistory) await adapter.openHistory(contents);
+        const result = await contents.executeJavaScript(adapter.collectScript({ worksOnly, recent }), true);
+        if (result?.overview && Number.isFinite(fans)) result.overview.fans = fans;
+        return result;
       })(),
       sleep(timeoutMs).then(() => {
         throw new Error("采集执行超时");
@@ -144,6 +151,12 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
         result.collection?.paginationComplete !== true) {
       throw new Error("未获取有效统计数据，请检查登录状态");
     }
+    const collectedAt = Date.now();
+    if (platform === "视频号" && accountId && !worksOnly && !article) {
+      await fillChannelsLinks(win.webContents, result.works, readLedgerSnapshot(accountId).works,
+        timeoutMs - (collectedAt - startedAt));
+    }
+    signal?.throwIfAborted();
     return {
       overview: result.overview || {},
       fansHistory: Array.isArray(result.fansHistory) ? result.fansHistory : [],
@@ -151,7 +164,7 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
       complete: result.complete === true,
       metricMeta: result.metricMeta || {},
       collection: result.collection || {},
-      collectedAt: Date.now(),
+      collectedAt,
     };
   } catch (error) {
     if (!accountId || signal?.aborted) throw error;

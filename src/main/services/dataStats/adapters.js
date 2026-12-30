@@ -240,7 +240,8 @@ const ADAPTERS = {
       const d = v.desc || {};
       const w = {
         workId: String(v.objectId || v.exportId || ""),
-        url: v.shareUrl || v.url || "",
+        exportId: v.exportId,
+        url: v.shortUrl || v.shareUrl || v.url || "",
         title: (d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || d.description || "(无标题)",
         publishTime: __num(v.createTime) * 1000,
         // 注意视频号字段与直觉相反：likeCount=收藏，favCount=推荐(点赞)
@@ -665,6 +666,7 @@ const ADAPTERS = {
 })()
     `,
   },
+  ...require("./creatorStats").creatorAdapters(FETCH_HELPER),
 };
 
 module.exports = { ADAPTERS, DAY_MS };

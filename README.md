@@ -140,7 +140,7 @@ _Cursor / Cline_（`.cursor/mcp.json` 或全局 MCP 配置，格式相同）：
 | `get_publish_status` | 发布返回 `running` + `jobId` 后，用本工具查询该任务最终结果  |
 | `get_account_stats`  | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）            |
 | `sync_account_stats` | 主动采集该账号最新数据并写入快照                            |
-| `get_work_stats`     | 按完整标题查某个视频的发布数据（含发布时间、互动数据）      |
+| `get_work_stats`     | 按完整标题或作品 ID 查作品数据（含发布时间、互动数据）      |
 | `list_comments`      | 拉取账号已发布作品的评论列表（抖音/快手/视频号，只读）      |
 | `reply_comment`      | 回复评论/发顶层评论（默认 dry-run，`confirm=true` 才真发）  |
 
@@ -237,9 +237,9 @@ GUI「本地视频发布 → 第三方属性」可为每个账号配置一种商
 | `cli publish-article` | **掘金、头条、百家号、知乎、公众号**（`juejin` / `tt` / `bjh` / `zhihu` / `gzh`） | 发布掘金文章、头条/百家号 Word 文章、知乎 DOCX（支持封面和创作声明）或公众号 Word 文章 |
 | `cli accounts`        | 全平台（含 `fqsp` 番茄视频）                                                  | 列出账号及登录状态，支持按平台筛选                           |
 | `cli history`         | 全平台（含 `fqsp` 番茄视频）                                                  | 读取本机发布记录（`pushData`），支持平台/手机号/状态/时间过滤  |
-| `cli stats`           | 7 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs`）                 | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
+| `cli stats`           | 11 个统计平台（`dy \| sph \| blbl \| bjh \| tt \| ks \| xhs \| gzh \| fqsp \| zhihu \| juejin`） | 读取账号粉丝数据快照（粉丝/播放/点赞/评论/收藏）               |
 | `cli stats-sync`      | 同上                                                                          | 主动采集该账号最新数据并写入快照（需 GUI 已登录）              |
-| `cli stats-work`      | 同上                                                                          | 按完整标题查某个视频的发布数据（含发布时间）                   |
+| `cli stats-work`      | 同上                                                                          | 按完整标题或作品 ID 查作品数据（含发布时间）                   |
 | `cli comments`        | 抖音、快手、视频号                                                            | 拉取已发布作品的评论列表（只读，归一化 JSON）                  |
 | `cli comments-reply`  | 同上                                                                          | 回复评论（默认 dry-run 校验，`--execute` 真发，写台账）        |
 
@@ -359,7 +359,7 @@ xattr -dr com.apple.quarantine /Applications/matrixmedia.app
 | GET  | `/creative-statements` | 各平台创作声明选项（对齐 GUI 批量设置）                           |
 | GET  | `/stats`               | 读账号粉丝数据快照：`?phone=<分组>&pt=<平台>`（支持短码与中文名） |
 | POST | `/stats/sync`          | 主动采集该账号最新数据并写库：`{"phone":"123","pt":"blbl"}`       |
-| GET  | `/stats/work`          | 按完整标题查视频发布数据（含发布时间）：`?phone&pt&title`         |
+| GET  | `/stats/work`          | 按完整标题查作品数据（含发布时间）：`?phone&pt&title`         |
 
 ### 发布视频
 

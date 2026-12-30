@@ -1,6 +1,6 @@
 "use strict";
 
-// 开发模式回归。另支持 --empty、--failure、--login 或 --cli。
+// 开发模式回归。另支持 --empty、--platforms、--failure、--login 或 --cli。
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -8,6 +8,7 @@ const { run, useTestPaths } = require("./fixtures/ledger-dev.cjs");
 const { HTTP_ORIGIN } = require("../src/shared/serverConfig.cjs");
 
 if (!process.versions.electron) {
+  if (process.argv.includes("--platforms")) process.env.MM_LEDGER_UI_PLATFORMS = "1";
   if (process.argv.includes("--failure")) process.env.MM_LEDGER_UI_FAILURE = "1";
   if (process.argv.includes("--login")) process.env.MM_LEDGER_UI_LOGIN = "1";
   run({ script: __filename, cli: process.argv.includes("--cli"), empty: process.argv.includes("--empty") })
@@ -18,6 +19,8 @@ if (!process.versions.electron) {
 } else {
   const { app, session, dialog, ipcMain, BrowserWindow } = require("electron");
   const profile = useTestPaths();
+  const platforms = process.env.MM_LEDGER_UI_PLATFORMS && require("./fixtures/ledger-platforms.cjs");
+  if (platforms) platforms.roster(profile);
   if (process.env.MM_LEDGER_UI_LOGIN) {
     const file = path.join(profile.paths.documents, "MatrixMedia/data/account/2026-12-16.json");
     const accounts = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -76,7 +79,7 @@ if (!process.versions.electron) {
       cancellations++;
       return { ok: true };
     });
-    if (channel !== "stats:collect") return handle(channel, fn);
+    if (platforms || channel !== "stats:collect") return handle(channel, fn);
     if (process.env.MM_LEDGER_UI_FAILURE) return handle(channel, (event, args) => {
       assert.deepEqual(args.accountIds, [failureAccount]);
       calls.push(args.accountIds);
@@ -121,6 +124,13 @@ if (!process.versions.electron) {
   };
   app.once("ready", () => {
     assert.equal(session.defaultSession.getStoragePath(), profile.paths.sessionData);
+    if (platforms) {
+      const code = require("esbuild").buildSync({ entryPoints: [path.resolve(__dirname, "../src/shared/accountPartition.js")],
+        format: "cjs", write: false }).outputFiles[0].text;
+      const mod = { exports: {} };
+      require("node:vm").runInNewContext(code, { module: mod });
+      platforms.intercept(session, mod.exports.buildAccountPartition);
+    }
     session.defaultSession.webRequest.onBeforeRequest({urls:["http://*/*","https://*/*"]}, (details, done) => {
       if (details.url.startsWith(devOrigin + "/")) return done({});
       if (localOrigin && details.url.startsWith(HTTP_ORIGIN + "/")) {
@@ -164,6 +174,12 @@ if (!process.versions.electron) {
       assert.ok(!fs.existsSync(path.join(profile.paths.userData,"data-stats-ledger")));
       fs.writeFileSync(path.join(profile.root,"ui-pass"),"ok");
       console.log("✓ 全新实例清单为空、累计数未知、禁用导出、刷新不写统计");
+      app.exit(0);
+      return;
+    }
+    if (platforms) {
+      await platforms.exercise({ js, click, wait, shot, ledgerRows, output });
+      fs.writeFileSync(path.join(profile.root, "ui-pass"), "ok");
       app.exit(0);
       return;
     }
@@ -375,11 +391,11 @@ if (!process.versions.electron) {
       assert.equal(await js("document.querySelectorAll('.ledger th.homepage, .ledger td.homepage, .ledger [data-label=主页]').length"), 0);
     };
     await noHomepage();
-    assert.equal(await js("document.querySelectorAll('.ledger .sync-row').length"), 4);
+    assert.equal(await js("document.querySelectorAll('.ledger .sync-row').length"), 5);
     await click(".ledger .actions .sync-ledger");
     await wait("document.querySelector('.sync-progress')?.innerText.includes('造物笔记')");
-    assert.equal(calls[0].length, 4);
-    assert.equal(new Set(calls[0]).size, 4);
+    assert.equal(calls[0].length, 5);
+    assert.equal(new Set(calls[0]).size, 5);
     await wait("!document.querySelector('.sync-progress')");
     const changes = selector => js("Array.from(document.querySelectorAll(" + JSON.stringify(selector + " .ledger-change") + "),el=>el.innerText)");
     assert.deepEqual(await changes(".ledger .metrics"), ["+8,520", "+32"]);
@@ -509,10 +525,10 @@ if (!process.versions.electron) {
     const advance = async fans => {
       setFans(fans);
       const row = (await ledgerRows({})).find(r => r.accountId === calls[0][0]);
-      wc.send("stats:progress", { index: 0, total: 4, accountId: row.accountId, status: "success", row });
-      wc.send("stats:progress", { index: 1, total: 4, accountId: calls[0][1], status: "running" });
-      await wait("document.querySelector('.sync-message')?.innerText.includes('2 / 4')");
-      assert.equal(await js("document.querySelector('.sync-track .el-progress-bar__inner').style.width"), "25%");
+      wc.send("stats:progress", { index: 0, total: calls[0].length, accountId: row.accountId, status: "success", row });
+      wc.send("stats:progress", { index: 1, total: calls[0].length, accountId: calls[0][1], status: "running" });
+      await wait("document.querySelector('.sync-message')?.innerText.includes('2 / 5')");
+      assert.equal(await js("document.querySelector('.sync-track .el-progress-bar__inner').style.width"), "20%");
     };
     hold = true;
     await analysis();

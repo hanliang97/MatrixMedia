@@ -111,3 +111,7 @@ export function exportLedger(csv, works) {
 export function openLedgerLink(url) {
   return ipcRenderer.invoke("stats:open-link", url);
 }
+
+export function openCreatorWork(accountId, workId) {
+  return ipcRenderer.invoke("stats:open-creator-work", { accountId, workId });
+}

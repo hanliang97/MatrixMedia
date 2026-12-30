@@ -10,6 +10,7 @@ import store from "../services/dataStats/store.js";
 import { summarize } from "../services/dataStats/ledger.js";
 import { activeStatsAccounts, matchStatsAccounts } from "../services/accountLookup.js";
 import { findWorkByTitle, findWorkById } from "../../shared/workStatsMatch.js";
+import { statsWorkLink } from "../../shared/ledgerLink.cjs";
 import { buildAccountPartition } from "../../shared/accountPartition.js";
 
 function print(data) {
@@ -129,8 +130,8 @@ export async function runStatsCli({ action, platform, phone, accountId: requeste
         accountId,
         ...(workId ? { workId } : { title }),
         error: workId
-          ? `未找到该 ID 的视频，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`
-          : `未找到该标题的视频（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`,
+          ? `未找到该 ID 的作品，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`
+          : `未找到该标题的作品（本库共 ${(works || []).length} 条，可用 stats-sync 更新后重试）`,
       });
       return 1;
     }
@@ -145,7 +146,7 @@ export async function runStatsCli({ action, platform, phone, accountId: requeste
       work: {
         workId: hit.workId,
         title: hit.title,
-        url: hit.url || "",
+        ...statsWorkLink(platform, hit),
         publishTime: hit.publishTime || 0,
         play: hit.play,
         like: hit.like,

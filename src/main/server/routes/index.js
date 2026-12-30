@@ -124,25 +124,17 @@ router.post("/publish", async function (req, res) {
 
 /* ---------------- 数据统计（采集层） ---------------- */
 
-const { PLATFORM_ALIASES } = require("../../../shared/publishPlatforms.js");
+const { normalizePlatform } = require("../../../shared/accountIdentityCore.cjs");
+const { statsWorkLink } = require("../../../shared/ledgerLink.cjs");
+const { ADAPTERS } = require("../../services/dataStats/adapters.js");
 const { buildAccountPartition } = require("../../../shared/accountPartition.js");
 
-const STATS_PLATFORMS = new Set([
-  "抖音",
-  "视频号",
-  "哔哩哔哩",
-  "百家号",
-  "头条",
-  "快手",
-  "小红书",
-]);
+const STATS_PLATFORMS = new Set(Object.keys(ADAPTERS));
 
 function resolveStatsParams(req) {
   const src = req.method === "GET" ? req.query : req.body || {};
   const phone = String(src.phone || "").trim();
-  const rawPt = String(src.pt || src.platform || "").trim();
-  // 支持短码（dy/sph/blbl/bjh/tt/ks/xhs）与中文名
-  const pt = PLATFORM_ALIASES[rawPt] || PLATFORM_ALIASES[rawPt.toLowerCase()] || rawPt;
+  const pt = normalizePlatform(src.pt || src.platform);
   return {
     phone,
     pt,
@@ -287,8 +279,8 @@ router.get("/stats/work", async function (req, res) {
       return res.json({
         success: false,
         message: workId
-          ? `未找到该 ID 的视频，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`
-          : `未找到该标题的视频（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
+          ? `未找到该 ID 的作品，或该 ID 在本库重复（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`
+          : `未找到该标题的作品（本库共 ${(works || []).length} 条，可先 sync 更新后重试）`,
       });
     }
     res.json({
@@ -299,7 +291,7 @@ router.get("/stats/work", async function (req, res) {
       work: {
         workId: hit.workId,
         title: hit.title,
-        url: hit.url || "",
+        ...statsWorkLink(pt, hit),
         publishTime: hit.publishTime || 0,
         play: hit.play,
         like: hit.like,

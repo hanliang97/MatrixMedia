@@ -27,6 +27,11 @@
       "description": "逐账号台账的 IPC、指标口径、明细与 CSV"
     },
     {
+      "name": "ledger-platforms",
+      "file": "scripts/test-ledger-platforms.js",
+      "description": "公众号、番茄视频、知乎、掘金的台账采集、分页和异常保护"
+    },
+    {
       "name": "ledger-http",
       "file": "scripts/test-ledger-http.js",
       "description": "内置 HTTP 身份校验、账号目录兼容和定时发布参数"

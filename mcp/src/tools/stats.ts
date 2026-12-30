@@ -1,7 +1,10 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { runCli } from '../runner.js';
 
-const PLATFORM_ENUM = ['dy', 'sph', 'blbl', 'bjh', 'tt', 'ks', 'xhs'] as const;
+const PLATFORM_ENUM = [
+  'dy', 'sph', 'blbl', 'bjh', 'tt', 'ks', 'xhs',
+  'gzh', 'fqsp', 'zhihu', 'juejin',
+] as const;
 
 const identityFields = {
   phone: { type: 'string', description: '唯一分组名或完整账号名，匹配多个账号时请指定 account_id。' },
@@ -85,20 +88,21 @@ export async function handleSyncAccountStats(args: Record<string, unknown>): Pro
   return fmt(r);
 }
 
-/* ---------------- 3. 按标题或作品 ID 查视频发布数据 ---------------- */
+/* ---------------- 3. 按标题或作品 ID 查作品数据 ---------------- */
 
 export const getWorkStatsTool: Tool = {
   name: 'get_work_stats',
   description:
-    '按完整标题或作品 ID 从账号本地作品库查询播放和互动数据，null 表示未知。title 与 workId 二选一，' +
-    '同一账号有同名视频时只能用 workId 区分。status 和 lastSuccessAt 描述账号同步，' +
-    '请用 work.updatedAt 确认该作品的数据时间。未完整翻页时可能查不到作品。',
+    '按完整标题或作品 ID 从账号本地作品库查询阅读、播放和互动数据，null 表示未知。title 与 workId 二选一，' +
+    '同一账号有同名作品时只能用 workId 区分。status 和 lastSuccessAt 描述账号同步，' +
+    '请用 work.updatedAt 确认该作品的数据时间。未完整翻页时可能查不到作品。' +
+    '视频号优先返回微信分享短链。work.urlKind 为 creator 时，work.url 需账号登录，仅供后台查看原片。',
   inputSchema: {
     type: 'object',
     properties: {
       ...identityFields,
       title: { type: 'string', description: 'Full work title' },
-      workId: { type: 'string', description: '作品 ID，与 title 二选一；同名视频按 ID 区分' },
+      workId: { type: 'string', description: '作品 ID，与 title 二选一；同名作品按 ID 区分' },
     },
     required: ['platform'],
     anyOf: identityRequired,

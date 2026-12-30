@@ -12,8 +12,8 @@ async function test(dir) {
   const output = path.join(dir, "server.cjs");
   const collector = path.join(dir, "collector.js");
   fs.writeFileSync(collector, `
-    exports.collectAccount = async ({ partition }) => {
-      if (partition !== "persist:A抖音") throw new Error("模拟账号分区不匹配");
+    exports.collectAccount = async ({ partition, platform }) => {
+      if (partition !== "persist:A" + platform) throw new Error("模拟账号分区不匹配");
       return { overview: { fans: 10 }, fansHistory: [], works: [{ workId: "1", title: "样本", play: 0 }] };
     };
   `);
@@ -109,6 +109,22 @@ async function test(dir) {
     assert.match((await get(stats)).message, /多个账号/);
     assert.equal((await get(stats + "&accountKey=A")).accountId, synced.accountId);
     assert.equal((await get(stats + "-A")).accountId, synced.accountId);
+    for (const [code, pt] of Object.entries({ gzh: "公众号", fqsp: "番茄视频", zhihu: "知乎", juejin: "掘金", sph: "视频号" })) {
+      fs.writeFileSync(roster, JSON.stringify([{ ...a, pt }]));
+      const sync = await (await post("/stats/sync", { ...target, pt: code })).json();
+      assert.equal(sync.success, true, pt);
+      assert.equal(sync.platform, pt);
+      assert.equal((await get("/stats?pt=" + code + "&phone=G")).accountId, sync.accountId);
+      const { work } = await get("/stats/work?pt=" + code + "&phone=G&workId=1");
+      assert.equal(work.play, 0);
+      if (code === "fqsp") {
+        assert.equal(work.url, "https://pugc.yueduwuxian.com/fqvideo/home/video-data?videoId=1");
+        assert.equal(work.urlKind, "creator");
+      } else if (code === "sph") {
+        assert.equal(work.url, "https://channels.weixin.qq.com/platform/post/list");
+        assert.equal(work.urlKind, "creator");
+      }
+    }
     console.log("✓ HTTP 查询、同步与作品明细仅使用启用账号，日志失败不影响快照");
   } finally {
     await server.StopServer();

@@ -38,6 +38,7 @@ import { registerTelemetryPreferenceIpc } from "./telemetryPreferenceIpc.js";
 import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
+import { openCreatorWork } from "./dataStats/creatorWork.js";
 import { resolveBatchFilesSync } from "./batchFileResolve.js";
 import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
@@ -133,6 +134,10 @@ export default {
       const url = require("../../shared/ledgerLink.cjs").webLink(value);
       if (!isAppPage(event) || !url) throw new Error("无效的外部链接");
       await shell.openExternal(url);
+    });
+    ipcMain.handle("stats:open-creator-work", (event, args) => {
+      if (!isAppPage(event)) throw new Error("请从台账页面打开作品");
+      return openCreatorWork(args);
     });
 
     // puppeteerFile 上传文件发布，获取登录状态

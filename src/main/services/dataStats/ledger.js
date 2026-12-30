@@ -2,7 +2,7 @@
 
 const { ADAPTERS } = require("./adapters");
 const { describeFailure } = require("./failure");
-const { webLink, workKeys } = require("../../../shared/ledgerLink.cjs");
+const { webLink, workKeys, statsWorkLink } = require("../../../shared/ledgerLink.cjs");
 
 function metric(value) {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
@@ -91,10 +91,11 @@ function workRows(works, meta = {}, platform) {
   return Array.from(uniqueWorks(works).values(), work => {
     const row = {
       title: workTitle(work, platform),
-      url: webLink(work.url), publishTime: timestamp(work.publishTime), updatedAt: timestamp(work.updatedAt),
+      ...statsWorkLink(platform, work), publishTime: timestamp(work.publishTime), updatedAt: timestamp(work.updatedAt),
       play: metric(work.play), like: metric(work.like), comment: metric(work.comment),
       favorite: metric(work.favorite), share: metric(work.share),
     };
+    if (row.urlKind === "creator") row.workId = work.workId;
     if (previousAt && currentAt && row.updatedAt === currentAt) {
       if (timestamp(work.firstSeenAt) === row.updatedAt) row.isNew = true;
       else if (work.previousStats) {
