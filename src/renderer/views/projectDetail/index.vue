@@ -395,7 +395,7 @@ export default {
         {
           method: "GET",
           path: "/stats",
-          desc: "读账号粉丝数据快照：?phone=<分组>&pt=<平台>（支持短码 dy/sph/blbl/bjh/tt/ks/xhs）",
+          desc: "读账号粉丝数据快照：?phone=<分组>&pt=<平台>（支持短码 dy/sph/blbl/bjh/tt/ks/xhs/gzh/fqsp/zhihu/juejin）",
         },
         {
           method: "POST",
@@ -405,7 +405,7 @@ export default {
         {
           method: "GET",
           path: "/stats/work",
-          desc: "按完整标题查视频发布数据（含发布时间）：?phone=<分组>&pt=<平台>&title=<标题>",
+          desc: "按完整标题查作品数据（含发布时间）：?phone=<分组>&pt=<平台>&title=<标题>",
         },
       ],
       httpPublishParams: [

@@ -18,7 +18,7 @@ const { app } = require("electron");
 const accountRegistry = require("./accountRegistry");
 const { describeFailure, failureCode } = require("./failure");
 const { comparisonBase } = require("./ledger");
-const { workKeys, webLink } = require("../../../shared/ledgerLink.cjs");
+const { workKeys, webLink, channelsShareUrl } = require("../../../shared/ledgerLink.cjs");
 
 const METRIC_KEYS = ["fans", "plays", "likes", "comments", "favorites", "shares"];
 
@@ -460,6 +460,14 @@ function saveCollection(accountId, data, batchStartedAt) {
   meta.previous = comparisonBase(snapshot, at, legacyDay);
   const daily = mergeDailyRows(snapshot.daily, data.overview, data.fansHistory, meta.lastSuccessAt);
   const works = mergeWorkRows({ works: snapshot.works }, data.works, meta.lastSuccessAt, meta.previous?.at);
+  // 仅在视频号确认完整翻页后撤下本轮未返回作品的微信短链。历史指标和采集时间照旧。
+  if (meta.collection.paginationComplete === true && works.works.some(w => channelsShareUrl(w.url)) &&
+      accountRegistry.accountById(baseDir(), accountId)?.platform === "视频号") {
+    const current = new Set(data.works.map(w => w.workId));
+    for (const work of works.works) {
+      if (!current.has(work.workId) && channelsShareUrl(work.url)) work.url = "";
+    }
+  }
   const tx = { version: 1, id: randomUUID(), accountId, existed: fs.existsSync(accountDirById(accountId)) };
   const { target, stage, backup } = collectionPaths(tx);
   writeJson(collectionJournal(), tx);

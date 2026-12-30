@@ -117,7 +117,7 @@ async function integration(dir) {
   const file = path.join(dir, "documents/MatrixMedia/data/account/2026-01-01.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify([...active, { ...active[0], group: "组2", phone: "组2-0" },
-    { pt: "知乎", phone: "其他", accountKey: "other" }, { ...active[1], accountKey: "stop", enabled: false }]));
+    { pt: "未知平台", phone: "其他", accountKey: "other" }, { ...active[1], accountKey: "stop", enabled: false }]));
   const electron = path.join(dir, "electron.cjs");
   fs.writeFileSync(electron, "module.exports = global.testElectron");
   global.testElectron = {

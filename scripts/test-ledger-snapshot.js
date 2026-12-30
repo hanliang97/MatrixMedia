@@ -155,6 +155,21 @@ function run() {
   assert.equal(migrated[0].url, normalized.url);
   assert.equal(fs.readFileSync(path.join(legacy, "works.json"), "utf8"), old);
   console.log("✓ 缺粉丝与真实零、URL 归一去重、补 ID、账号隔离、历史迁移和旧目录保留");
+  const channels = store.registerAccount({ platform: "视频号", accountKey: "channels", group: "测试" });
+  const first = sample(10);
+  const share = "https://weixin.qq.com/sph/Example09";
+  first.works[0].url = share;
+  store.saveCollection(channels.accountId, first);
+  const next = sample(20);
+  next.works[0].workId = "two";
+  store.saveCollection(channels.accountId, { ...next, collection: { paginationComplete: false } });
+  assert.equal(store.readLedgerSnapshot(channels.accountId).works.find(w => w.workId === "one").url, share);
+  store.saveCollection(channels.accountId, next);
+  const saved = store.readLedgerSnapshot(channels.accountId);
+  const older = saved.works.find(w => w.workId === "one");
+  assert.deepEqual([older.url, older.updatedAt, older.play], ["", stamp + 10, 10]);
+  assert.deepEqual([saved.works.length, saved.meta.workCount, saved.meta.overview.plays], [2, 1, 20]);
+  console.log("✓ 仅完整列表可撤下视频号历史短链，不改写旧指标和采集时间");
   checkChanges();
 }
 if (child) interrupt(process.argv[4], process.argv[5], true);

@@ -275,7 +275,8 @@ function registerDataStatsIpc() {
           }
           const hit = byTitle.get(normalizeTitle(t.title));
           matches[t.key] = hit
-            ? { found: true, url: hit.url || "", workId: hit.workId }
+            // 发布回执只允许公开链接。番茄台账的单条作品页需要登录。
+            ? { found: true, url: platform === "番茄视频" ? "" : hit.url || "", workId: hit.workId }
             : { found: false };
         }
       } catch (err) {

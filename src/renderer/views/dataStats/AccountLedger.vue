@@ -96,7 +96,9 @@
                     <span v-else>—</span>
                   </template>
                   <template v-else-if="kind === 'link'">
-                    <button v-if="row[key]" class="link-button" :title="row[key]" @click.stop="open(row[key])">
+                    <button v-if="row[key]" class="link-button"
+                      :title="workLinkTitle(row)"
+                      @click.stop="row.urlKind === 'creator' ? playCreatorWork(row) : open(row[key])">
                       打开 <i class="el-icon-top-right" />
                     </button>
                     <span v-else>—</span>
@@ -140,7 +142,7 @@ import LedgerChange from "./components/LedgerChange.vue";
 import LedgerWorkTitle from "./components/LedgerWorkTitle.vue";
 import { PT_ICONS } from "./ptIcons";
 import {
-  getLedgerAccounts, getLedgerWorks, exportLedger, openLedgerLink,
+  getLedgerAccounts, getLedgerWorks, exportLedger, openLedgerLink, openCreatorWork,
 } from "@/utils/statsApi";
 import {
   accountColumns, workColumns, ledgerTime, ledgerTotals, ledgerCsv, filterAccounts, sortLedger,
@@ -161,6 +163,7 @@ export default {
   computed: {
     platforms() { return [...new Set(this.accounts.map(row => row.platform))]; },
     columns() { return this.selected ? workColumns : accountColumns; },
+    creatorName() { return this.selected?.platform === "番茄视频" ? "番茄" : this.selected?.platform; },
     order() { return this.selected ? this.workOrder : this.accountOrder; },
     filtered() { return filterAccounts(this.accounts, this.platform, this.keyword); },
     syncTargets() {
@@ -319,6 +322,21 @@ export default {
       this.works = [];
       this.$el.scrollIntoView({ block: "start" });
       this.page = Math.min(this.savedPage, Math.ceil(this.sorted.length / this.pageSize) || 1);
+    },
+    workLinkTitle(row) {
+      if (this.selected?.platform === "视频号") {
+        if (row.urlKind === "creator") return "暂未获取视频号分享链接，点击打开视频号助手";
+        if (row.url.startsWith("https://weixin.qq.com/sph/")) return "手机微信可直接打开，电脑端可用微信扫码观看";
+      }
+      return row.urlKind === "creator" ? "番茄无公开链接只能账号后台播放" : row.url;
+    },
+    async playCreatorWork(row) {
+      const name = this.creatorName;
+      try {
+        if (await openCreatorWork(this.selected.accountId, row.workId) === false) {
+          this.$message.warning("未能自动播放，请在" + name + "后台确认登录状态后点击作品封面");
+        }
+      } catch (_) { this.$message.error("无法打开" + name + "作品，请刷新台账后重试"); }
     },
     async open(url) {
       try { await openLedgerLink(url); }

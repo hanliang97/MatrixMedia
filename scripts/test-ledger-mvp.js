@@ -75,7 +75,7 @@ async function test(dir) {
   assert.ok(!ui.accountColumns.some(([key]) => key === "homepage"));
   const summary = ui.ledgerCsv(rows, null);
   assert.ok(!summary.includes("主页") && !summary.includes(rows[0].homepage));
-  assert.deepEqual(rows.map(r => r.status), ["成功","部分成功","失败","待采集","待接入"]);
+  assert.deepEqual(rows.map(r => r.status), ["成功","部分成功","失败","待采集","待采集"]);
   assert.equal(rows[2].lastSuccessAt, success);
   assert.equal(rows[0].playsSource, "平台看板");
   assert.equal(rows[0].commentsSource, "平台看板");
