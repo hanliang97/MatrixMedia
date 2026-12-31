@@ -31,7 +31,7 @@ export function readCreatorLogin(pt, target) {
     小红书: [/发布笔记|笔记管理|发布视频|成长路径|创作任务/, /粉丝|净涨粉|获赞与收藏|笔记数据|小红书号\s*[:：]\s*[\w-]+/],
     抖音: [/作品管理|发布作品|内容管理|发布视频/, /粉丝|作品数据|数据中心|创作收益/],
     快手: [/作品管理|内容管理|发布作品|发布视频|视频管理/, /粉丝|数据中心|作品分析|播放量/],
-    哔哩哔哩: [/稿件管理|内容管理|视频投稿|投稿管理/, /粉丝|数据中心|播放量|创作激励/],
+    哔哩哔哩: [/稿件管理|内容管理|视频投稿|投稿管理|发布第一支稿件|发布视频|最新稿件/, /粉丝|数据中心|播放量|创作激励|创作经营概览/],
     百家号: [/内容管理|发布作品|发布内容|创作中心/, /粉丝|收益|阅读量|数据分析/],
     头条: [/作品管理|内容管理|发布作品|创作权益/, /粉丝|收益|阅读量|数据助手/],
     公众号: [/发表记录|草稿箱|内容与互动/, /关注人数|用户管理|总用户|用户分析|新增关注/],
@@ -41,8 +41,8 @@ export function readCreatorLogin(pt, target) {
   };
   const expectedPath = pt === "公众号" ? "/cgi-bin/home" : home.pathname;
   if (url.pathname.replace(/\/$/, "") !== expectedPath.replace(/\/$/, "")) return null;
-  // B 站新版首页会显示个人 UP 主天数，侧栏和数据卡片可能还未渲染。
-  if (pt === "哔哩哔哩" && /成为\s*UP\s*主的第\s*\d+\s*天/i.test(text)) return true;
+  // B 站新版首页会显示个人天数（老号为「成为 UP 主的第 N 天」，新号/首稿期为「在 bilibili 星球的第 N 天」），侧栏和数据卡片可能折叠或尚未渲染。
+  if (pt === "哔哩哔哩" && /(?:成为\s*UP\s*主|在\s*bilibili\s*星球)\s*的第\s*\d+\s*天/i.test(text)) return true;
   const rules = dashboard[pt];
   return rules && rules.every(rule => rule.test(text)) ? true : null;
 }

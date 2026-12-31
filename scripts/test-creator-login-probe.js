@@ -98,12 +98,24 @@ assert.equal(inspect("https://example.org/new/home", dashboard), null);
 assert.equal(inspect("https://example.org/login", "扫码登录"), null);
 const biliHome = config.哔哩哔哩.index;
 const upDays = "成为UP主的第 17 天\n热门活动\n查看更多";
+const biliPlanetDays = "bilibili 创作中心\n在bilibili星球的第 2 天\n发布第一支稿件\n热门活动\n查看更多";
+const biliPlanetNewline = "bilibili 创作中心\n在 bilibili 星球\n的第 2 天\n热门活动";
+const biliCollapsedNewHome = "bilibili 创作中心\n发布第一支稿件\n发布视频\n创作经营概览\n播放量 0";
+const biliCollapsedPublishedHome = "bilibili 创作中心\n最新稿件\n公开\n创作经营概览\n播放量 0";
 const inspectBili = text => inspect(biliHome, text, "哔哩哔哩", biliHome);
 assert.equal(inspectBili(upDays), true);
+assert.equal(inspectBili(biliPlanetDays), true, "B 站新版/新号首页「在bilibili星球的第 N 天」应判为已登录");
+assert.equal(inspectBili(biliPlanetNewline), true, "B 站跨节点换行渲染天数文案也应判为已登录");
+assert.equal(inspectBili(biliCollapsedNewHome), true, "B 站侧栏折叠为纯图标时，新号发布入口+创作经营概览/播放量应判为已登录");
+assert.equal(inspectBili(biliCollapsedPublishedHome), true, "B 站侧栏折叠为纯图标时，已发首稿页最新稿件+创作经营概览/播放量应判为已登录");
+assert.equal(inspectBili("发布视频\n热门活动"), null, "仅出现单一按钮、缺少账号数据信号时不得判为已登录");
 assert.equal(inspectBili("热门活动\n查看更多"), null);
 assert.equal(inspectBili("扫码登录\n" + upDays), false);
+assert.equal(inspectBili("扫码登录\n" + biliPlanetDays), false);
 assert.equal(inspectBili("安全验证\n" + upDays), null);
+assert.equal(inspectBili("安全验证\n" + biliPlanetDays), null);
 assert.equal(inspect("https://example.org/platform/home", upDays, "哔哩哔哩", biliHome), null);
+assert.equal(inspect("https://example.org/platform/home", biliPlanetDays, "哔哩哔哩", biliHome), null);
 for (const [pt, text] of Object.entries({
   抖音: "作品管理 粉丝", 快手: "视频管理 播放量", 百家号: "发布内容 数据分析",
   哔哩哔哩: "稿件管理 创作激励", 头条: "作品管理 收益", 公众号: "草稿箱 总用户",
@@ -140,6 +152,11 @@ for (const [pt, text] of Object.entries({
   reply = { code: 0, data: {} };
   assert.equal(await checkBili(), true, "响应缺字段时以新加载的创作中心为准");
   assert.equal(closed, 3);
+  page = script => vm.runInNewContext(script, {
+    URL, location: { href: biliHome }, document: { body: { innerText: biliPlanetDays } },
+  });
+  assert.equal(await checkBili(), true, "接口缺字段且首页为新号「在bilibili星球的第 N 天」时应验证通过");
+  assert.equal(closed, 4);
 
   const { currentLoginCheck, loginCheckRecord, loginCheckKey } = load("src/shared/loginCheck.js", {});
   const start = Date.now();
