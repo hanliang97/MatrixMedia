@@ -1,5 +1,6 @@
 import path from "path";
 import fs from "fs";
+import { selectKsCollection, verifyKsCollection } from "./ksCollection.js";
 import { normalizeCoverForUpload } from "../coverCompat.js";
 import {
   readPageUrl,
@@ -748,6 +749,12 @@ export default async function (page, data, window, event) {
       if (!collapseText(landed)) {
         throw new Error("提交前校验失败：快手描述编辑器为空（可能被页面重置），已中止发布");
       }
+    }
+    // 合集在最后一步选取，避免商品或封面操作重绘表单后选项丢失。
+    const collection = await selectKsCollection(page, data);
+    if (collection) {
+      await verifyKsCollection(page, collection);
+      console.log("[ks-collection] 快手合集已选中且提交前回读一致");
     }
     const urlBefore = readPageUrl(page);
     const publishClickedAt = Date.now();
