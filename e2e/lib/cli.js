@@ -138,7 +138,7 @@ async function fetchAccounts(cmd, args, opts = {}) {
 // 预检与实际选择账号共用一个结果。指定账号时不能借用同平台其他账号的登录状态。
 function selectPreflightAccount(accounts, platform, phone) {
   const matches = accounts.filter(a => a.pt === platform && (!phone || String(a.phone) === String(phone)));
-  const ready = matches.find(a => a.loggedIn);
+  const ready = matches.find(a => a.loggedIn === true && a.phone);
   if (ready) return { phone: ready.phone };
   if (!matches.length) return { phone, skipReason: "未找到匹配的账号" };
   return { phone, skipReason: matches.some(a => a.verificationPending) ? "登录状态待验证" : "未登录" };

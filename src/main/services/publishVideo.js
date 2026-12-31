@@ -237,6 +237,7 @@ async function runSingleFilePublishInner(
       description: metadata.description,
       shortTitle: metadata.shortTitle,
       tags: metadata.tags,
+      address: String(v.address || "").trim(),
       ...metadata.legacy,
       creativeStatement: normalizeCreativeStatement(v.creativeStatement || ""),
       coverPath,
@@ -284,6 +285,7 @@ async function runSingleFilePublishInner(
     description: metadata.description,
     shortTitle: metadata.shortTitle,
     tags: metadata.tags,
+    address: String(v.address || "").trim(),
     ...metadata.legacy,
     creativeStatement: normalizeCreativeStatement(v.creativeStatement || ""),
     coverPath,
@@ -334,6 +336,13 @@ async function runSingleFilePublishInner(
       // 否则重跑 --publish-at 会造出两条到期记录 → 触发时双发。
       const existing = findExistingScheduled(listPushDataRecords(), scheduledRecord);
       if (existing) {
+        if (String(existing.address || "").trim() !== scheduledRecord.address) {
+          return {
+            exitCode: 2,
+            status: "failed",
+            message: "同一视频在该时间点已有不同位置的定时任务，请先取消原任务再重新创建",
+          };
+        }
         console.log(
           `[publish] 定时任务已存在（id=${existing.id}），跳过重复创建: ${scheduledRecord.scheduledPublishAtText}`
         );
@@ -362,6 +371,7 @@ async function runSingleFilePublishInner(
               it.scheduledPublishAt === scheduledRecord.scheduledPublishAt &&
               it.textOtherName === scheduledRecord.textOtherName &&
               it.pt === scheduledRecord.pt &&
+              it.partition === scheduledRecord.partition &&
               it.selectedFile === scheduledRecord.selectedFile &&
               it.textType === scheduledRecord.textType
           );

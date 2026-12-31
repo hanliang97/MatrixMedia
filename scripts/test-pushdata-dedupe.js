@@ -7,6 +7,7 @@
  *    等后续 update 写入的结果字段）不被合并清掉
  * 3. newItem 显式带空值（coverPath: ""）照样覆盖旧值
  * 4. id/createTime 保持首次登记值，attemptCount/republishCount 递增
+ * 5. 同平台多账号分别保留历史；缺分区的旧记录仍按登录主键匹配
  */
 
 const fs = require("fs");
@@ -34,6 +35,11 @@ Module._load = function (request, ...rest) {
   return origLoad.call(this, request, ...rest);
 };
 
+// 与作品补链测试使用相同的加载方式，确保服务和测试共享任务登记表。
+require("@babel/register")({
+  extensions: [".js"], ignore: [/node_modules/],
+  presets: [["@babel/preset-env", { targets: { node: "20" }, modules: "commonjs" }]],
+});
 const { changeData } = require(path.join(root, "src/main/server/utils.js"));
 
 function today() {
@@ -139,6 +145,46 @@ function readList() {
   assert.strictEqual(onDisk[0].id, id);
   assert.strictEqual(onDisk[0].videoLink, "https://www.douyin.com/video/123");
 
+  // 6. 同一文件发给甲、乙再重发给甲，乙和无账号的老记录都应保持原样。
+  function register(overrides) {
+    const result = changeData({ fileName: "pushData", type: "add", item: baseRecord(overrides) });
+    assert.strictEqual(result.success, true);
+    return result.data;
+  }
+  const a = { partition: "persist:甲抖音", phone: "同组-甲" };
+  const b = { partition: "persist:乙抖音", phone: "同组-乙" };
+  register({ ...a, id: "a", address: "花城广场" });
+  const beforeRetry = register({ ...b, id: "b", address: "越秀公园", videoLink: "https://www.douyin.com/video/456" });
+  assert.strictEqual(beforeRetry.length, 3, "同平台多账号应分别登记");
+  register({ ...a, phone: "另组-甲", title: "甲重发", address: "" });
+  const afterRetry = readList();
+  assert.strictEqual(afterRetry.length, 3);
+  assert.deepStrictEqual(afterRetry[0], onDisk[0]);
+  assert.strictEqual(afterRetry[1].id, "a");
+  assert.strictEqual(afterRetry[1].title, "甲重发");
+  assert.strictEqual(afterRetry[1].address, "");
+  assert.strictEqual(afterRetry[2].address, "越秀公园");
+  assert.strictEqual(afterRetry[1].publishAttemptCount, 2);
+  assert.deepStrictEqual(afterRetry[2], beforeRetry[2]);
+
+  // 7. 缺少 partition 时，优先使用 accountKey，再兼容历史 phone 前缀。
+  register({ id: "legacy", phone: "老号-备注" });
+  const migrated = register({ partition: "persist:老号抖音", phone: "老号" });
+  assert.strictEqual(migrated.length, 4);
+  assert.strictEqual(migrated[3].id, "legacy");
+  assert.strictEqual(migrated[3].publishAttemptCount, 2);
+  const byKey = register({ accountKey: "乙", phone: "新分组-乙" });
+  assert.strictEqual(byKey.length, 4);
+  assert.strictEqual(byKey[2].id, "b");
+  assert.strictEqual(byKey[2].publishAttemptCount, 2);
+
+  // 带备注的历史分区仍属于甲，不能新建第三个账号或覆盖乙的地点。
+  const oldPartition = register({ ...a, partition: "persist:甲-旧备注抖音", address: "新地点" });
+  assert.strictEqual(oldPartition.length, 4);
+  assert.strictEqual(oldPartition[1].id, "a");
+  assert.strictEqual(oldPartition[1].address, "新地点");
+  assert.deepStrictEqual(oldPartition[2], byKey[2]);
+
   // 界面读完旧行后用户又发起重发，写入时也必须核对任务。
   const receipt = taskId => changeData({
     fileName: "pushData", type: "update", expectedPublishTaskId: taskId,
@@ -161,21 +207,24 @@ function readList() {
     fileName: "pushData", type: "add",
     item: baseRecord({ textType: "article", pt: "知乎", articleFilePath: "文档.docx", ...fields }),
   }).data;
-  const old = registerArticle({})[1];
+  const start = readList().length;
+  const old = registerArticle({})[start];
   const same = registerArticle({ zhihuStatement: "无声明" });
-  assert.equal(same.length, 2);
-  assert.equal(same[1].id, old.id);
-  assert.equal(registerArticle({ zhihuStatement: "虚构创作" }).length, 3);
+  assert.equal(same.length, start + 1);
+  assert.equal(same[start].id, old.id);
+  assert.equal(registerArticle({ zhihuStatement: "虚构创作" }).length, start + 2);
   const repeated = registerArticle({ zhihuStatement: "虚构创作" });
-  assert.equal(repeated.length, 3);
-  assert.equal(repeated[2].publishAttemptCount, 2);
-  assert.equal(readList()[1].zhihuStatement, "无声明");
-  assert.equal(registerArticle({ pt: "公众号" }).length, 4);
-  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "含AI生成内容" }).length, 5);
-  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" }).length, 6);
-  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" })[5].publishAttemptCount, 2);
-  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: false }).length, 6);
-  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: true }).length, 7);
+  assert.equal(repeated.length, start + 2);
+  assert.equal(repeated[start + 1].publishAttemptCount, 2);
+  assert.equal(readList()[start].zhihuStatement, "无声明");
+
+  const gzhStart = repeated.length;
+  assert.equal(registerArticle({ pt: "公众号" }).length, gzhStart + 1);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "含AI生成内容" }).length, gzhStart + 2);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" }).length, gzhStart + 3);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明" })[gzhStart + 2].publishAttemptCount, 2);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: false }).length, gzhStart + 3);
+  assert.equal(registerArticle({ pt: "公众号", gzhStatement: "无需声明", gzhMassNotify: true }).length, gzhStart + 4);
   // 后续同一篇重发失败或改存草稿，也不应丢失该账号之前的成功记录。
   const first = registerArticle({ pt: "公众号", partition: "persist:新号公众号" }).at(-1);
   const update = (row, fields) => changeData({ fileName: "pushData", type: "update",
