@@ -25,6 +25,11 @@ test('统计工具优先用台账 ID，保留唯一分组和完整账号名调�
       assert.ok(tool.inputSchema.anyOf.some(item => item.required.includes('account_key')));
       const args = { platform: 'xhs', title: '作品 1' };
       const suffix = cmd === 'stats-work' ? ['--title', args.title] : [];
+      for (const platform of ['gzh', 'fqsp', 'zhihu', 'juejin']) {
+        assert.ok(tool.inputSchema.properties.platform.enum.includes(platform));
+        const row = JSON.parse(await handler({ ...args, platform, account_key: 'A1' }));
+        assert.deepEqual(row.args, ['cli', cmd, '-p', platform, '--account-key', 'A1', ...suffix]);
+      }
       const byId = JSON.parse(await handler({ ...args, phone: '同名组', account_key: 'B', account_id: 'ledger_1234' }));
       assert.deepEqual(byId.args, ['cli', cmd, '-p', 'xhs', '--account-id', 'ledger_1234', ...suffix]);
       assert.equal(byId.collection.paginationComplete, false);

@@ -73,7 +73,10 @@ function parseFlags(argv) {
       out.article = argv[++i];
       if (!out.article || out.article.startsWith("-")) throw new Error("--article 需要测试文档路径");
     }
-    else if (a === "--cover") out.cover = argv[++i];
+    else if (a === "--cover") {
+      out.cover = argv[++i];
+      if (!out.cover || out.cover.startsWith("-")) throw new Error("--cover 需要测试图片路径");
+    }
     else if (a === "--zhihu-statement") {
       if (out.zhihuStatement !== undefined) throw new Error("知乎创作声明最多指定一次");
       const { zhihuStatementError } = require("../src/shared/zhihuStatement.js");
@@ -122,6 +125,7 @@ function usage() {
 选项:
   -p zhihu                单独验证知乎登录，--yes 不会公开发文
   -p tt --article <路径>    用测试文档验证头条文章自动保存，仅存草稿
+  -p tt --cover <路径>      用自定义封面验证头条视频或文章草稿
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
   --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
   -p gzh                  检查公众号登录状态，--yes 不会上传文档
@@ -237,10 +241,13 @@ async function main() {
   if (!gzh && flags.confirmDraft) throw new Error("--confirm-draft 仅限 -p gzh");
   const articleOnly = zhihu || gzh;
   const codes = articleOnly ? [] : resolvePlatformCodes(flags.platforms);
-  const article = flags.article && codes.length === 1 && codes[0] === "tt" ? path.resolve(flags.article) : "";
-  if (!zhihu && (flags.confirmPublic || flags.cover || flags.zhihuStatement || (flags.article && !article))) {
-    throw new Error("头条仅支持 -p tt --article 测试草稿，其他文章参数仅限 -p zhihu");
+  const ttOnly = codes.length === 1 && codes[0] === "tt";
+  const article = flags.article && ttOnly ? path.resolve(flags.article) : "";
+  const cover = flags.cover && ttOnly ? path.resolve(flags.cover) : "";
+  if (!zhihu && (flags.confirmPublic || flags.zhihuStatement || (flags.cover && !cover) || (flags.article && !article))) {
+    throw new Error("--article 和 --cover 需单独指定头条或知乎，公开验证仅限知乎");
   }
+  if (cover && !fs.statSync(cover).isFile()) throw new Error("--cover 需要测试图片路径");
   if (article && flags.video) throw new Error("头条文章测试不能同时传入 --video");
   if (article && !fs.statSync(article).isFile()) throw new Error("--article 需要测试文档路径");
   const appMode = flags.app ? "installed" : flags.appMode === "installed" ? "installed" : "dev";
@@ -384,6 +391,7 @@ async function main() {
       show: flags.show,
     });
 
+    if (cover) cliArgs.push("--cover", cover);
     if (flags.dryRun) {
       result.result = "SKIPPED_DRYRUN";
       const c = buildCommand(cliArgs);
@@ -469,6 +477,7 @@ async function main() {
       video,
       ...(ttVideo && ttVideo !== video ? { ttVideo } : {}),
       ...(article ? { article } : { address: flags.address }),
+      ...(cover ? { cover } : {}),
       dryRun: flags.dryRun,
       generatedAt: new Date().toISOString(),
     },

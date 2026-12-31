@@ -14,6 +14,7 @@ const { ipcMain } = require("electron");
 const { collectAccount } = require("./collector");
 const store = require("./store");
 const { readLedger } = require("./ledger");
+const { viewScreenshot, pruneScreenshots } = require("./failureScreenshot");
 const { findVideoWork } = require("../publishedWorkLinks.js");
 const { supportsVideoLink } = require("../../../shared/publishedVideoLink.js");
 const accountRegistry = require("./accountRegistry");
@@ -84,14 +85,18 @@ async function collectAccounts(accounts, sender) {
       }
     };
     progress("running");
+    let stage = "READ";
     try {
       // 本地文件损坏时保留现场，不能用一次新的采集覆盖。
       store.readLedgerSnapshot(acc.accountId);
+      stage = "COLLECT";
       const data = await collectAccount({
         partition: acc.partition,
         platform: acc.platform,
+        accountId: acc.accountId,
       });
-      store.saveCollection(acc.accountId, data);
+      stage = "WRITE";
+      store.saveCollection(acc.accountId, data, startedAt);
       results.push({
         group: acc.group,
         platform: acc.platform,
@@ -101,11 +106,13 @@ async function collectAccounts(accounts, sender) {
       });
       progress("success");
     } catch (err) {
-      let message = err?.code === "NOT_LOGGED_IN" ? "请在媒体平台管理重新登录" : "同步失败，请检查登录状态和网络后重试";
-      try {
-        store.recordCollectionFailure(acc.accountId, err);
-      } catch (_) {
-        message = "本地统计写入失败，请检查数据目录";
+      let message = "无法读取本地统计文件，请检查账号快照";
+      if (stage !== "READ") {
+        try {
+          message = store.recordCollectionFailure(acc.accountId, err, stage, startedAt) || "账号历史归属待确认";
+        } catch (_) {
+          message = "本地统计写入失败，请检查数据目录";
+        }
       }
       results.push({
         group: acc.group,
@@ -129,6 +136,16 @@ async function collectAccounts(accounts, sender) {
 }
 
 function registerDataStatsIpc() {
+  void pruneScreenshots();
+  ipcMain.handle("stats:failure-screenshot", async (_event, args = {}) => {
+    const { activeStatsAccounts } = await import("../accountLookup.js");
+    const account = activeStatsAccounts(store).find(a => a.accountId === args.accountId);
+    if (!account || store.ledgerConflictIds().has(account.accountId)) return null;
+    const { meta } = store.readLedgerSnapshot(account.accountId);
+    if (!meta.lastError || meta.hasFailureScreenshot !== true || meta.lastAttemptAt !== args.at) return null;
+    return viewScreenshot(account.accountId, meta.lastAttemptAt, args.external === true);
+  });
+
   ipcMain.handle("stats:ledger", async (_event, args = {}) => {
     const { activeStatsAccounts } = await import("../accountLookup.js");
     return readLedger(store, activeStatsAccounts(store), args.accountId);
@@ -258,7 +275,8 @@ function registerDataStatsIpc() {
           }
           const hit = byTitle.get(normalizeTitle(t.title));
           matches[t.key] = hit
-            ? { found: true, url: hit.url || "", workId: hit.workId }
+            // 发布回执只允许公开链接。番茄台账的单条作品页需要登录。
+            ? { found: true, url: platform === "番茄视频" ? "" : hit.url || "", workId: hit.workId }
             : { found: false };
         }
       } catch (err) {

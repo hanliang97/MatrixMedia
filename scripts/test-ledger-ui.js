@@ -1,6 +1,6 @@
 "use strict";
 
-// 开发模式回归。运行 node scripts/test-ledger-ui.js，另支持 --empty、--login 或 --cli。
+// 开发模式回归。另支持 --empty、--platforms、--failure、--login 或 --cli。
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -8,6 +8,8 @@ const { run, useTestPaths } = require("./fixtures/ledger-dev.cjs");
 const { HTTP_ORIGIN } = require("../src/shared/serverConfig.cjs");
 
 if (!process.versions.electron) {
+  if (process.argv.includes("--platforms")) process.env.MM_LEDGER_UI_PLATFORMS = "1";
+  if (process.argv.includes("--failure")) process.env.MM_LEDGER_UI_FAILURE = "1";
   if (process.argv.includes("--login")) process.env.MM_LEDGER_UI_LOGIN = "1";
   run({ script: __filename, cli: process.argv.includes("--cli"), empty: process.argv.includes("--empty") })
     .catch(error => { console.error(error); process.exitCode = 1; });
@@ -17,6 +19,8 @@ if (!process.versions.electron) {
 } else {
   const { app, session, dialog, ipcMain, BrowserWindow } = require("electron");
   const profile = useTestPaths();
+  const platforms = process.env.MM_LEDGER_UI_PLATFORMS && require("./fixtures/ledger-platforms.cjs");
+  if (platforms) platforms.roster(profile);
   if (process.env.MM_LEDGER_UI_LOGIN) {
     const file = path.join(profile.paths.documents, "MatrixMedia/data/account/2026-12-16.json");
     const accounts = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -51,6 +55,7 @@ if (!process.versions.electron) {
   };
   // 只在这个独立 GUI 测试实例中替换采集入口，防止创建真实平台窗口。
   const calls = [];
+  const longTitle = "如何让 3D 打印的铰链转动顺畅？从轴孔间隙、打印方向、支撑位置到装配测试，逐项排查卡顿和松动的原因";
   const loginWindows = [];
   const loginChecks = [];
   let hold = false;
@@ -74,7 +79,12 @@ if (!process.versions.electron) {
       cancellations++;
       return { ok: true };
     });
-    if (channel !== "stats:collect") return handle(channel, fn);
+    if (platforms || channel !== "stats:collect") return handle(channel, fn);
+    if (process.env.MM_LEDGER_UI_FAILURE) return handle(channel, (event, args) => {
+      assert.deepEqual(args.accountIds, [failureAccount]);
+      calls.push(args.accountIds);
+      return fn(event, args);
+    });
     return handle(channel, async (event, args) => {
       const { accountIds } = args;
       assert.deepEqual(Object.keys(args), ["accountIds"]);
@@ -88,6 +98,22 @@ if (!process.versions.electron) {
         });
       }
       await pause(650);
+      if (calls.length === 1) {
+        // 在独立实例中连续写入两次，覆盖同日增减、真实零和首次出现的作品。
+        const store = require("../src/main/services/dataStats/store");
+        const id = accountIds[0];
+        const { meta, works, daily } = store.readLedgerSnapshot(id);
+        const base = { ...meta, overview: daily["2026-12-16"], works, collectedAt: meta.lastSuccessAt };
+        store.saveCollection(id, base);
+        store.saveCollection(id, {
+          ...base, collectedAt: base.collectedAt + 3600000,
+          overview: { fans: 508, plays: 20865, comments: 32 },
+          works: [{ ...works[0], itemTitle: works[0].title, title: works[0].title + " 这是正文 #打印",
+            play: 4540, like: 68, comment: 12 }, works[1],
+            { workId: "new", itemTitle: longTitle, title: longTitle + " 这是正文 #铰链",
+              play: 1280, publishTime: base.collectedAt }],
+        });
+      }
       return { results: accountIds.map(accountId => ({ accountId, success: true })) };
     });
   };
@@ -98,6 +124,13 @@ if (!process.versions.electron) {
   };
   app.once("ready", () => {
     assert.equal(session.defaultSession.getStoragePath(), profile.paths.sessionData);
+    if (platforms) {
+      const code = require("esbuild").buildSync({ entryPoints: [path.resolve(__dirname, "../src/shared/accountPartition.js")],
+        format: "cjs", write: false }).outputFiles[0].text;
+      const mod = { exports: {} };
+      require("node:vm").runInNewContext(code, { module: mod });
+      platforms.intercept(session, mod.exports.buildAccountPartition);
+    }
     session.defaultSession.webRequest.onBeforeRequest({urls:["http://*/*","https://*/*"]}, (details, done) => {
       if (details.url.startsWith(devOrigin + "/")) return done({});
       if (localOrigin && details.url.startsWith(HTTP_ORIGIN + "/")) {
@@ -107,6 +140,7 @@ if (!process.versions.electron) {
     });
   });
   const stop = error => { console.error(error); app.exit(1); };
+  let failureAccount;
   async function exercise(win) {
     const wc = win.webContents;
     const js = code => wc.executeJavaScript(code);
@@ -143,7 +177,101 @@ if (!process.versions.electron) {
       app.exit(0);
       return;
     }
+    if (platforms) {
+      await platforms.exercise({ js, click, wait, shot, ledgerRows, output });
+      fs.writeFileSync(path.join(profile.root, "ui-pass"), "ok");
+      app.exit(0);
+      return;
+    }
     await wait(rows+"===5");
+    if (process.env.MM_LEDGER_UI_FAILURE) {
+      const dialog = ".ledger-issue-dialog";
+      const reason = "document.querySelector('.ledger-issue-dialog .issue-reason')?.innerText";
+      await click(".ledger .issue-link.warn");
+      await wait(reason + ".includes('未获取评论数')");
+      assert.ok(!await js(reason + ".includes('未获取粉丝数')"));
+      await pause(1200);
+      await shot("ledger-partial");
+      await click(dialog + " .issue-close");
+      await click(".ledger .issue-link.bad");
+      await wait(reason + ".includes('历史记录')");
+      assert.ok(!await js("document.querySelector('.ledger table.works, .ledger-issue-dialog img')"));
+      await pause(1200);
+      await shot("ledger-history");
+      await click(dialog + " .el-dialog__headerbtn");
+
+      // 仅在隔离分区中提供模拟后台，运行真实的隐藏窗口、采集脚本、截图及重试流程。
+      const [first] = await ledgerRows({});
+      failureAccount = first.accountId;
+      const worksFile = path.join(profile.paths.userData, "data-stats-ledger", "accounts", first.accountId, "works.json");
+      const originalWorks = fs.readFileSync(worksFile);
+      fs.writeFileSync(worksFile, "{");
+      await click(".ledger .refresh-ledger");
+      await click(".ledger tbody tr:first-child .issue-link");
+      await wait(reason + ".includes('本地统计文件')");
+      fs.writeFileSync(worksFile, originalWorks);
+      await click(dialog + " .issue-retry");
+      await wait("!!document.querySelector('.ledger tbody tr:first-child .badge.ok')");
+      assert.equal(calls.length, 0, "本地读取失败只刷新，不访问平台");
+      const platform = session.fromPartition("persist:A1抖音");
+      let fail = true;
+      platform.webRequest.onBeforeRequest({ urls: ["http://*/*"] }, (_, done) => done({ cancel: true }));
+      assert.ok(platform.protocol.interceptStringProtocol("https", (request, done) => {
+        if (!request.url.includes("/creator-micro/data-center/operation")) return done({ error: -3 });
+        const list = fail ? { status_code: 1, status_msg: "fixture-private" } : { status_code: 0, has_more: 0, items: [] };
+        done({ mimeType: "text/html", data: `<meta charset="utf-8">
+          <body style="background:#f0f4f8;font:24px sans-serif;color:#334155;padding:60px">
+          <h2>创作者后台 · 本地测试页面</h2><div style="background:white;padding:60px">作品列表加载失败，请稍后重试</div>
+          <script>window.fetch = async url => new Response(JSON.stringify(url.includes("dashboard") ?
+            {status_code:0, metrics:[{english_metric_name:"total_fans_cnt",metric_value:520}]} : ${JSON.stringify(list)}))</script>` });
+      }));
+      const firstRow = ".ledger tbody tr:first-child";
+      await click(firstRow + " .sync-row");
+      await pause(6000);
+      await wait("!!document.querySelector('.ledger tbody tr:first-child .issue-link.bad')");
+      await pause(3800);
+      await shot("ledger-failed");
+      await click(firstRow + " .issue-link");
+      await wait(reason + ".includes('作品列表')");
+      await wait("document.querySelector('.ledger-issue-dialog img')?.naturalWidth > 0");
+      assert.ok(!await js("document.querySelector('.ledger-issue-dialog').innerText.includes('fixture-private')"));
+      await pause(1400);
+      assert.ok(await js(`(() => {
+        const preview = document.querySelector(".ledger-issue-dialog img");
+        return preview.getBoundingClientRect().bottom <= preview.closest(".issue-body").getBoundingClientRect().bottom + 1;
+      })()`), "预览图底部不应被截断");
+      await shot("ledger-screenshot");
+      const copied = await js(`(() => {
+        let text;
+        const original = document.execCommand;
+        document.execCommand = () => { text = document.activeElement.value; return true; };
+        try { document.querySelector(".ledger-issue-dialog .el-icon-document-copy").click(); }
+        finally { document.execCommand = original; }
+        return text;
+      })()`);
+      assert.match(copied, /造物笔记[\s\S]+获取作品列表/);
+      assert.doesNotMatch(copied, /fixture-private|data:image|persist:/);
+      await click(dialog + " .issue-close");
+      const screenshots = path.join(profile.paths.userData, "stats-failure-screenshots");
+      const files = fs.readdirSync(screenshots);
+      assert.equal(files.length, 1);
+      assert.ok(files[0].startsWith(first.accountId + "_"));
+      fs.unlinkSync(path.join(screenshots, files[0]));
+      await click(firstRow + " .issue-link");
+      await wait("document.querySelector('.ledger-issue-dialog')?.innerText.includes('无法读取')");
+      assert.ok(await js(reason + ".includes('作品列表')"));
+      fail = false;
+      await click(dialog + " .issue-retry");
+      await pause(6000);
+      await wait("!document.querySelector('.ledger-issue-dialog, .sync-progress')");
+      assert.deepEqual(calls, [[first.accountId], [first.accountId]]);
+      assert.equal((await ledgerRows({}))[0].issue, undefined);
+      assert.ok(!await js("document.querySelector('.ledger table.works')"));
+      console.log("✓ 旧记录、部分成功、真实隐藏窗口截图、单账号重试与成功清除");
+      fs.writeFileSync(path.join(profile.root, "ui-pass"), "ok");
+      app.exit(0);
+      return;
+    }
     const choose = async text => {
       const exp = "Array.from(document.querySelectorAll('.el-select-dropdown__item')).find(el=>el.offsetWidth && el.innerText===" + JSON.stringify(text) + ")";
       await wait("!!" + exp);
@@ -263,12 +391,23 @@ if (!process.versions.electron) {
       assert.equal(await js("document.querySelectorAll('.ledger th.homepage, .ledger td.homepage, .ledger [data-label=主页]').length"), 0);
     };
     await noHomepage();
-    assert.equal(await js("document.querySelectorAll('.ledger .sync-row').length"), 4);
+    assert.equal(await js("document.querySelectorAll('.ledger .sync-row').length"), 5);
     await click(".ledger .actions .sync-ledger");
     await wait("document.querySelector('.sync-progress')?.innerText.includes('造物笔记')");
-    assert.equal(calls[0].length, 4);
-    assert.equal(new Set(calls[0]).size, 4);
+    assert.equal(calls[0].length, 5);
+    assert.equal(new Set(calls[0]).size, 5);
     await wait("!document.querySelector('.sync-progress')");
+    const changes = selector => js("Array.from(document.querySelectorAll(" + JSON.stringify(selector + " .ledger-change") + "),el=>el.innerText)");
+    assert.deepEqual(await changes(".ledger .metrics"), ["+8,520", "+32"]);
+    assert.deepEqual(await changes(".ledger tbody tr:first-child"), ["-12", "+8,520", "+32", "+1"]);
+    await pause(2600);
+    await shot("ledger-changes");
+    const gain = "document.querySelector('.ledger td.plays .increase')";
+    await js(gain + ".dispatchEvent(new MouseEvent('mouseenter'))");
+    await wait("Array.from(document.querySelectorAll('.change-detail')).some(el=>el.offsetWidth && el.innerText.includes('12,345') && el.innerText.includes('20,865') && el.innerText.includes('+69.02%'))");
+    await pause(1200);
+    await shot("ledger-change-hover");
+    await js(gain + ".dispatchEvent(new MouseEvent('mouseleave'))");
     await click(".ledger tbody tr:first-child .sync-row");
     await wait("!document.querySelector('.sync-progress')");
     assert.deepEqual(calls[1], [calls[0][0]]);
@@ -289,11 +428,39 @@ if (!process.versions.electron) {
     const account = fs.readFileSync(output("export1.csv"),"utf8");
     assert.ok(!account.includes("主页") && !account.includes("https://example.org/creator/a"));
     assert.ok(account.includes("造物笔记") && !account.includes("图纸研究所"));
+    assert.ok(account.includes('"20865"') && !account.includes("+8,520"));
     await click(".ledger td.accountName button");
-    await wait(rows+"===2 && !!document.querySelector('.ledger table.works')");
+    await wait(rows+"===3 && !!document.querySelector('.ledger table.works')");
+    assert.deepEqual(await changes(".ledger table.works"), ["+3,280", "-2", "+12"]);
+    assert.equal(await js("document.querySelectorAll('.ledger .new-work').length"), 1);
     assert.equal(await js("document.querySelector('.ledger .ledger-id').textContent"), calls[0][0]);
     await pause(3100);
     await shot("works");
+    const toggle = ".ledger td.title .title-toggle";
+    const title = "document.querySelector('.ledger td.title .title-text')";
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('.ledger td.title .title-text'), el => el.textContent)"),
+      [longTitle, "打印参数与成品对比", "第二次测试"]);
+    assert.equal(await js("document.querySelectorAll('.ledger td.title .title-toggle').length"), 1);
+    const collapsed = await js(title + ".offsetHeight");
+    assert.ok(await js(title + ".scrollWidth > " + title + ".clientWidth"));
+    await click(toggle);
+    assert.ok(await js(title + ".offsetHeight") > collapsed);
+    assert.equal(await js(title + ".innerText"), longTitle);
+    await shot("works-expanded");
+    await click(toggle);
+    assert.equal(await js(title + ".offsetHeight"), collapsed);
+    const originalSize = win.getSize();
+    win.setSize(1200, 800);
+    await wait("!document.querySelector('.ledger td.title .title-toggle')");
+    assert.equal(await js(title + ".offsetHeight"), collapsed);
+    await shot("works-compact");
+    win.setSize(...originalSize);
+    await wait("!!document.querySelector('.ledger td.title .title-toggle')");
+    await search("这是正文");
+    await wait(rows + "===0");
+    await search("");
+    await wait(rows + "===3");
+    console.log("✓ 作品明细只显示、搜索标题，仅溢出的一行可展开和收起");
     assert.equal(await js("document.querySelectorAll('td.url button').length"),1);
     await click(".ledger .actions .sync-ledger");
     await wait("!document.querySelector('.sync-progress')");
@@ -301,6 +468,8 @@ if (!process.versions.electron) {
     await click(".ledger .actions .export-ledger");
     const works = fs.readFileSync(output("export2.csv"),"utf8");
     assert.ok(works.includes("打印参数与成品对比") && !works.includes("专属作品"));
+    assert.ok(works.includes(longTitle) && !works.includes("这是正文"));
+    assert.ok(works.includes('"4540"') && !works.includes("+3,280"));
     await click(".ledger .back");
     await wait(rows+"===1");
     await search("无匹配");
@@ -324,7 +493,7 @@ if (!process.versions.electron) {
     await click('a[href="#/data-stats/analysis"] .leaf-title');
     await wait("!!document.querySelector('.data-stats-page .platform-card')");
     await wait("document.querySelector('.data-stats-page').innerText.includes('156')");
-    assert.ok(!await js("document.querySelector('.data-stats-page').innerText.includes('520')"));
+    assert.ok(!await js("document.querySelector('.data-stats-page').innerText.includes('508')"));
     fs.unlinkSync(index);
     await click('a[href="#/data-stats"] .leaf-title');
     await wait(rows+"===5");
@@ -348,14 +517,18 @@ if (!process.versions.electron) {
       const daily = JSON.parse(fs.readFileSync(file, "utf8"));
       daily["2026-12-16"].fans = fans;
       fs.writeFileSync(file, JSON.stringify(daily));
+      const metaFile = path.join(path.dirname(file), "meta.json");
+      const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+      meta.overview.fans = fans;
+      fs.writeFileSync(metaFile, JSON.stringify(meta));
     };
     const advance = async fans => {
       setFans(fans);
       const row = (await ledgerRows({})).find(r => r.accountId === calls[0][0]);
-      wc.send("stats:progress", { index: 0, total: 4, accountId: row.accountId, status: "success", row });
-      wc.send("stats:progress", { index: 1, total: 4, accountId: calls[0][1], status: "running" });
-      await wait("document.querySelector('.sync-message')?.innerText.includes('2 / 4')");
-      assert.equal(await js("document.querySelector('.sync-track .el-progress-bar__inner').style.width"), "25%");
+      wc.send("stats:progress", { index: 0, total: calls[0].length, accountId: row.accountId, status: "success", row });
+      wc.send("stats:progress", { index: 1, total: calls[0].length, accountId: calls[0][1], status: "running" });
+      await wait("document.querySelector('.sync-message')?.innerText.includes('2 / 5')");
+      assert.equal(await js("document.querySelector('.sync-track .el-progress-bar__inner').style.width"), "20%");
     };
     hold = true;
     await analysis();

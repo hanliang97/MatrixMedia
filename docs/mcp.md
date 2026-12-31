@@ -249,13 +249,15 @@ MCP Server 按以下顺序寻找 MatrixMedia：环境变量 `MATRIXMEDIA_BIN`（
 | --- | --- |
 | `get_account_stats` | 读取本地最近的账号快照 |
 | `sync_account_stats` | 同步已登录账号并保存数据 |
-| `get_work_stats` | 按标题查单个作品的发布时间与互动数据，另需 `title` |
+| `get_work_stats` | 按 `title` 或 `workId` 查单个作品的发布时间与互动数据 |
 
-- 三个工具都需要 `platform`，支持 `dy`、`sph`、`blbl`、`bjh`、`tt`、`ks` 和 `xhs`。
+- 三个工具都需要 `platform`，支持 `dy`、`sph`、`blbl`、`bjh`、`tt`、`ks`、`xhs`、`gzh`、`fqsp`、`zhihu` 和 `juejin`。公众号、番茄视频、知乎和掘金从已登录的创作后台读取发布图文、视频或文章数据，平台未提供的指标保留为 `null`。
 - 三个工具的账号参数按 `account_id`、`account_key`、`phone` 的优先级选择一项。ID 可从「账号台账 → 明细」或回执的 `accountId` 取得。`account_key` 是 MatrixMedia 登录账号键。原有 `phone` 仍可传唯一分组名或完整账号名。多个账号匹配、停用、指定身份不存在、平台不符或归属冲突时返回 `isError=true`，不会改用其他账号。
 - 账号查询与同步返回 `overview`、`metricMeta` 和 `collection`。未知值为 `null`。仅汇总 `scope=lifetime` 且 `complete=true` 的指标，作品合计还需 `collection.paginationComplete=true`。
+- `sync_account_stats` 采集失败时会尝试保存平台页面截图，仅在本机保留 14 天。点击桌面端「账号台账」中的「失败」查看详情，工具回执不包含截图。
 - `status` 与台账的账号状态一致。查询成功时，若 `lastAttemptFailed=true`，读到的是上次成功的快照。对照 `lastAttemptAt`、`lastSuccessAt` 和单作品的 `work.updatedAt` 判断时效，单位为毫秒。
-- `get_work_stats` 的 `title` 与 `workId` 二选一：同时给或都不给会报错。同一账号有同名视频时标题查询查不到，只能用 `workId` 精确查某一期。
+- `get_work_stats` 的 `title` 与 `workId` 二选一：同时给或都不给会报错。同一账号有同名作品时标题查询查不到，只能用 `workId` 精确查某一期。
+- 视频号的 `work.url` 优先返回微信分享短链，手机微信可打开，电脑端可扫码观看。`work.urlKind` 为 `creator` 时需要登录对应账号，请勿用作公开分享链接。番茄视频指向单条作品页，视频号指向视频号助手作品列表。
 
 ```json
 {"name":"get_account_stats","arguments":{"platform":"xhs","account_id":"ledger_01234567-89ab-cdef-0123-456789abcdef"}}

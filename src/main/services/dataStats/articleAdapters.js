@@ -186,4 +186,4 @@ function articleAdapter(platform, config) {
   };
 }
 
-module.exports = { articleAdapter, readGzhArticles };
+module.exports = { articleAdapter, readGzhArticles, readGzhHistory };

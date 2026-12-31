@@ -1,18 +1,7 @@
 "use strict";
 
-import { PLATFORM_ALIASES } from "../../shared/publishPlatforms.js";
-import { sanitizeAccountKey } from "../../shared/accountIdentityCore.cjs";
-
-/** 数据统计支持的平台（番茄视频、掘金无数据接口） */
-const STATS_CANONICAL = [
-  "抖音",
-  "视频号",
-  "哔哩哔哩",
-  "百家号",
-  "头条",
-  "快手",
-  "小红书",
-];
+import { normalizePlatform, sanitizeAccountKey } from "../../shared/accountIdentityCore.cjs";
+import { ADAPTERS } from "../services/dataStats/adapters.js";
 
 export const STATS_CMDS = { stats: "get", "stats-sync": "sync", "stats-work": "work" };
 
@@ -77,12 +66,11 @@ export function parseStatsArgs(subArgv, action) {
   }
 
   if (!out.platform) return { ok: false, error: "缺少 -p/--platform" };
-  const raw = String(out.platform).trim();
-  const pt = PLATFORM_ALIASES[raw] || PLATFORM_ALIASES[raw.toLowerCase()] || raw;
-  if (!STATS_CANONICAL.includes(pt)) {
+  const pt = normalizePlatform(out.platform);
+  if (!Object.hasOwn(ADAPTERS, pt)) {
     return {
       ok: false,
-      error: `不支持的平台: ${out.platform}（统计支持：${STATS_CANONICAL.join("/")}）`,
+      error: `不支持的平台: ${out.platform}（统计支持：${Object.keys(ADAPTERS).join("/")}）`,
     };
   }
   out.platform = pt;
@@ -93,12 +81,12 @@ export function parseStatsArgs(subArgv, action) {
   if (out.phone) out.phone = String(out.phone).trim();
 
   if (out.action === "work") {
-    // 标题与作品 ID 二选一（#195）：同名视频只能按 ID 区分
+    // 标题与作品 ID 二选一（#195）：同名作品只能按 ID 区分
     if (out.title && out.workId) {
       return { ok: false, error: "--title 与 --work-id 只能二选一" };
     }
     if (!out.title && !out.workId) {
-      return { ok: false, error: "stats-work 需要 --title（视频标题）或 --work-id（作品 ID）" };
+      return { ok: false, error: "stats-work 需要 --title（作品标题）或 --work-id（作品 ID）" };
     }
   }
   return { ok: true, value: out };
@@ -107,9 +95,9 @@ export function parseStatsArgs(subArgv, action) {
 export function statsHelpText(action) {
   const cmd = Object.keys(STATS_CMDS).find(name => STATS_CMDS[name] === action);
   const usage = {
-    get: "读取本地快照中的账号粉丝数据（粉丝/播放/点赞/评论/收藏）",
+    get: "读取本地快照中的账号粉丝数据（粉丝/阅读/播放/点赞/评论/收藏）",
     sync: "立即采集该账号最新数据并写入本地快照（需该分组此平台已在 GUI 登录）",
-    work: "按标题或作品 ID 查询某个视频的发布数据（播放/赞/评/收藏/分享/发布时间）",
+    work: "按标题或作品 ID 查询单个作品的发布数据（阅读/播放/赞/评/收藏/分享/发布时间）",
   }[action];
   return `
 用法: <应用> cli ${cmd} -p <平台> (--account-id <ID> | --account-key <键> | --phone <分组/账号名>)${action === "work" ? " (--title <标题> | --work-id <ID>)" : ""} [选项]
@@ -117,12 +105,12 @@ export function statsHelpText(action) {
 ${usage}
 
 选项:
-  -p, --platform <id>   平台：dy|抖音、sph|视频号、blbl|哔哩哔哩、bjh|百家号、tt|头条、ks|快手、xhs|小红书
+  -p, --platform <id>   平台：dy|抖音、sph|视频号、blbl|哔哩哔哩、bjh|百家号、tt|头条、ks|快手、xhs|小红书、gzh|公众号、fqsp|番茄视频、zhihu|知乎、juejin|掘金
       --phone <id>      旧查询方式。分组下有多个账号时请指定完整账号名或使用 --account-id
       --account-id <ID> 稳定统计账号 ID，可从账号台账的作品明细或统计回执取得
       --account-key <键> MatrixMedia 登录账号键，按指定平台匹配
-      --title <标题>    仅 stats-work：完整视频标题
-      --work-id <ID>    仅 stats-work：作品 ID，与 --title 二选一；同名视频按 ID 区分
+      --title <标题>    仅 stats-work：完整作品标题
+      --work-id <ID>    仅 stats-work：作品 ID，与 --title 二选一；同名作品按 ID 区分
       --json            以 JSON 输出（默认即 JSON，便于脚本消费）
   -h, --help            显示本帮助
 

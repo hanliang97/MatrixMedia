@@ -8,6 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { buildSync } = require("esbuild");
 const { ADAPTERS } = require("../src/main/services/dataStats/adapters");
+const { collectionErrorCode, describeFailure } = require("../src/main/services/dataStats/failure");
 
 const note = (id, views = 9) => ({ id, display_title: "笔记" + id, view_count: views, comments_count: 1 });
 const notes = (page, ...items) => ({ code: 0, data: { notes: items, page } });
@@ -54,6 +55,15 @@ function execute(script, pages) {
 }
 
 async function boundaries() {
+  for (const [message, code] of [
+    ["落地页加载超时", "PAGE_TIMEOUT"], ["采集执行超时", "COLLECT_TIMEOUT"],
+    ["work_list: fixture-private", "WORK_LIST"], ["dashboard: fixture-private", "ACCOUNT_DATA"],
+    ["请完成安全验证", "VERIFICATION"], ["Failed to fetch", "NETWORK"],
+    ["采集脚本未返回有效数据", "INVALID_DATA"], ["未获取有效统计数据，请检查登录状态", "NO_DATA"],
+  ]) {
+    assert.equal(collectionErrorCode(new Error(message), "COLLECT"), code);
+    assert.doesNotMatch(JSON.stringify(describeFailure(code)), /fixture-private/);
+  }
   const run = (platform, ...pages) => execute(ADAPTERS[platform].collectScript(), pages);
   for (const pages of [
     [xhs, notes(0, note("a"))], [xhs, notes(null, note("a"))],
@@ -100,22 +110,30 @@ async function boundaries() {
 async function integration(dir) {
   const handlers = {}, calls = [], events = [];
   let failure = false;
+  let capture = true;
+  let opened;
   const platforms = Object.keys(samples);
   const active = platforms.map((pt, i) => ({ pt, group: "组", phone: "组-" + i, accountKey: "k" + i, accountName: "账号" + i }));
   const file = path.join(dir, "documents/MatrixMedia/data/account/2026-01-01.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify([...active, { ...active[0], group: "组2", phone: "组2-0" },
-    { pt: "知乎", phone: "其他", accountKey: "other" }, { ...active[1], accountKey: "stop", enabled: false }]));
+    { pt: "未知平台", phone: "其他", accountKey: "other" }, { ...active[1], accountKey: "stop", enabled: false }]));
   const electron = path.join(dir, "electron.cjs");
   fs.writeFileSync(electron, "module.exports = global.testElectron");
   global.testElectron = {
     app: { getPath: name => path.join(dir, name) },
+    shell: { openPath: async file => { opened = file; return ""; } },
     ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
     BrowserWindow: class {
       constructor({ webPreferences }) {
         const partition = webPreferences.partition;
         calls.push(partition);
         this.webContents = {
+          isDestroyed: () => !!this.closed,
+          capturePage: async () => {
+            if (!capture) return new Promise(() => {});
+            return { isEmpty: () => !!this.closed, toPNG: () => Buffer.from("fixture") };
+          },
           on() {}, setUserAgent() {},
           getURL: () => failure ? "https://example.org/login" : this.url,
           executeJavaScript: script => execute(script, samples[this.pt]),
@@ -126,7 +144,8 @@ async function integration(dir) {
         this.pt = platforms.find(pt => ADAPTERS[pt].landingPage === url);
         assert.ok(this.pt);
       }
-      destroy() {}
+      isDestroyed() { return !!this.closed; }
+      destroy() { this.closed = true; }
     },
   };
   const outfile = path.join(dir, "stats.cjs");
@@ -134,13 +153,14 @@ async function integration(dir) {
     stdin: { resolveDir: path.resolve(__dirname, "../src"), contents: [
       'require("./main/services/dataStats/index").registerDataStatsIpc()',
       'exports.ui = require("./shared/accountLedger")',
+      'exports.shots = require("./main/services/dataStats/failureScreenshot")',
       'exports.cli = require("./main/cli/runStatsCli").runStatsCli',
     ].join("\n") },
     alias: { electron }, bundle: true, platform: "node", outfile,
     // 只缩短采集等待和账号间隔，超时分支不占用测试进程。
     banner: { js: "const setTimeout = (fn,ms) => ms >= 30000 ? undefined : setImmediate(fn);" },
   });
-  const { ui, cli } = require(outfile);
+  const { ui, cli, shots } = require(outfile);
   const ledger = accountId => handlers["stats:ledger"]({}, { accountId });
   const collect = args => handlers["stats:collect"]({ sender: { send: (_, p) => events.push(p) } }, args);
   const rows = await ledger();
@@ -182,13 +202,42 @@ async function integration(dir) {
   const after = (await ledger())[1];
   assert.equal(after.status, "失败");
   assert.match(after.hint, /登录/);
+  assert.equal(after.issue.stage, "登录状态检测");
+  assert.equal(after.issue.hasScreenshot, true);
+  const at = after.issue.at;
+  const view = (accountId, time, external = false) =>
+    handlers["stats:failure-screenshot"]({}, { accountId, at: time, external });
+  assert.equal(await view(ids[1], at), "data:image/png;base64," + Buffer.from("fixture").toString("base64"));
+  assert.equal(await view(ids[0], at), null);
+  assert.equal(await view(ids[1], at - 1), null);
+  assert.equal(await view("../other", at, true), null);
+  assert.equal(opened, undefined);
+  assert.equal(await view(ids[1], at, true), true);
+  const screenshotDir = path.join(dir, "userData", "stats-failure-screenshots");
+  assert.equal(opened, path.join(screenshotDir, ids[1] + "_" + at + ".png"));
+  const expired = at - 15 * 86400000;
+  const old = path.join(screenshotDir, ids[1] + "_" + expired + ".png");
+  fs.copyFileSync(opened, old);
+  assert.equal(await shots.viewScreenshot(ids[1], expired, false), null);
+  await shots.pruneScreenshots();
+  assert.ok(!fs.existsSync(old) && fs.existsSync(opened));
   assert.equal(after.lastSuccessAt, before.lastSuccessAt);
   assert.equal(after.plays, 20);
   assert.equal((await ledger(ids[1])).length, 2);
+  capture = false;
+  await collect({ accountIds: [ids[1]] });
+  const noShot = (await ledger())[1];
+  assert.equal(noShot.issue.hasScreenshot, false);
+  assert.equal(noShot.issue.stage, "登录状态检测");
+  assert.equal(await view(ids[1], at), null);
+  capture = true;
   failure = false;
   const retry = await collect({ accounts: [{ ...active[1], platform: "小红书", partition: "wrong" }] });
   assert.equal(retry.results[0].accountId, ids[1]);
   assert.equal(calls.at(-1), "persist:k1小红书");
+  assert.equal((await ledger())[1].issue, undefined);
+  assert.equal(await view(ids[1], at), null);
+  console.log("✓ 失败截图绑定账号和尝试时间、系统打开、过期清理、超时兜底与重试清除");
   const count = calls.length;
   const stop = collect({ accountIds: ids });
   await handlers["stats:cancel"]();

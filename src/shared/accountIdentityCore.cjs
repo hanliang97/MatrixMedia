@@ -10,6 +10,9 @@ const PLATFORM_ALIASES = {
   ks: "快手", kuaishou: "快手", 快手: "快手",
   xhs: "小红书", xiaohongshu: "小红书", 小红书: "小红书",
   fqsp: "番茄视频", fanqie: "番茄视频", fq: "番茄视频", 番茄视频: "番茄视频",
+  juejin: "掘金", jj: "掘金", 掘金: "掘金",
+  zhihu: "知乎", 知乎: "知乎",
+  gzh: "公众号", wechatmp: "公众号", 微信公众号: "公众号", 公众号: "公众号",
 };
 function normalizePlatform(value) {
   const raw = String(value || "").trim();

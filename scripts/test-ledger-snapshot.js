@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
-const { summarize } = require("../src/main/services/dataStats/ledger.js");
+const { summarize, workRows } = require("../src/main/services/dataStats/ledger.js");
 const child = process.argv[2] === "--worker";
 const dir = child ? process.argv[3] : fs.mkdtempSync(path.join(os.tmpdir(), "mm-tx-"));
 require.cache[require.resolve("electron")] = { loaded: true, exports: { app: { getPath: () => dir } } };
@@ -42,6 +42,10 @@ function check(id, value) {
   assert.equal(result.works[0].play, value);
   assert.equal(result.meta.overview.plays, value);
   assert.equal(result.meta.lastSuccessAt, stamp + value);
+  if (value === 200) {
+    assert.equal(summarize({}, result).previous.plays, 100, "跨进程恢复后保留上次成功值");
+    assert.equal(workRows(result.works, result.meta)[0].previous.play, 100);
+  }
   assert.equal(store.readAccountById(id).works[0].play, value);
   assert.equal(store.readOverview().accounts.find(a => a.accountId === id).latest.plays, value);
   assert.ok(!fs.existsSync(path.join(root, "collection-transaction.json")));
@@ -51,6 +55,49 @@ function crash(id, point) {
   const r = spawnSync(process.execPath, [__filename, "--worker", dir, id, point],
     { encoding: "utf8", timeout: 25000, windowsHide: true });
   assert.equal(r.status, 73, point + " " + (r.error || r.stderr));
+}
+function checkChanges() {
+  const a = account("changes"), id = a.accountId;
+  const read = () => {
+    const snapshot = store.readLedgerSnapshot(id);
+    return { row: summarize(a, snapshot), works: workRows(snapshot.works, snapshot.meta) };
+  };
+  store.saveCollection(id, sample(100));
+  assert.equal(read().row.previous, undefined);
+  assert.equal(read().works[0].isNew, undefined);
+  const second = sample(150);
+  second.overview.fans = 0;
+  second.overview.comments = 2;
+  second.works.unshift({ workId: "one", play: 110 });
+  second.works.push({ workId: "two", play: 88 });
+  store.saveCollection(id, second);
+  const { row, works } = read();
+  assert.equal(row.previousAt, stamp + 100);
+  assert.deepEqual(row.previous, { fans: 100, plays: 100, comments: 0, workCount: 1 });
+  assert.equal(row.workCount, 2);
+  assert.deepEqual(works[0].previous, { play: 100, comment: 0 }, "同一轮重复作品只对比同步前的值");
+  assert.equal(works[1].isNew, true);
+  assert.equal(works[1].previous, undefined);
+  store.recordCollectionFailure(id, new Error("fixture"));
+  assert.equal(read().row.previous, undefined);
+  assert.ok(read().works.every(w => !w.previous && !w.isNew));
+  const third = sample(180);
+  third.metricMeta.plays.source = "creator-dashboard";
+  third.overview.comments = null;
+  store.saveCollection(id, third);
+  const retry = read();
+  assert.equal(retry.row.previousAt, stamp + 150);
+  assert.deepEqual(retry.row.previous, { fans: 0, workCount: 2 }, "来源变化或缺失不比较，真实零保留");
+  assert.equal(retry.works[0].previous.play, 150);
+  assert.ok(!retry.works[1].isNew && !retry.works[1].previous, "未采集到的旧作品不重复显示变化");
+  const fourth = sample(190);
+  fourth.collection.paginationComplete = false;
+  fourth.works.push({ workId: "two", play: 99 });
+  store.saveCollection(id, fourth);
+  assert.deepEqual(read().row.previous, { fans: 180, workCount: 2 });
+  assert.equal(read().works[1].previous, undefined, "上轮缺失作品时不跨轮计算");
+  assert.equal(store.readLedgerSnapshot(id).meta.previous.previous, undefined);
+  console.log("✓ 同日对比、首次采集、重复作品、失败重试、缺失指标、统计口径与真实零");
 }
 function run() {
   const a = account("A"), id = a.accountId;
@@ -108,6 +155,22 @@ function run() {
   assert.equal(migrated[0].url, normalized.url);
   assert.equal(fs.readFileSync(path.join(legacy, "works.json"), "utf8"), old);
   console.log("✓ 缺粉丝与真实零、URL 归一去重、补 ID、账号隔离、历史迁移和旧目录保留");
+  const channels = store.registerAccount({ platform: "视频号", accountKey: "channels", group: "测试" });
+  const first = sample(10);
+  const share = "https://weixin.qq.com/sph/Example09";
+  first.works[0].url = share;
+  store.saveCollection(channels.accountId, first);
+  const next = sample(20);
+  next.works[0].workId = "two";
+  store.saveCollection(channels.accountId, { ...next, collection: { paginationComplete: false } });
+  assert.equal(store.readLedgerSnapshot(channels.accountId).works.find(w => w.workId === "one").url, share);
+  store.saveCollection(channels.accountId, next);
+  const saved = store.readLedgerSnapshot(channels.accountId);
+  const older = saved.works.find(w => w.workId === "one");
+  assert.deepEqual([older.url, older.updatedAt, older.play], ["", stamp + 10, 10]);
+  assert.deepEqual([saved.works.length, saved.meta.workCount, saved.meta.overview.plays], [2, 1, 20]);
+  console.log("✓ 仅完整列表可撤下视频号历史短链，不改写旧指标和采集时间");
+  checkChanges();
 }
 if (child) interrupt(process.argv[4], process.argv[5], true);
 else {

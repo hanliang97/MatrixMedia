@@ -125,13 +125,20 @@ node e2e/run.js -p zhihu --yes
 node e2e/run.js -p zhihu --phone 账号名 --article ./post.docx --cover ./cover.png --zhihu-statement "虚构创作" --confirm-public
 ```
 
-## 头条文章草稿验证
+## 头条自定义封面与文章草稿验证
 
-用专门的测试文档和已登录的测试账号执行。此命令调用 `publish-article --draft`，保留账号的云端保存设置，不点击预览或发布。省略 `--article` 会走视频测试。
+单独指定头条时，视频和文章都可传入一张测试封面。视频默认使用横屏测试卡，也可以用 `--video` 传入测试视频的绝对路径。
 
 ```sh
-node e2e/run.js -p tt --yes --phone 账号名 --article ./test.docx
+node e2e/run.js -p tt --yes --phone 账号名 --cover ./cover.jpg
+node e2e/run.js -p tt --yes --phone 账号名 --article ./test.docx --cover ./cover.jpg
 ```
+
+视频日志中的「自定义封面已设置并校验通过」表示编辑弹窗已关闭且表单封面已变化。草稿保存还需检查 `draftVerified=true`。如平台提示账号资料未完善，请先核对草稿箱，避免重复提交。
+
+离线回归时将环境变量 `TT_TEST_CHROME` 设为 Chrome 或 Edge 的可执行文件路径，运行 `node scripts/test-toutiao-video-cover-browser.js`。脚本使用本地模拟页面，不需要登录。
+
+传入 `--article` 时调用 `publish-article --draft`，保留账号的云端保存设置，不点击预览或发布。省略 `--cover` 可以验证自动封面。
 
 按报告中的 `MM-E2E-<runId>-tt` 标题核对草稿。开启云端保存的账号还应在重新打开的头条草稿箱中核对该标题。头条明确返回保存失败时，CLI 退出码为 3，未收到保存回执时为 4。
 

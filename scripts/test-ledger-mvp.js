@@ -75,7 +75,7 @@ async function test(dir) {
   assert.ok(!ui.accountColumns.some(([key]) => key === "homepage"));
   const summary = ui.ledgerCsv(rows, null);
   assert.ok(!summary.includes("主页") && !summary.includes(rows[0].homepage));
-  assert.deepEqual(rows.map(r => r.status), ["成功","部分成功","失败","待采集","待接入"]);
+  assert.deepEqual(rows.map(r => r.status), ["成功","部分成功","失败","待采集","待采集"]);
   assert.equal(rows[2].lastSuccessAt, success);
   assert.equal(rows[0].playsSource, "平台看板");
   assert.equal(rows[0].commentsSource, "平台看板");
@@ -86,6 +86,15 @@ async function test(dir) {
     plays: {value:13235, covered:2}, comments:{value:32, covered:2} });
   assert.equal(ui.ledgerTotals(rows.slice(3)).plays.value, null);
   assert.equal(ui.ledgerTotals(rows.slice(0,1)).comments.value, 0);
+  const compared = [
+    { ...rows[0], batchStartedAt: 10, previous: { plays: 12000, comments: 5 } },
+    { ...rows[2], status: "成功", batchStartedAt: 10, previous: { plays: 900 } },
+    { ...rows[0], batchStartedAt: 9, previous: { plays: 2000 } },
+  ];
+  assert.deepEqual(ui.ledgerTotals(compared).plays.change, { batch: 10, count: 2, previous: 12900, current: 13235 });
+  assert.deepEqual(ui.ledgerTotals(compared).comments.change, { batch: 10, count: 1, previous: 5, current: 0 });
+  assert.equal(ui.ledgerTotals(compared.slice(1), compared).plays.change.current, 890);
+  assert.equal(ui.ledgerTotals(compared.slice(2), compared).plays.change, undefined);
   assert.equal(ui.filterAccounts(rows, "抖音", "设计组").length, 1);
   const sorted = ui.sortLedger(rows, {key:"plays",direction:"asc"});
   assert.equal(sorted[0].accountId, ids[1]);
@@ -98,6 +107,17 @@ async function test(dir) {
   await assert.rejects(get("ledger_missing"), /不存在/);
   assert.equal(webLink("javascript:alert(1)"), "");
   assert.equal(workRows([...works, ...works].map(w => ({...w,workId:"fixed"}))).length, 1);
+  const titles = workRows([
+    { itemTitle: " 周末探店 第二集 ", title: "周末探店 第二集 这次吃面 #美食" },
+    { itemTitle: "\u200B", title: "如何测量轴座？ 设计前先确认尺寸 #建模" },
+    { title: "设计笔记\n这是正文 #话题" },
+    { title: "C# 入门 第二课 #教程" },
+    { title: "打印技巧#模型" },
+    { title: "3D 打印装配检查 想让打印出来的零件顺利装配，需要先确认各个部件之间的间隙。 #装配" },
+    { title: "(无标题)" },
+  ], {}, "抖音").map(row => row.title);
+  assert.deepEqual(titles, ["周末探店 第二集", "如何测量轴座？", "设计笔记", "C# 入门 第二课", "打印技巧", "3D 打印装配检查", ""]);
+  assert.equal(workRows([{ title: "教程 #12 进阶" }], {}, "哔哩哔哩")[0].title, "教程 #12 进阶");
   const csv = ui.ledgerCsv(ui.filterAccounts(rows, "快手", "模型"), null);
   assert.ok(csv.startsWith("\uFEFF") && csv.includes("模型工坊") && !csv.includes("造物笔记"));
   assert.ok(csv.includes("阅读 / 播放来源") && csv.includes("评论来源") && csv.includes('"累计","平台看板"'));

@@ -1,9 +1,11 @@
 import path from "path";
+import { setToutiaoVideoCover } from "./ttVideoCover.js";
 import {
   readPageUrl,
   replyPublishFailure,
   replyPublishOutcome,
 } from "./publishOutcome.js";
+import { normalizeForCompare } from "./textReadback.js";
 import {
   isCreativeStatementNone,
   resolveTtCreativeStatementLabel,
@@ -339,20 +341,26 @@ async function clickToutiaoFooterAction(page, { draft }) {
   if (!clicked || !clicked.ok) throw new Error(`未找到${label}`);
 }
 
-async function setToutiaoCover(page, hasTagSelector, setPublishStage) {
+async function setToutiaoCover(
+  page,
+  hasTagSelector,
+  setPublishStage,
+  userCoverPath = ""
+) {
   const coverMode = getToutiaoCoverMode({ hasTagSelector });
   const coverItemSelector = getToutiaoCoverItemSelector();
-  // 新版头条不再让用户从系统封面里挑一张，弹窗一打开就能直接「下一步」。
-  // 给候选图一个短超时，找到就挑第一张兼容老版；找不到直接跳过进入下一步。
+  if (userCoverPath) {
+    await setToutiaoVideoCover(page, userCoverPath, hasTagSelector, setPublishStage);
+    setPublishStage("封面设置完成");
+    return;
+  }
+  // 老版提供候选图，新版可以直接进入下一步。
   let coverItems = [];
   try {
-    await page.waitForSelector(coverItemSelector, {
-      visible: true,
-      timeout: 5000,
-    });
+    await page.waitForSelector(coverItemSelector, { visible: true, timeout: 5000 });
     coverItems = await page.$$(coverItemSelector);
   } catch (_) {
-    /* 新版无候选图，跳过 */
+    /* 新版无候选图 */
   }
   if (coverItems.length) {
     await coverItems[0].evaluate((element) => {
@@ -568,6 +576,104 @@ async function setToutiaoCover(page, hasTagSelector, setPublishStage) {
   console.log("[tt] 封面设置流程结束");
 }
 
+/** 头条作品管理页（与 ptConfig.listIndex、ttArticleReceipt 同一地址） */
+const TT_MANAGE_URL = "https://mp.toutiao.com/profile_v4/manage/content/all";
+
+export const TT_PUBLISH_VERIFY_TIMEOUT_MS = 90000;
+export const TT_PUBLISH_VERIFY_INTERVAL_MS = 5000;
+/** 列表卡片时间只精确到分钟，比对时往前放宽 5 分钟 */
+const TT_PUBLISH_VERIFY_SINCE_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * 头条直接发布后的平台侧核验（与快手 verifyKsPublishLanded 同结构）：
+ * toast「上传成功」可能是假成功（用户反馈账号里看不到作品），
+ * 所以发布后先等平台自跳，再主动打开作品管理页，每轮强制 reload 轮询
+ * 页面出现本次标题的作品才算真发布。
+ */
+export async function verifyTtPublishLanded(
+  page,
+  expectedTitle,
+  {
+    sinceMs = Date.now(),
+    timeoutMs = TT_PUBLISH_VERIFY_TIMEOUT_MS,
+    intervalMs = TT_PUBLISH_VERIFY_INTERVAL_MS,
+  } = {}
+) {
+  const expected = normalizeForCompare(expectedTitle || "").replace(/#/g, "");
+  if (!expected) return { verified: false, evidence: "标题为空，无法核验" };
+  const sinceFloor = sinceMs - TT_PUBLISH_VERIFY_SINCE_MARGIN_MS;
+  const deadline = Date.now() + Math.max(timeoutMs, 0);
+  const onManage = () => readPageUrl(page).includes("/profile_v4/manage/content");
+
+  const selfJumpDeadline = Math.min(deadline, Date.now() + 10000);
+  while (!onManage() && Date.now() < selfJumpDeadline) {
+    await page.waitForTimeout(1000).catch(() => {});
+  }
+  if (!onManage()) {
+    console.log("[tt] 平台未自动跳转，主动打开作品管理页核验");
+    await page
+      .goto(TT_MANAGE_URL, { waitUntil: "domcontentloaded", timeout: 30000 })
+      .catch((e) => console.warn("[tt] 打开作品管理页失败:", e && e.message));
+  }
+
+  for (;;) {
+    await page
+      .reload({ waitUntil: "domcontentloaded", timeout: 30000 })
+      .catch(() => {});
+    await page.waitForTimeout(2500).catch(() => {});
+    const found = await page
+      .evaluate(
+        (exp, floorMs) => {
+          const norm = (t) => String(t || "").replace(/\s+/g, "");
+          if (!document.body) return false;
+          // 找到标题所在的最内层文本节点，向上找带「MM-DD HH:mm / YYYY-MM-DD HH:mm」
+          // 时间行的卡片：卡片时间早于点击发布时刻说明是同名旧作，不算本次发布。
+          // 卡片里读不到时间（格式变了）按命中处理，不因读不到时间误判失败。
+          const walker = document.createTreeWalker(
+            document.body,
+            NodeFilter.SHOW_TEXT
+          );
+          let node = walker.nextNode();
+          while (node) {
+            if (norm(node.nodeValue).includes(exp)) {
+              let el = node.parentElement;
+              for (let depth = 0; el && depth < 6; depth += 1, el = el.parentElement) {
+                const m = /(?:(\d{4})-)?(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/.exec(
+                  el.innerText || ""
+                );
+                if (!m) continue;
+                const year = m[1] ? Number(m[1]) : new Date().getFullYear();
+                const t = new Date(
+                  year,
+                  Number(m[2]) - 1,
+                  Number(m[3]),
+                  Number(m[4]),
+                  Number(m[5])
+                ).getTime();
+                return t >= floorMs;
+              }
+              return true;
+            }
+            node = walker.nextNode();
+          }
+          return false;
+        },
+        expected,
+        sinceFloor
+      )
+      .catch(() => false);
+    if (found) {
+      return {
+        verified: true,
+        evidence: `作品管理页已出现新作品「${String(expectedTitle).slice(0, 30)}」`,
+      };
+    }
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(intervalMs).catch(() => {});
+  }
+  return { verified: false, evidence: "作品管理页暂未出现本次作品" };
+}
+
 async function waitForToutiaoUploadProgressComplete(page) {
   const deadline = Date.now() + WAIT_UPLOAD_PROCESSING_MS;
   let lastLogValue = "";
@@ -749,9 +855,21 @@ export default async function (page, data, window, event) {
     await openToutiaoCoverDialog(page);
     console.log("封面弹窗已打开");
     publishStage = "调整封面";
-    await setToutiaoCover(page, hasTagSelector, (stage) => {
-      publishStage = stage;
-    });
+    // 横屏优先用横版封面，缺省回退竖版封面（与 B 站同口径）；竖屏只用竖版封面
+    const videoData = data.data || {};
+    const userCoverPath = String(
+      (hasTagSelector && videoData.horizontalCoverPath) ||
+        videoData.coverPath ||
+        ""
+    ).trim();
+    await setToutiaoCover(
+      page,
+      hasTagSelector,
+      (stage) => {
+        publishStage = stage;
+      },
+      userCoverPath
+    );
     await page.waitForTimeout(1000);
 
     publishStage = "等待发布按钮";
@@ -767,6 +885,7 @@ export default async function (page, data, window, event) {
     const urlBefore = readPageUrl(page);
     publishStage = isDraftMode ? "点击保存草稿" : "点击发布";
     await clickToutiaoFooterAction(page, { draft: isDraftMode });
+    const publishClickedAt = Date.now();
     await replyPublishOutcome({
       page,
       data,
@@ -779,6 +898,16 @@ export default async function (page, data, window, event) {
         publishMode: isDraftMode ? "draft" : "publish",
         publishToDraft: isDraftMode,
       },
+      // 直接发布：成功信号（toast/跳转）可能是假成功，必须经作品管理页核验；
+      // 草稿不在作品列表里，不核验。
+      verifyPublishOutcome: isDraftMode
+        ? undefined
+        : () =>
+            verifyTtPublishLanded(
+              page,
+              data.data.title || data.data.bt1 || "",
+              { sinceMs: publishClickedAt }
+            ),
     });
   } catch (e) {
     const detail = getErrorMessage(e);

@@ -23,12 +23,36 @@ function check(name, fn) {
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mm146-"));
+const displayFile = path.join(tmpRoot, "scheduleDisplay.cjs");
+buildSync({
+  entryPoints: [path.join(root, "src/renderer/views/videoManager/scheduleDisplay.js")],
+  bundle: true, platform: "node", format: "cjs", outfile: displayFile,
+});
+const { deleteConfirmOptions } = require(displayFile);
+const pending = { publishStatus: "scheduled", scheduledPublishAt: new Date(2090, 11, 29, 13).getTime() };
+const confirmFor = (...showAlltype) => deleteConfirmOptions({ showAlltype });
 
 // scheduledPublish.js 依赖不少运行时模块；这里只验证「取消函数」这一行为，
 // 通过源码结构断言 + 直接构造一个等价的定时器场景来验证语义。
 const src = fs.readFileSync(srcFile, "utf8");
 
 const CASES = [
+  ["仅本地待发布记录提示取消定时，普通记录和平台排期保持原提示", () => {
+    const options = confirmFor(pending);
+    assert(options.title.includes("12/29 13:00") && options.confirmButtonText === "删除并取消定时", options.title);
+    for (const publishStatus of ["success", "failed", "draft", "publishing", "expired", "native_scheduled"]) {
+      const other = confirmFor({ ...pending, publishStatus });
+      assert(other.title === "确定删除这条记录吗？" && other.confirmButtonText === "删除", publishStatus);
+    }
+  }],
+  ["整组删除只统计本地待发布任务，兼容文本时间和缺失时间", () => {
+    const { title } = confirmFor({ publishStatus: "native_scheduled" }, pending,
+      { publishStatus: "scheduled", scheduledPublishAtText: "2090-12-30 09:15:00" });
+    assert(title.includes("2 个本地定时发布任务") && title.includes("12/30 09:15") &&
+      title.includes("平台已排期的任务不会取消"), title);
+    const missing = confirmFor({ publishStatus: "scheduled" });
+    assert(missing.title.includes("取消该定时发布任务"), missing.title);
+  }],
   ["scheduledPublish 导出了 cancelScheduledRecord", () => {
     assert(
       /export\s+function\s+cancelScheduledRecord/.test(src),

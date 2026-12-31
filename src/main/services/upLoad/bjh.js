@@ -426,40 +426,75 @@ export default async function (page, data, window, event) {
     // 默认值是文件名前缀，需要先清空。
     // 注意：不要用 page.evaluate + selection API，打包压缩后局部变量会被改名
     // 导致 "ReferenceError: r is not defined"。这里全部走 puppeteer 原生 API。
-    await titleHandle.focus();
-    // 三连击 = 选中当前段落（contenteditable 里等价于全选这一段）
-    await titleHandle.click({ clickCount: 3 });
-    await page.waitForTimeout(100);
-    // 兜底再来一次 Ctrl/Cmd+A 全选
-    const isMac = process.platform === "darwin";
-    await page.keyboard.down(isMac ? "Meta" : "Control");
-    await page.keyboard.press("KeyA");
-    await page.keyboard.up(isMac ? "Meta" : "Control");
-    await page.waitForTimeout(80);
-    await page.keyboard.press("Backspace");
-    await page.waitForTimeout(150);
-    // 再兜底：如果还有残留文字（个别情况下选区清不掉），直接通过 element.evaluate
-    // 把 textContent 置空（绑定到 handle，无需 selector，避免压缩问题）。
-    try {
-      const remain = await titleHandle.evaluate(function (el) {
-        return (el.textContent || "").trim();
+    const expectedTitle = String(data.data.title || data.data.bt1 || "").trim();
+    const readTitle = () =>
+      titleHandle.evaluate(function (el) {
+        return String(el.textContent || "").replace(/\s+/g, " ").trim();
       });
+    // 清空手法经真实页面 15 轮实测确定（每轮先写脏文本统一起点，各手法 3 次）：
+    //   focus + Cmd/Ctrl+A + Backspace        3/3 通过  ← 采用
+    //   focus + Cmd/Ctrl+A 后直接 type（选区替换） 3/3 通过
+    //   三击 + Cmd+A + Backspace              0/3       ← 三击会扰动选区，让全选删不掉
+    //   selectAllChildren + execCommand("delete") 0/3   ← 只动 DOM，框架立刻恢复
+    //   textContent = ""                      0/3       ← 同上
+    // 结论：必须走真实键盘事件，且**绝对不能先三击**。
+    const modKey = process.platform === "darwin" ? "Meta" : "Control";
+    const clearTitle = async () => {
+      await titleHandle.focus();
+      await page.keyboard.down(modKey);
+      await page.keyboard.press("KeyA");
+      await page.keyboard.up(modKey);
+      await page.keyboard.press("Backspace");
+      await page.waitForTimeout(200);
+    };
+    // 清空 → 输入 → 回读，最多 2 轮。
+    // 关键约束：**回读不为空就立刻中止，绝不带着残留往下 type**。
+    // 清空一旦失效还继续输入，标题会按轮数叠加成 N 份（实测出现过期望 10 字、回读 30 字），
+    // 回读校验越严格叠加得越厉害。带着错误标题发布比报错中止更糟。
+    let lastRead = "";
+    let titleOk = false;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      await clearTitle();
+      const remain = await readTitle();
       if (remain) {
-        await titleHandle.evaluate(function (el) {
-          el.textContent = "";
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-        });
-        await titleHandle.focus();
+        throw new Error(
+          `百家号标题清空失败（第 ${attempt} 次）：仍残留「${remain.slice(0, 40)}」，已中止以免标题叠加`
+        );
       }
-    } catch (_) {
-      /* 忽略兜底失败 */
+      if (expectedTitle) {
+        await titleHandle.focus();
+        await page.keyboard.type(expectedTitle, { delay: 50 });
+      }
+      await page.waitForTimeout(300);
+      lastRead = await readTitle();
+      if (lastRead === expectedTitle) {
+        titleOk = true;
+        break;
+      }
+      console.warn(
+        `[bjh] 标题回读不符（第 ${attempt} 次）：期望「${expectedTitle.slice(0, 30)}」，实际「${lastRead.slice(0, 40)}」`
+      );
     }
-    await page.keyboard.type(data.data.title || data.data.bt1 || "", {
-      delay: 50,
-    });
-    console.log("[bjh] 标题已输入");
+    if (!titleOk) {
+      throw new Error(
+        `百家号标题未能正确写入：期望「${expectedTitle.slice(0, 40)}」，实际「${lastRead.slice(0, 40)}」，已中止发布以免带错标题`
+      );
+    }
+    console.log("[bjh] 标题已输入并回读校验通过");
   } catch (err) {
     console.error("[bjh] 标题处理失败:", err?.message || err);
+    // 标题错了不能继续发布（原来只打日志就往下走，会把文件名当标题发出去）。
+    // 直接走失败回执而不是往上抛：外层没有兜底 catch，抛出去会变成「无回执」，
+    // 记录会永远停在「发布中」，作者也拿不到明确原因。
+    await replyPublishFailure({
+      page,
+      data,
+      window,
+      event,
+      message: `百家号标题写入失败，已中止发布：${err?.message || err}`,
+      closeWindow: false,
+    });
+    return;
   }
 
   // 标题/地址填完后立即选择创作声明（必须声明）
