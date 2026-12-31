@@ -6,6 +6,7 @@ import puppeteerCore from "puppeteer-core";
 import { addExtra } from "puppeteer-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import ptConfig from "../../config/ptConfig";
+import { verifyLogin } from "../accountLoginCheck.js";
 import {
   clearTerminalScreen,
   paintLoginQrToTerminalFromPuppeteerPage,
@@ -13,6 +14,7 @@ import {
 import {
   hasDouyinSession,
   normalizeDouyinPartition,
+  pollDouyinLogin,
 } from "./douyinSessionUtil.js";
 import {
   CLI_LOGIN_QR_FIRST_DELAY_MS,
@@ -23,13 +25,14 @@ const puppeteer = addExtra(puppeteerCore);
 puppeteer.use(StealthPlugin());
 
 /**
- * CLI：打开抖音创作者首页，轮询 passport_assist_user（与 getCookie 逻辑一致）
+ * CLI：打开抖音创作者首页，确认登录凭证和后台页面。
  * 终端二维码：puppeteer-in-electron 的 Page.screenshot（CDP），与 cli publish 同一套 Electron 分区与环境，无需屏外窗口。
- * @param {{ partition: string, show: boolean, terminalQr: boolean, timeoutMs: number, saveQrPngPath?: string | null, puppeteerHeadless?: boolean }} opts
+ * @param {{ partition: string, phone?: string, show: boolean, terminalQr: boolean, timeoutMs: number, saveQrPngPath?: string | null, puppeteerHeadless?: boolean }} opts
  * @returns {Promise<number>} 退出码
  */
 export async function runDouyinCliLogin({
   partition,
+  phone,
   show,
   terminalQr,
   timeoutMs,
@@ -43,6 +46,13 @@ export async function runDouyinCliLogin({
   }
 
   const part = normalizeDouyinPartition(partition);
+  if (await hasDouyinSession(part)) {
+    const record = await verifyLogin({ pt: "抖音", partition: part, phone });
+    if (record?.status === "valid") {
+      console.log("抖音：已在线验证当前登录，无需再次登录。");
+      return 0;
+    }
+  }
 
   if (puppeteerHeadless) {
     const { runDouyinPuppeteerHeadlessLogin } = await import(
@@ -54,11 +64,6 @@ export async function runDouyinCliLogin({
       timeoutMs,
       saveQrPngPath,
     });
-  }
-
-  if (await hasDouyinSession(part)) {
-    console.log("抖音：当前 partition 已存在登录 Cookie（passport_assist_user），无需再次登录。");
-    return 0;
   }
 
   const useTerminalQr = Boolean(terminalQr && process.stdout.isTTY);
@@ -230,25 +235,12 @@ export async function runDouyinCliLogin({
         console.log("请在浏览器窗口中完成抖音登录。partition:", part);
       }
 
-      pollTimer = setInterval(() => {
-        hasDouyinSession(part)
-          .then(ok => {
-            if (ok && !settled) {
-              finish(0, {
-                clearTerminal: true,
-                log: "抖音登录成功，会话已写入 partition，可执行 cli publish。",
-              });
-            }
-          })
-          .catch(e => {
-            console.error("轮询 Cookie 失败:", e.message);
-          });
-      }, 2000);
+      pollTimer = pollDouyinLogin(piePage, () => hasDouyinSession(part), finish);
 
       deadlineTimer = setTimeout(() => {
         if (!settled) {
           console.error(
-            `登录等待超时（${Math.round(timeoutMs / 1000)}s），仍未检测到 passport_assist_user。`
+            `登录等待超时（${Math.round(timeoutMs / 1000)}s），未能验证抖音创作者后台。`
           );
           finish(3, {});
         }

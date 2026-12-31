@@ -11,6 +11,7 @@ import { probeCreatorLogin } from "./creatorLoginProbe.js";
 import { probeXhsChrome } from "./xhsAccountBrowser.js";
 
 const pending = new Map();
+const resetting = new Set();
 const subscribers = new Set();
 const unsaved = new Set();
 
@@ -86,6 +87,19 @@ export function invalidateLogin(account) {
   return save(key, loginCheckRecord("invalid"));
 }
 
+// 清理前先撤销旧的发布许可。清理过程中不能启动新探测，避免旧页面重新写回登录态。
+export async function resetLoginState(account, clearSession) {
+  const key = loginCheckKey(account);
+  if (resetting.has(key) || pending.has(key)) throw new Error("该账号正在验证或重置，请稍后重试");
+  resetting.add(key);
+  try {
+    if (invalidateLogin(account).status !== "invalid") throw new Error("无法更新本地登录状态");
+    await clearSession();
+  } finally {
+    resetting.delete(key);
+  }
+}
+
 async function probe({ pt, partition, phone, useRealBrowser }) {
   const url = ptConfig[pt]?.index;
   if (!url || !partition) return null;
@@ -106,6 +120,7 @@ async function probe({ pt, partition, phone, useRealBrowser }) {
 
 export function verifyLogin(account) {
   const key = loginCheckKey(account);
+  if (resetting.has(key)) return Promise.resolve(getLoginCheck(key));
   if (pending.has(key)) return pending.get(key);
   let timer;
   const work = Promise.race([

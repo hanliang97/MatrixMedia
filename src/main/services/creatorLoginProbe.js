@@ -9,6 +9,7 @@ export function readCreatorLogin(pt, target) {
   const sameOrigin = url.origin === home.origin;
   const path = url.pathname + url.hash.split("?")[0];
   const text = document.body.innerText || "";
+  if (pt === "抖音" && /页面暂时无法打开/.test(text)) return null;
   if (!text.trim() || /安全验证|安全校验|完成验证|访问频繁|访问受限|滑块验证|网络异常|网络错误/.test(text) ||
       /\/(captcha|challenge|verify|security-check)(\/|$)/i.test(path)) return null;
 

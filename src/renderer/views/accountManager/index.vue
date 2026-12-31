@@ -13,13 +13,13 @@
           账号：{{ accountDisplayName }}
         </el-tag>
         <el-tag size="medium">平台：{{ title }}</el-tag>
-        <el-button type="primary" :loading="opening" :disabled="openingChrome" @click="openBackend()">
+        <el-button type="primary" :loading="opening" :disabled="openingChrome || resettingLogin" @click="openBackend()">
           打开账号后台
         </el-button>
         <el-button v-if="title === '视频号'" :loading="openingChrome" :disabled="opening" @click="openSphChromeLogin">
           使用 Chrome 登录
         </el-button>
-        <el-button type="danger" plain @click="deleteData">删除账号</el-button>
+        <el-button type="danger" plain :disabled="resettingLogin" @click="deleteData">删除账号</el-button>
       </div>
     </div>
 
@@ -54,9 +54,17 @@
             type="primary"
             plain
             :loading="checkingLogin"
-            :disabled="opening || openingChrome"
+            :disabled="opening || openingChrome || resettingLogin"
             @click="verifyLogin"
           >{{ checkingLogin ? '验证中' : '验证登录' }}</el-button>
+          <el-button
+            v-if="title === '抖音'"
+            size="small"
+            plain
+            :loading="resettingLogin"
+            :disabled="opening || checkingLogin"
+            @click="resetDouyinLogin"
+          >重置登录环境</el-button>
         </div>
       </div>
     </el-card>
@@ -263,6 +271,7 @@ export default {
       urldata: {},
       opening: false,
       openingChrome: false,
+      resettingLogin: false,
       checkingLogin: false,
       proxyList: [],
       savingProxy: false,
@@ -314,7 +323,7 @@ export default {
       this.loadPublishSettingsFromMeta();
     },
     verifyLogin() {
-      if (this.opening || this.openingChrome || this.checkingLogin) return;
+      if (this.opening || this.openingChrome || this.checkingLogin || this.resettingLogin) return;
       return verifyAccountLogin({
         ...this.urldata, pt: this.title, useRealBrowser: this.useRealBrowser,
       });
@@ -574,8 +583,23 @@ export default {
         this.openingChrome = false;
       }
     },
+    async resetDouyinLogin() {
+      if (this.title !== "抖音" || this.resettingLogin || this.opening || this.checkingLogin) return;
+      this.resettingLogin = true;
+      try {
+        const result = await ipcRenderer.invoke("account:reset-douyin-login", {
+          pt: this.title, partition: this.partition, phone: this.urldata.phone, id: this.urldata.id,
+        });
+        if (!result?.ok) this.$message.error(result?.message || "登录环境重置失败");
+        else if (!result.cancelled) this.$message.success("登录环境已重置，请在新窗口中重新登录");
+      } catch (_) {
+        this.$message.error("无法重置登录环境，请稍后重试");
+      } finally {
+        this.resettingLogin = false;
+      }
+    },
     async openBackend(login = false) {
-      if (this.opening || this.openingChrome) return;
+      if (this.opening || this.openingChrome || this.resettingLogin) return;
       this.opening = true;
       try {
         await openAccountBackend({
