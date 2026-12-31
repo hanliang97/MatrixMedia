@@ -22,12 +22,13 @@ ELECTRON_RUN_AS_NODE= electron . cli publish --help
 
 1. **会话**：`partition` 形如 `persist:<登录主键><平台名>`，与账号树、webview 一致。登录主键为账号的 accountKey（新分组模型：同一平台账号跨分组共享登录态；老数据 = phone "-" 前缀）。`--phone` 传完整账号 phone（如 `宠物-旺财`）会按账号记录自动重算标准 partition，传历史前缀写法依旧兼容。
 2. **Cookie 持久化**：登录成功后自动 `cookies.flushStore()` + `flushStorageData()`，确保 CLI 与 GUI 共用同一 `userData` 下的 `persist:` 分区。
-3. **终端扫码**：CLI 自动捕获二维码并在终端展示，用户扫码后继续轮询登录 Cookie。
-4. **退出**：检测到 Cookie 后关窗；超时 / 用户关窗返回码 3。
+3. **终端扫码**　CLI 自动捕获二维码并在终端展示，用户扫码后按平台规则验证登录状态。
+4. **退出**　确认登录成功后关窗，超时或用户提前关窗时返回退出码 `3`。
 
 ### 抖音 CLI 登录
 
-- **登录判定**：轮询 `https://creator.douyin.com` 下 Cookie `passport_assist_user`。
+- 已有 `passport_assist_user` 时先在线验证，扫码后同时确认凭证和创作者后台页面。仅有旧 Cookie 时不会直接返回成功。
+- 抖音持续提示「**页面暂时无法打开**」时，登录命令以退出码 `3` 结束。请在矩媒「媒体平台管理」中选择该抖音账号，点击「重置登录环境」。确认后会清除该分区的网站数据和缓存，并重新打开登录窗口。共享该分区的分组共用新的登录状态。CLI 不会自动清除登录数据。
 - **窗口模式**：默认屏外隐藏窗口 + 终端二维码；支持 `--puppeteer-headless` 无头模式。
 - `--show` 会被忽略（不弹窗）。
 
@@ -36,6 +37,10 @@ electron . cli login -p dy --phone 13800138000
 ```
 
 ### 视频号 CLI 登录
+
+桌面端「重置登录环境」只清理当前视频号的内置分区。重置前先备份视频号凭证，备份失败则停止清理，成功重置后移除临时备份。正在使用 Chrome 登录或存在未处理的备份时，桌面端会暂停重置，保留原有备份。
+
+如果上一次 `--force` 已经中断，且该分区没有 `sessionid`，运行 `matrixmedia cli accounts --json` 可触发恢复。若分区仍有凭证，请用 `matrixmedia cli login -p sph --phone 账号分组` 完成验证或重新登录。正在执行的重置不会被账号查询恢复成旧会话。
 
 - **登录判定**：轮询 `https://channels.weixin.qq.com` 下 Cookie `sessionid`，检测与旧值不同的新 sessionid 即为登录成功（支持重复登录）。
 - **窗口模式**：默认透明窗口（`opacity: 0`）+ 终端二维码；支持 `--show` 弹出可见登录窗口。

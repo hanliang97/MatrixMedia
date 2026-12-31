@@ -112,6 +112,17 @@ async function main() {
   assert.notEqual(launches[0].userDataDir, launches[1].userDataDir);
   assert.equal(await restarted.checkPublishLogin(real, false), null);
   assert.equal((await restarted.checkPublishLogin(platform, false)).loginRequired, true);
+  await api.verifyLogin(platform);
+  const beforeReset = probes;
+  await api.resetLoginState(platform, async () => {
+    assert.equal(restarted.getLoginCheck(platform.partition).status, "invalid", "清理前先撤销持久化验证结果");
+    assert.equal((await api.checkPublishLogin(platform, true)).loginRequired, true);
+    assert.equal(probes, beforeReset, "清理中不允许新验证写回旧凭据");
+    await assert.rejects(api.resetLoginState(platform, () => assert.fail()), /重置/);
+  });
+  await assert.rejects(api.resetLoginState(platform, () => { throw Error("fixture"); }), /fixture/);
+  assert.equal(api.getLoginCheck(platform.partition).status, "invalid", "清理失败保留未登录状态");
+  assert.equal((await api.verifyLogin(platform)).status, "valid", "失败后可重新验证");
   sender.emit("destroyed");
   assert.ok(fs.readdirSync(path.join(data, "login-checks")).every(file =>
     !fs.readFileSync(path.join(data, "login-checks", file), "utf8").includes("fixture")));

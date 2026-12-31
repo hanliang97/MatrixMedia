@@ -43,6 +43,8 @@ import { resolveBatchFilesSync } from "./batchFileResolve.js";
 import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
+import { isLoginResetRequested, requestAccountReset } from "./accountSessionReset.js";
+import { watchDouyinLoginPage } from "./douyinLoginPage.js";
 import {
   closeOtherAccountLoginWindows,
   getAccountLoginWindowByPartition,
@@ -180,11 +182,10 @@ export default {
     });
 
     // 只监听用户主动打开的登录入口。凭据写入后再在线确认，不在普通切页时触发。
-    const rechecks = new WeakSet();
+    const rechecks = new WeakMap();
     function watchRelogin(win, args) {
       const { pt, partition, phone, url } = args;
       if (url !== ptConfig[pt]?.index || rechecks.has(win)) return;
-      rechecks.add(win);
       const cookies = session.fromPartition(partition).cookies;
       let timer;
       let stopped = false;
@@ -210,6 +211,7 @@ export default {
         timer = setTimeout(check, 1200);
       };
       const closed = () => { stop(); check(); };
+      rechecks.set(win, stop);
       cookies.on("changed", changed);
       win.once("closed", closed);
     }
@@ -223,6 +225,7 @@ export default {
     // partition 的旧登录窗，避免用户切账号时桌面上堆一排登录窗口。
     ipcMain.handle("open-sph-chrome-login", async (_event, args) => {
       const partition = String((args && args.partition) || "");
+      if (isLoginResetRequested(partition)) return { ok: false, message: "正在重置登录环境，请稍后重试。" };
       const existingWin = getAccountLoginWindowByPartition(partition);
       if (existingWin) existingWin.close();
       const result = await runSphChromeLogin({ partition, phone: args && args.phone });
@@ -230,13 +233,38 @@ export default {
       return result;
     });
 
-    ipcMain.handle("open-account-login-window", async (_event, args) => {
+    function resetAccount(args, parent, automatic) {
+      return requestAccountReset(args, {
+        parent, automatic, isPublishing: isPublishTaskActiveForPartition,
+        isSphChromeActive: runSphChromeLogin.isActive,
+        stopWatching: win => rechecks.get(win)?.(),
+        reopen: next => next.useRealBrowser
+          ? openXhsAccount(next.partition, next.url, () => verifyLogin(next))
+          : openAccountLoginWindow(next, { fromApp: true, afterReset: true }),
+      });
+    }
+
+    ipcMain.handle("account:reset-login", (event, args) => {
+      if (!isAppPage(event) || !args?.phone) {
+        return { ok: false, message: "请从媒体平台管理页面重置登录环境。" };
+      }
+      subscribeLoginChecks(event.sender);
+      return resetAccount(args, BrowserWindow.fromWebContents(event.sender), false);
+    });
+
+    ipcMain.handle("open-account-login-window", (event, args) =>
+      openAccountLoginWindow(args, { fromApp: isAppPage(event) }));
+
+    async function openAccountLoginWindow(args, { fromApp, afterReset = false }) {
       const partition = args && args.partition;
       const url = args && args.url;
       const useragent = args && args.useragent;
       const title = args && args.title;
       if (!partition || !url) {
         return { ok: false, message: "partition/url 必填" };
+      }
+      if (!afterReset && isLoginResetRequested(partition)) {
+        return { ok: false, message: "正在重置登录环境，请稍后重试。" };
       }
 
       let refreshedSession = false;
@@ -260,7 +288,10 @@ export default {
       // 先处理现有账号登录窗：
       //   - 同 partition：标记为'已存在'，等会儿 focus 复用
       //   - 不同 partition：直接关掉，避免用户切账号时桌面上堆一排登录窗口
-      closeOtherAccountLoginWindows(partition);
+      if (!afterReset && isLoginResetRequested(partition)) {
+        return { ok: false, message: "正在重置登录环境，请稍后重试。" };
+      }
+      if (!afterReset) closeOtherAccountLoginWindows(partition);
       const existingWin = getAccountLoginWindowByPartition(partition);
 
       if (existingWin) {
@@ -292,6 +323,19 @@ export default {
       });
       registerAccountLoginWindow(win, partition);
       if (args.recheck) watchRelogin(win, args);
+      if (fromApp && args.pt === "抖音" && url === ptConfig.抖音.index && args.phone) {
+        watchDouyinLoginPage(win, async () => {
+          if (getAccountLoginWindowByPartition(partition) !== win || (!afterReset && isLoginResetRequested(partition))) return;
+          const result = afterReset
+            ? { ok: false, message: "重置后抖音页面仍无法打开。请检查网络、账号代理，或按抖音提示完成安全验证。无需反复重置。" }
+            : await resetAccount(args, win, true);
+          if (!result.ok) {
+            const options = { type: "warning", title: "抖音登录", message: result.message };
+            if (win.isDestroyed()) await dialog.showMessageBox(options);
+            else await dialog.showMessageBox(win, options);
+          }
+        });
+      }
 
       // 跟视频管理的发布窗口保持一致：强制设置 UA 为 ptConfig[平台].useragent，
       // 不要让站点看到 Electron/x.x.x 字样；扫码登录时种下的 cookie 自然就是
@@ -320,13 +364,20 @@ export default {
       try {
         await win.loadURL(url);
       } catch (e) {
+        if ((afterReset || args.pt === "抖音") && e.code !== "ERR_ABORTED") {
+          if (!win.isDestroyed()) {
+            rechecks.get(win)?.();
+            win.destroy();
+          }
+          return { ok: false, message: args.pt + "登录页面加载失败，请检查网络和代理设置。" };
+        }
         console.warn(
           "[open-account-login-window] loadURL 失败:",
           e && e.message
         );
       }
       return { ok: true };
-    });
+    }
 
     // 通用的弹独立 BrowserWindow 加载任意 URL（不绑定 partition），用于
     // 反馈问卷这种"不需要登录态共享"的场景，统一替代 <webview>。
@@ -539,6 +590,7 @@ export default {
       if (!isAppPage(event) || !partition || ![ptConfig[pt].index, ptConfig[pt].dashboard].includes(url)) {
         return { ok: false, message: "小红书账号或后台地址无效" };
       }
+      if (isLoginResetRequested(partition)) return { ok: false, message: "正在重置登录环境，请稍后重试。" };
       try {
         return await openXhsAccount(partition, url, recheck
           ? () => verifyLogin({ pt, partition, phone, useRealBrowser: true })

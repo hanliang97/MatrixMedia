@@ -1,6 +1,6 @@
 "use strict";
 
-// 开发模式回归。另支持 --empty、--platforms、--failure、--login 或 --cli。
+// 开发模式回归。另支持 --empty、--platforms、--failure、--login、--account-reset、--douyin-reset 或 --cli。
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -11,6 +11,8 @@ if (!process.versions.electron) {
   if (process.argv.includes("--platforms")) process.env.MM_LEDGER_UI_PLATFORMS = "1";
   if (process.argv.includes("--failure")) process.env.MM_LEDGER_UI_FAILURE = "1";
   if (process.argv.includes("--login")) process.env.MM_LEDGER_UI_LOGIN = "1";
+  if (process.argv.includes("--douyin-reset")) process.env.MM_DOUYIN_RESET = "1";
+  if (process.argv.includes("--account-reset")) process.env.MM_ACCOUNT_RESET = "1";
   run({ script: __filename, cli: process.argv.includes("--cli"), empty: process.argv.includes("--empty") })
     .catch(error => { console.error(error); process.exitCode = 1; });
 } else if (process.argv.includes("cli")) {
@@ -19,9 +21,10 @@ if (!process.versions.electron) {
 } else {
   const { app, session, dialog, ipcMain, BrowserWindow } = require("electron");
   const profile = useTestPaths();
-  const platforms = process.env.MM_LEDGER_UI_PLATFORMS && require("./fixtures/ledger-platforms.cjs");
+  const platforms = process.env.MM_ACCOUNT_RESET ? require("./fixtures/account-reset.cjs")
+    : process.env.MM_LEDGER_UI_PLATFORMS && require("./fixtures/ledger-platforms.cjs");
   if (platforms) platforms.roster(profile);
-  if (process.env.MM_LEDGER_UI_LOGIN) {
+  if (process.env.MM_LEDGER_UI_LOGIN || process.env.MM_DOUYIN_RESET) {
     const file = path.join(profile.paths.documents, "MatrixMedia/data/account/2026-12-16.json");
     const accounts = JSON.parse(fs.readFileSync(file, "utf8"));
     accounts.forEach((account, i) => { account.id = "fixture-" + i; account.url = "https://example.org/"; });
@@ -69,6 +72,10 @@ if (!process.versions.electron) {
       return fn(event, args);
     });
     if (channel === "open-account-login-window") return handle(channel, (_event, args) => {
+      if (process.env.MM_DOUYIN_RESET) {
+        assert.equal(args.partition, "persist:A1抖音");
+        return fn(_event, args);
+      }
       if (process.env.MM_LEDGER_UI_LOGIN && loginWindows.length && args.recheck && args.pt === "小红书") return fn(_event, args);
       loginWindows.push(args);
       return { ok: true };
@@ -178,7 +185,7 @@ if (!process.versions.electron) {
       return;
     }
     if (platforms) {
-      await platforms.exercise({ js, click, wait, shot, ledgerRows, output });
+      await platforms.exercise({ win, js, click, wait, shot, ledgerRows, output });
       fs.writeFileSync(path.join(profile.root, "ui-pass"), "ok");
       app.exit(0);
       return;
@@ -289,6 +296,12 @@ if (!process.versions.electron) {
       await js("(()=>{const input=document.querySelector('.add-account-dialog input[maxlength=\"50\"]'); input.value='新建样本'; input.dispatchEvent(new Event('input',{bubbles:true}))})()");
       await click(".add-account-dialog .el-dialog__footer .el-button--primary");
     };
+    if (process.env.MM_DOUYIN_RESET) {
+      await require("./fixtures/douyin-reset.cjs")({ win, click, wait, js, shot });
+      fs.writeFileSync(path.join(profile.root, "ui-pass"), "ok");
+      app.exit(0);
+      return;
+    }
     if (process.env.MM_LEDGER_UI_LOGIN) {
       await click(".main-nav .el-menu-item:nth-child(3)");
       await wait("!!document.querySelector('.account-manager-page')");

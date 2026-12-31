@@ -159,6 +159,21 @@ function recorder({ sessionId, probeResult, restoreError } = {}) {
     assert.ok(loadSphLoginBackup(dir, partition), "恢复失败时备份应保留");
   }
 
+  // GUI 重置不覆盖未恢复的 --force 备份，CLI 查询也不能把正在清理的凭证写回去。
+  assert.throws(() => saveSphLoginBackup(dir, partition, [], { reset: true }), /覆盖备份/);
+  assert.deepStrictEqual(loadSphLoginBackup(dir, partition).cookies, cookies);
+  clearSphLoginBackup(dir, partition);
+  saveSphLoginBackup(dir, partition, cookies, { reset: true });
+  const active = recorder({ sessionId: null });
+  assert.strictEqual(await recoverSphLoginBackup({ dir, partition, ...active }), null);
+  assert.strictEqual(active.calls.restore, 0);
+  assert.throws(() => saveSphLoginBackup(dir, partition, []), /覆盖备份/);
+  const stopped = require("child_process").spawnSync(process.execPath, ["-e", ""]);
+  fs.writeFileSync(backupFile, JSON.stringify({ ...loadSphLoginBackup(dir, partition), resetPid: stopped.pid }));
+  await recoverSphLoginBackup({ dir, partition, ...active });
+  assert.strictEqual(active.calls.restore, 1, "重置进程退出后允许恢复备份");
+  assert.strictEqual(loadSphLoginBackup(dir, partition), null);
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log("test-sph-login-backup passed");
 })().catch((err) => {

@@ -117,7 +117,11 @@ function fixture(options = {}) {
 (async () => {
   // 应先验证 Chrome 会话，再导入同一完整 partition，保留 session cookie 语义。
   const f = fixture();
-  const r = await f.handler({ partition: PARTITION, timeoutMs: 5000 });
+  const login = f.handler({ partition: PARTITION, timeoutMs: 5000 });
+  assert.ok(f.handler.isActive(PARTITION));
+  assert.ok(!f.handler.isActive("persist:Other视频号"));
+  const r = await login;
+  assert.ok(!f.handler.isActive(PARTITION));
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.exitCode, 0);
   assert.strictEqual(f.imported.length, 2, "不得同步无关域名凭据");

@@ -143,6 +143,7 @@ export function createSphChromeLoginHandler(deps) {
     active.set(partition, entry);
     return entry.promise;
   };
+  handler.isActive = partition => active.has(partition);
   handler.closeAll = async () => {
     await Promise.all(Array.from(active.values()).map(async entry => {
       entry.cancelled = true;

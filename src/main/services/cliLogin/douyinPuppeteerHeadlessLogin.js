@@ -14,7 +14,7 @@ import {
 import { writeLoginQrPngFile } from "./terminalQrQrcodeTerminal.js";
 import { clearTerminalScreen } from "./qrBitmapToBlocks.js";
 import {
-  hasDouyinSession,
+  pollDouyinLogin,
   normalizeDouyinPartition,
 } from "./douyinSessionUtil.js";
 import {
@@ -181,12 +181,6 @@ export async function runDouyinPuppeteerHeadlessLogin({
     return 1;
   }
   const part = normalizeDouyinPartition(partition);
-  if (await hasDouyinSession(part)) {
-    console.log(
-      "抖音：当前 partition 已存在登录 Cookie（passport_assist_user），无需再次登录。"
-    );
-    return 0;
-  }
 
   const useTerminalQr = Boolean(terminalQr && process.stdout.isTTY);
   if (terminalQr && !process.stdout.isTTY) {
@@ -292,19 +286,7 @@ export async function runDouyinPuppeteerHeadlessLogin({
           CLI_LOGIN_QR_REFRESH_MS / 1000 +
           "s）…"
       );
-      pollTimer = setInterval(() => {
-        if (settled) return;
-        hasPassportCookieOnPage(page)
-          .then((ok) => {
-            if (ok && !settled) {
-              finish(0, {
-                clearTerminal: useTerminalQr,
-                log: "抖音登录成功，会话已写入 partition，可执行 cli publish。",
-              });
-            }
-          })
-          .catch(() => {});
-      }, 2000);
+      pollTimer = pollDouyinLogin(page, () => hasPassportCookieOnPage(page), finish);
       qrTimer = setInterval(() => {
         if (settled) return;
         refreshLoginQrFromPuppeteerPage(page, paintOpts).catch(() => {});
@@ -321,7 +303,7 @@ export async function runDouyinPuppeteerHeadlessLogin({
         console.error(
           `登录等待超时（${Math.round(
             timeoutMs / 1000
-          )}s），仍未检测到 passport_assist_user。`
+          )}s），未能验证抖音创作者后台。`
         );
         finish(3, {});
       }

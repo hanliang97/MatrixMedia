@@ -12,7 +12,7 @@ import { DEVTOOLS_PROTOCOL_TIMEOUT_MS } from "./devToolsEndpoint.js";
 const browsers = new Map();
 const probes = new Map();
 const loginPages = new Map();
-const watching = new WeakSet();
+const watching = new WeakMap();
 
 export function xhsProfileDir(partition) {
   if (!partition) throw new Error("缺少小红书账号");
@@ -53,7 +53,6 @@ export async function xhsBrowser(partition) {
 // 登录页完成跳转或扫码后主动确认，用户无需先关掉 Chrome。关闭时再做一次兜底。
 function watchChromeLogin(page, verify) {
   if (watching.has(page)) return;
-  watching.add(page);
   let stopped = false;
   let timer;
   const stop = () => {
@@ -63,6 +62,7 @@ function watchChromeLogin(page, verify) {
     page.off("close", closed);
   };
   const closed = () => { stop(); setTimeout(verify, 1200); };
+  watching.set(page, stop);
   page.once("close", closed);
   const deadline = Date.now() + 5 * 60000;
   const check = async () => {
@@ -75,6 +75,43 @@ function watchChromeLogin(page, verify) {
     else stop();
   };
   timer = setTimeout(check, 1500);
+}
+
+// 仅操作矩媒用 xhsProfileDir 启动的账号专用实例。先检查占用情况，再撤销登录验证和清理。
+export async function prepareXhsChromeReset(partition) {
+  const browser = await xhsBrowser(partition);
+  const login = loginPages.get(partition);
+  const pages = await browser.pages();
+  const canClose = page => {
+    if (page.url() === "about:blank") return true;
+    if (page !== login) return false;
+    const url = new URL(page.url());
+    return url.origin === new URL(ptConfig.小红书.index).origin &&
+      /^\/(?:new\/home|login|signin)?\/?$/.test(url.pathname);
+  };
+  if (pages.some(page => !canClose(page))) return null;
+  return async () => {
+    // 用新标签页清理，避免旧页面重写数据，重新登录也不会继承原标签页的 sessionStorage。
+    const blank = pages.find(page => page !== login && !page.isClosed() && page.url() === "about:blank") ||
+      await browser.newPage();
+    if ((await browser.pages()).some(page => !canClose(page))) throw new Error("浏览器页面已变更");
+    if (login && !login.isClosed()) {
+      if (!canClose(login)) throw new Error("登录页已变更");
+      watching.get(login)?.();
+      await login.close();
+    }
+    loginPages.set(partition, blank);
+    const client = await blank.target().createCDPSession();
+    try {
+      await client.send("Network.clearBrowserCookies");
+      await client.send("Network.clearBrowserCache");
+      for (const origin of [new URL(ptConfig.小红书.index).origin, "https://www.xiaohongshu.com", "https://xiaohongshu.com"]) {
+        await client.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+      }
+    } finally {
+      await client.detach().catch(() => {});
+    }
+  };
 }
 
 export async function openXhsAccount(partition, url, verify) {
