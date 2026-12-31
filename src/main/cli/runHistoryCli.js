@@ -96,9 +96,9 @@ function truncate(s, maxWidth) {
 
 /** 读取失败的日期文件不再静默跳过（#180）：末尾（stderr）提示用户哪些日期丢了 */
 function printFailedDatesNotice(failedDates) {
-  if (!failedDates || !failedDates.length) return;
+  if (!failedDates || !failedDates.size) return;
   console.error(
-    "以下日期的记录读取失败，数据可能不完整：" + failedDates.join("、")
+    "以下日期的记录读取失败，数据可能不完整：" + [...failedDates].join("、")
   );
 }
 
@@ -131,17 +131,25 @@ export function runHistoryCli(options) {
 
   const rows = [];
   const sourceRows = new Map();
-  const failedDates = [];
+  const failedDates = new Set();
   for (const f of targetFiles) {
     let list;
     try {
       list = JSON.parse(fs.readFileSync(path.join(dir, f.file), "utf-8"));
     } catch {
-      failedDates.push(f.date);
+      failedDates.add(f.date);
       continue;
     }
-    if (!Array.isArray(list)) continue;
+    if (!Array.isArray(list)) {
+      failedDates.add(f.date);
+      continue;
+    }
     for (const item of list) {
+      // 只跳过无法作为记录读取的值，保留字段不全的旧记录。
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        failedDates.add(f.date);
+        continue;
+      }
       if (options.id && String(item.id) !== String(options.id)) continue;
       if (options.textType && item.textType !== options.textType) continue;
       if (options.platform && item.pt !== options.platform) continue;

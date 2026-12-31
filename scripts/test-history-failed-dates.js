@@ -81,7 +81,7 @@ try {
   const badDate2 = dateStr(-2);
   const goodDate = dateStr(0);
 
-  // 两天正常记录 + 两天损坏文件（非法 JSON）
+  // 一天正常记录 + 两天损坏文件（非法 JSON）
   fs.writeFileSync(
     path.join(dir, `${goodDate}.json`),
     JSON.stringify([
@@ -118,6 +118,44 @@ try {
       !errs.some((e) => e && e.includes("读取失败")),
       "全部可读时不应出现提示，实际: " + JSON.stringify(errs)
     );
+  }
+
+  // 4. 能解析的 JSON 也可能不是日期记录列表；空列表则是合法的。
+  {
+    fs.writeFileSync(path.join(dir, `${badDate1}.json`), "{}");
+    fs.writeFileSync(path.join(dir, `${badDate2}.json`), "[]");
+    const { logs, errs } = runCli(["--all", "--json"]);
+    assert.deepStrictEqual(JSON.parse(logs[0]).map(r => r.id), ["ok"]);
+    assert.strictEqual(errs.length, 1);
+    assert.ok(errs[0].includes(badDate1));
+    assert.ok(!errs[0].includes(badDate2));
+  }
+
+  // 5. 同一天坏行前后的记录仍可读取，错误日期只报一次，筛选不能掩盖坏行。
+  {
+    const rows = [
+      { id: "first", bt: "前一条", publishStatus: "success" },
+      null, "坏行", 42, false, [],
+      { id: "last", bt: "后一条", publishStatus: "failed" },
+    ];
+    fs.writeFileSync(path.join(dir, `${badDate1}.json`), JSON.stringify(rows));
+    fs.writeFileSync(path.join(dir, `${badDate2}.json`), "[]");
+    const csv = path.join(tmp, "history.csv");
+    for (const args of [[], ["--json"], ["--json", "--status", "failed"], ["--json", "--export-csv", csv]]) {
+      const { logs, errs } = runCli(["--all", ...args]);
+      assert.strictEqual(errs.length, 1);
+      assert.strictEqual(errs[0].split(badDate1).length, 2);
+      if (args.includes("--export-csv")) {
+        assert.strictEqual(JSON.parse(logs[0]).recordCount, 3);
+        const text = fs.readFileSync(csv, "utf8");
+        assert.ok(text.includes("前一条") && text.includes("后一条"));
+      } else if (args.includes("--json")) {
+        const ids = JSON.parse(logs[0]).map(r => r.id).sort();
+        assert.deepStrictEqual(ids, args.includes("--status") ? ["last"] : ["first", "last", "ok"]);
+      } else {
+        assert.ok(logs.join("\n").includes("共 3 条"));
+      }
+    }
   }
 } finally {
   Module._load = origLoad;
