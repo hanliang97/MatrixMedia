@@ -16,7 +16,7 @@
         <el-button type="primary" :loading="opening" :disabled="openingChrome || resettingLogin" @click="openBackend()">
           打开账号后台
         </el-button>
-        <el-button v-if="title === '视频号'" :loading="openingChrome" :disabled="opening" @click="openSphChromeLogin">
+        <el-button v-if="title === '视频号'" :loading="openingChrome" :disabled="opening || resettingLogin" @click="openSphChromeLogin">
           使用 Chrome 登录
         </el-button>
         <el-button type="danger" plain :disabled="resettingLogin" @click="deleteData">删除账号</el-button>
@@ -58,12 +58,12 @@
             @click="verifyLogin"
           >{{ checkingLogin ? '验证中' : '验证登录' }}</el-button>
           <el-button
-            v-if="title === '抖音'"
+            v-if="partition && hasLoginPage"
             size="small"
             plain
             :loading="resettingLogin"
-            :disabled="opening || checkingLogin"
-            @click="resetDouyinLogin"
+            :disabled="opening || openingChrome || checkingLogin || savingPublishSettings"
+            @click="resetAccountLogin"
           >重置登录环境</el-button>
         </div>
       </div>
@@ -88,6 +88,7 @@
           <el-form-item label="使用真实浏览器">
             <el-switch
               v-model="useRealBrowser"
+              :disabled="resettingLogin"
               active-text="开启"
               inactive-text="关闭"
               @change="onUseRealBrowserChange"
@@ -287,6 +288,9 @@ export default {
   },
 
   computed: {
+    hasLoginPage() {
+      return Boolean(ptConfig[this.title]?.index);
+    },
     backendUrl() {
       return ptConfig[this.title]?.dashboard || "";
     },
@@ -569,7 +573,7 @@ export default {
       this.proxyList.splice(index, 1);
     },
     async openSphChromeLogin() {
-      if (this.opening || this.openingChrome || this.title !== "视频号") return;
+      if (this.opening || this.openingChrome || this.resettingLogin || this.title !== "视频号") return;
       this.openingChrome = true;
       try {
         const result = await ipcRenderer.invoke("open-sph-chrome-login", {
@@ -583,12 +587,18 @@ export default {
         this.openingChrome = false;
       }
     },
-    async resetDouyinLogin() {
-      if (this.title !== "抖音" || this.resettingLogin || this.opening || this.checkingLogin) return;
+    async resetAccountLogin() {
+      if (!this.hasLoginPage || this.resettingLogin || this.opening || this.openingChrome ||
+          this.checkingLogin || this.savingPublishSettings) return;
+      if (this.isXhsPlatform && this.useRealBrowser !== Boolean(this.urldata.useRealBrowser)) {
+        this.$message.warning("请先保存或撤销浏览器模式的更改，再重置登录环境");
+        return;
+      }
       this.resettingLogin = true;
       try {
-        const result = await ipcRenderer.invoke("account:reset-douyin-login", {
+        const result = await ipcRenderer.invoke("account:reset-login", {
           pt: this.title, partition: this.partition, phone: this.urldata.phone, id: this.urldata.id,
+          useRealBrowser: this.isXhsPlatform && this.useRealBrowser,
         });
         if (!result?.ok) this.$message.error(result?.message || "登录环境重置失败");
         else if (!result.cancelled) this.$message.success("登录环境已重置，请在新窗口中重新登录");

@@ -23,24 +23,48 @@ function backupFileBase(dir, partition) {
   return path.join(dir, encodeURIComponent(String(partition || "")) + ".json");
 }
 
+// GUI 主动重置不能覆盖未完成的 --force 备份，损坏或无法读取的文件也必须保留。
+export function hasSphLoginBackup(dir, partition) {
+  return fs.existsSync(backupFileBase(dir, partition));
+}
+
+function resetOwnerAlive(backup) {
+  if (!Number.isSafeInteger(backup?.resetPid) || backup.resetPid <= 0) return false;
+  try { process.kill(backup.resetPid, 0); return true; }
+  catch (error) { return error.code !== "ESRCH"; }
+}
+
 /**
- * 原子写入会话备份（tmp + rename），返回文件路径。
+ * 原子写入会话备份，返回文件路径。GUI 重置使用独占创建，避免覆盖 CLI 备份。
  * @param {string} dir 备份目录
  * @param {string} partition 标准 partition（如 persist:测试视频号）
  * @param {Array<object>} cookies 快照的 sph Cookie 列表
+ * @param {{ reset?: boolean }} options
  */
-export function saveSphLoginBackup(dir, partition, cookies) {
+export function saveSphLoginBackup(dir, partition, cookies, { reset = false } = {}) {
   const file = backupFileBase(dir, partition);
+  if (reset ? hasSphLoginBackup(dir, partition) : resetOwnerAlive(loadSphLoginBackup(dir, partition))) {
+    throw new Error("该视频号正在登录或重置，无法覆盖备份");
+  }
   fs.mkdirSync(dir, { recursive: true });
   const payload = {
     version: SPH_LOGIN_BACKUP_VERSION,
     partition: String(partition || ""),
     savedAt: Date.now(),
+    ...(reset ? { resetPid: process.pid } : {}),
     cookies: Array.isArray(cookies) ? cookies : [],
   };
   const tmp = file + ".tmp-" + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(payload), "utf-8");
-  fs.renameSync(tmp, file);
+  fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf-8", mode: 0o600 });
+  if (reset) {
+    // 同名文件若在检查后由另一个进程创建，必须放弃本次重置。
+    try { fs.linkSync(tmp, file); }
+    finally {
+      try { fs.rmSync(tmp, { force: true }); } catch (_) { /* 后续清理备份时再次尝试 */ }
+    }
+  } else {
+    fs.renameSync(tmp, file);
+  }
   return file;
 }
 
@@ -67,6 +91,8 @@ export function loadSphLoginBackup(dir, partition) {
 
 /** 删除备份（幂等，同时清掉可能残留的 tmp 文件） */
 export function clearSphLoginBackup(dir, partition) {
+  const backup = loadSphLoginBackup(dir, partition);
+  if (resetOwnerAlive(backup) && backup.resetPid !== process.pid) return;
   const base = backupFileBase(dir, partition);
   try {
     fs.rmSync(base, { force: true });
@@ -114,7 +140,8 @@ export async function recoverSphLoginBackup({
   onlyIfNoSession = false,
 }) {
   const backup = loadSphLoginBackup(dir, partition);
-  if (!backup) return null;
+  // 仅允许恢复已经中断的 GUI 重置，避免 CLI 查询在清理期间重新写回旧会话。
+  if (!backup || resetOwnerAlive(backup)) return null;
 
   const sessionId = await getSessionId();
   if (!sessionId) {

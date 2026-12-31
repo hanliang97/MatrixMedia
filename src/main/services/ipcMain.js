@@ -43,7 +43,7 @@ import { resolveBatchFilesSync } from "./batchFileResolve.js";
 import { resolveRepublishVideo } from "./republishVideoPath.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
-import { isLoginResetRequested, requestDouyinReset } from "./accountSessionReset.js";
+import { isLoginResetRequested, requestAccountReset } from "./accountSessionReset.js";
 import { watchDouyinLoginPage } from "./douyinLoginPage.js";
 import {
   closeOtherAccountLoginWindows,
@@ -225,6 +225,7 @@ export default {
     // partition 的旧登录窗，避免用户切账号时桌面上堆一排登录窗口。
     ipcMain.handle("open-sph-chrome-login", async (_event, args) => {
       const partition = String((args && args.partition) || "");
+      if (isLoginResetRequested(partition)) return { ok: false, message: "正在重置登录环境，请稍后重试。" };
       const existingWin = getAccountLoginWindowByPartition(partition);
       if (existingWin) existingWin.close();
       const result = await runSphChromeLogin({ partition, phone: args && args.phone });
@@ -232,20 +233,23 @@ export default {
       return result;
     });
 
-    function resetDouyin(args, parent, automatic) {
-      return requestDouyinReset(args, {
+    function resetAccount(args, parent, automatic) {
+      return requestAccountReset(args, {
         parent, automatic, isPublishing: isPublishTaskActiveForPartition,
+        isSphChromeActive: runSphChromeLogin.isActive,
         stopWatching: win => rechecks.get(win)?.(),
-        reopen: next => openAccountLoginWindow(next, { fromApp: true, afterReset: true }),
+        reopen: next => next.useRealBrowser
+          ? openXhsAccount(next.partition, next.url, () => verifyLogin(next))
+          : openAccountLoginWindow(next, { fromApp: true, afterReset: true }),
       });
     }
 
-    ipcMain.handle("account:reset-douyin-login", (event, args) => {
-      if (!isAppPage(event) || !args?.phone || args.pt !== "抖音") {
-        return { ok: false, message: "请从抖音账号管理页面重置登录环境。" };
+    ipcMain.handle("account:reset-login", (event, args) => {
+      if (!isAppPage(event) || !args?.phone) {
+        return { ok: false, message: "请从媒体平台管理页面重置登录环境。" };
       }
       subscribeLoginChecks(event.sender);
-      return resetDouyin(args, BrowserWindow.fromWebContents(event.sender), false);
+      return resetAccount(args, BrowserWindow.fromWebContents(event.sender), false);
     });
 
     ipcMain.handle("open-account-login-window", (event, args) =>
@@ -321,10 +325,10 @@ export default {
       if (args.recheck) watchRelogin(win, args);
       if (fromApp && args.pt === "抖音" && url === ptConfig.抖音.index && args.phone) {
         watchDouyinLoginPage(win, async () => {
-          if (getAccountLoginWindowByPartition(partition) !== win || isLoginResetRequested(partition)) return;
+          if (getAccountLoginWindowByPartition(partition) !== win || (!afterReset && isLoginResetRequested(partition))) return;
           const result = afterReset
             ? { ok: false, message: "重置后抖音页面仍无法打开。请检查网络、账号代理，或按抖音提示完成安全验证。无需反复重置。" }
-            : await resetDouyin(args, win, true);
+            : await resetAccount(args, win, true);
           if (!result.ok) {
             const options = { type: "warning", title: "抖音登录", message: result.message };
             if (win.isDestroyed()) await dialog.showMessageBox(options);
@@ -360,12 +364,12 @@ export default {
       try {
         await win.loadURL(url);
       } catch (e) {
-        if (args.pt === "抖音" && e.code !== "ERR_ABORTED") {
+        if ((afterReset || args.pt === "抖音") && e.code !== "ERR_ABORTED") {
           if (!win.isDestroyed()) {
             rechecks.get(win)?.();
             win.destroy();
           }
-          return { ok: false, message: "抖音登录页面加载失败，请检查网络和代理设置。" };
+          return { ok: false, message: args.pt + "登录页面加载失败，请检查网络和代理设置。" };
         }
         console.warn(
           "[open-account-login-window] loadURL 失败:",
@@ -586,6 +590,7 @@ export default {
       if (!isAppPage(event) || !partition || ![ptConfig[pt].index, ptConfig[pt].dashboard].includes(url)) {
         return { ok: false, message: "小红书账号或后台地址无效" };
       }
+      if (isLoginResetRequested(partition)) return { ok: false, message: "正在重置登录环境，请稍后重试。" };
       try {
         return await openXhsAccount(partition, url, recheck
           ? () => verifyLogin({ pt, partition, phone, useRealBrowser: true })

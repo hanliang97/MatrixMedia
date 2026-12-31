@@ -56,6 +56,11 @@
       "file": "scripts/test-account-login-window-manager.js"
     },
     {
+      "name": "account-session-reset",
+      "file": "scripts/test-account-session-reset.js",
+      "description": "重置登录环境的账号校验、浏览器隔离和视频号保护"
+    },
+    {
       "name": "douyin-login",
       "file": "scripts/test-douyin-login.js",
       "description": "抖音异常登录页、分区重置保护和 CLI 旧凭据验证"

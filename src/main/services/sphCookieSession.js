@@ -84,6 +84,25 @@ export function replaceSphCookies(ses, cookies) {
   return locked(ses, () => replace(ses, cookies)).then(restore => () => locked(ses, restore));
 }
 
+// 和登录冲突整理串行执行。只清理视频号作用域，不动父域下无关的 Cookie。
+export function resetSphCookieSession(ses, saveSnapshot, clearStorage) {
+  return locked(ses, async () => {
+    const snapshot = (await ses.cookies.get({})).filter(isSphCookie);
+    const discard = saveSnapshot(snapshot);
+    try {
+      await clearStorage();
+      await clearSphCookies(ses);
+      await ses.cookies.flushStore();
+      discard();
+    } catch (error) {
+      // 恢复失败时保留磁盘快照，下次启动仍能按原有恢复逻辑处理。
+      await writeSphCookies(ses, snapshot);
+      discard();
+      throw error;
+    }
+  });
+}
+
 /**
  * 旧域 Cookie 与扫码写入的 host-only sessionid 并存时，旧值会随请求一起发送。
  * 候选会话须先通过服务端鉴权，替换后原生鉴权仍需通过；未知/拒绝结果不提交整理。

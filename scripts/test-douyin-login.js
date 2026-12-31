@@ -71,6 +71,7 @@ const stubs = {
     session: { fromPartition(key) { assert.equal(key, args.partition); return ses; } },
   },
   "./accountLookup.js": { getAccountInventory: () => ({ complete: true, rows }) },
+  "./xhsAccountBrowser.js": {}, path,
   "./accountLoginCheck.js": checks, "../accountLoginCheck.js": checks,
   "./publishWindowRegistry.js": { listActivePublishWindows: () => windows },
   "puppeteer-in-electron": { connect: async () => ({}), getPage: async () => page },
@@ -96,7 +97,7 @@ vm.runInNewContext(result.outputFiles[0].text, {
   setInterval(fn, ms) { if (ms === 2000) tick = fn; return 1; },
   setTimeout() {}, clearInterval() {}, clearTimeout() {},
 });
-const { requestDouyinReset, isDouyinLoginErrorPage, runDouyinCliLogin } = mod.exports;
+const { requestAccountReset, isDouyinLoginErrorPage, runDouyinCliLogin } = mod.exports;
 
 async function testReset() {
   let busy = false;
@@ -110,7 +111,7 @@ async function testReset() {
       return { ok: true };
     },
   };
-  const reset = (overrides = {}) => requestDouyinReset({ ...args, ...overrides }, context);
+  const reset = (overrides = {}) => requestAccountReset({ ...args, ...overrides }, context);
   confirm = () => { throw Error("不应弹窗"); };
   for (const mismatch of [{ pt: "视频号" }, { partition: "persist:B2抖音" }, { id: "2" }, { phone: "工作室" }]) {
     assert.match((await reset(mismatch)).message, /核对/);

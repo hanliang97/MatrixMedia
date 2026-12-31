@@ -11,7 +11,7 @@ fs.mkdirSync(cache, { recursive: true });
 const outfile = path.join(cache, "sph-cookie-session-test.cjs");
 buildSync({ entryPoints: [path.join(root, "src/main/services/sphCookieSession.js")],
   bundle: true, platform: "node", format: "cjs", outfile });
-const { reconcileSphCookies } = require(outfile);
+const { reconcileSphCookies, resetSphCookieSession } = require(outfile);
 
 const old = { name: "sessionid", value: "fixture-old", domain: ".channels.weixin.qq.com", path: "/", hostOnly: false, secure: true, expirationDate: 2000000000 };
 const fresh = { name: "sessionid", value: "fixture-fresh", domain: "channels.weixin.qq.com", path: "/", hostOnly: true, secure: true, expirationDate: 2000001000 };
@@ -93,6 +93,25 @@ function fixture(initial, failOnce = false) {
     [old, fresh, unrelated].map(c => [c.name, c.domain, c.path, c.value]).sort());
 
   const concurrent = fixture([old, fresh]);
+  const reset = fixture([old, fresh, unrelated]);
+  const values = () => Array.from(reset.jar.values(), c => c.value).sort();
+  const before = values();
+  let cleared = false;
+  await assert.rejects(resetSphCookieSession(reset.ses, () => { throw Error("磁盘不可写"); },
+    async () => { cleared = true; }), /磁盘不可写/);
+  assert.equal(cleared, false);
+  assert.deepStrictEqual(values(), before);
+  const save = list => {
+    assert.deepStrictEqual(list.map(c => c.value).sort(), [fresh.value, old.value].sort());
+    return () => {};
+  };
+  await assert.rejects(resetSphCookieSession(reset.ses, save, async () => { throw Error("清理失败"); }), /清理失败/);
+  assert.deepStrictEqual(values(), before);
+  const interrupted = fixture([old, fresh, unrelated], true);
+  await assert.rejects(resetSphCookieSession(interrupted.ses, save, async () => {}));
+  assert.deepStrictEqual(Array.from(interrupted.jar.values(), c => c.value).sort(), before);
+  await resetSphCookieSession(reset.ses, save, async () => {});
+  assert.deepStrictEqual(values(), [unrelated.value]);
   const verify = async () => ({ ok: true, loggedIn: true });
   const reconciled = await Promise.all([reconcileSphCookies(concurrent.ses, verify), reconcileSphCookies(concurrent.ses, verify)]);
   assert.strictEqual(reconciled.filter(r => r.changed).length, 1);

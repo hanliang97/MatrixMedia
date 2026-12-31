@@ -38,6 +38,10 @@ electron . cli login -p dy --phone 13800138000
 
 ### 视频号 CLI 登录
 
+桌面端「重置登录环境」只清理当前视频号的内置分区。重置前先备份视频号凭证，备份失败则停止清理，成功重置后移除临时备份。正在使用 Chrome 登录或存在未处理的备份时，桌面端会暂停重置，保留原有备份。
+
+如果上一次 `--force` 已经中断，且该分区没有 `sessionid`，运行 `matrixmedia cli accounts --json` 可触发恢复。若分区仍有凭证，请用 `matrixmedia cli login -p sph --phone 账号分组` 完成验证或重新登录。正在执行的重置不会被账号查询恢复成旧会话。
+
 - **登录判定**：轮询 `https://channels.weixin.qq.com` 下 Cookie `sessionid`，检测与旧值不同的新 sessionid 即为登录成功（支持重复登录）。
 - **窗口模式**：默认透明窗口（`opacity: 0`）+ 终端二维码；支持 `--show` 弹出可见登录窗口。
 - **UA 注入**：通过 puppeteer CDP `page.setUserAgent()` 在导航前设置微信 UA，覆盖主 frame + iframe 所有请求。
