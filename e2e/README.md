@@ -46,7 +46,18 @@ node e2e/run.js --dry-run
 
 # 指定账号分组与已有视频
 node e2e/run.js --phone 123456 --video /path/to/test.mp4
+
+# 位置草稿（请替换为三个账号实际可选的地点；不同城市可分别指定 -p）
+node e2e/run.js -p dy,ks,sph --address "广东省/广州市/天河区|天河公园" --video /path/to/test.mp4 --timeout 600 --yes
+# 反例应在点击提交前中止
+node e2e/run.js -p dy,ks,sph --address "矩媒测试不存在地点123456" --video /path/to/test.mp4 --yes
 ```
+
+带 `--address` 的正例须有「提交前位置与指定地点一致」、草稿回执 `draftVerified=true` 和 CLI 退出码 0。三端还须有「草稿重开后位置与指定地点一致」。抖音核对暂存恢复的标题、简介和位置。快手等待网页自动保存和地点同步，直接点「继续编辑」可能重置位置。视频号核对草稿箱中新出现的同文案记录及其视频时长、表单和预览位置。带 `--address` 时每个平台默认超时 600 秒。若未确认保存，CLI 返回 4，先核对后台再重试。
+
+不存在或重名的地点应在提交前中止，CLI 返回 3。以上反例和未确认的草稿都会使 e2e 汇总退出码为 1。分享报告前请移除账号、路径、链接和截图中的个人信息。
+
+离线测试运行 `node scripts/run-tests.js video-location ks-location-draft`。另将 `VIDEO_TEST_CHROME` 设为 Chrome 或 Edge 的可执行文件路径后运行 `node scripts/test-video-location-browser.js`。
 
 每个平台生成带唯一标记的标题（`MM-E2E-<runId>-<平台>`），便于在后台草稿箱中
 定位与事后清理。**e2e 会在真实账号产生草稿，跑完后请到各平台草稿箱手动删除。**
@@ -54,7 +65,7 @@ node e2e/run.js --phone 123456 --video /path/to/test.mp4
 ## 流程（每平台）
 
 1. 预检 `cli accounts --json`。指定 `--phone` 时只检查该账号，否则选择平台上首个已登录账号。小红书使用桌面端保存的浏览器模式和验证结果；待验证、未登录或找不到匹配账号时分别说明原因并跳过。账号查询失败时停止测试。
-2. `cli publish --draft` 真实上传并点存草稿（窗口默认隐藏）；
+2. `cli publish --draft` 真实上传并按平台流程保存草稿（窗口默认隐藏）。
 3. 解析 CLI 回执 JSON + `[publish]` 诊断行 + 新增失败截图 + pushData 记录；
 4. 交互模式下询问人工核对：后台草稿箱里是否真的有这条草稿（y/n/s）；
 5. 汇总报告写入 `e2e/artifacts/<runId>/`。

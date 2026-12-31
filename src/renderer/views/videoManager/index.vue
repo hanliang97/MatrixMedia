@@ -930,6 +930,8 @@ export default {
       }
 
       const sample = details[0] || {};
+      // 同一批的 HTTP 任务可能分别指定了不同地点，不可套用首条记录的位置。
+      const addresses = new Set(details.map((record) => String(record.address || "").trim()));
       const normalizedDetails = details.map((record) => ({
         record,
         metadata: normalizeVideoRecordMetadata(record),
@@ -964,6 +966,7 @@ export default {
           coverPath: sample.coverPath || "",
           horizontalCoverPath: sample.horizontalCoverPath || "",
           noDownload: sample.noDownload === true,
+          address: addresses.size === 1 ? String(sample.address || "").trim() : "",
           collection: String(sample.collection || "").trim(),
         },
         records: normalizedDetails.map(({ record, metadata }) => ({
@@ -982,6 +985,9 @@ export default {
         failedTargets,
       });
       if (!ok) return;
+      if (addresses.size > 1) {
+        this.$message.warning("历史记录中的地点不同，已清空位置。请分别重发或重新填写统一地点。");
+      }
       if (failedTargets.length === 0) {
         this.$message.info(
           "未检测到失败平台，已打开发布弹窗，请手动勾选需要重发的平台。"

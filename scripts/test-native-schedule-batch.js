@@ -101,5 +101,18 @@ async function runCase(rows, replies, overrides = {}) {
   });
   assert.equal(draft.exitCode, 0);
   assert.equal(draft.calls[0].draft, true);
+
+  const located = await runCase([{ 文件名: "one.mp4" }, { 文件名: "two.mp4" }], [
+    { exitCode: 0, status: "draft", publishMode: "draft", draftVerified: true },
+    { exitCode: 4, status: "needs_attention", publishMode: "draft", draftVerified: false,
+      needsAttention: true, outcome: "draft_unverified" },
+  ], { draft: true, publishAt: null, preferNativeSchedule: false, address: "天河公园" });
+  assert.equal(located.exitCode, 4);
+  assert.ok(located.calls.every(row => row.address === "天河公园"));
+  for (const rows of [located.lines.filter(line => line.done), located.lines.at(-1).results]) {
+    assert.deepStrictEqual(rows.map(row => row.draftVerified), [true, false]);
+    assert.equal(rows[1].outcome, "draft_unverified");
+    assert.equal(rows[1].needsAttention, true);
+  }
   console.log("test-native-schedule-batch: 目录参数、封面、标签、草稿、进度与退出码回归通过");
 })().catch(error => { console.error(error); process.exitCode = 1; });

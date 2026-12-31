@@ -436,6 +436,11 @@ async function runBatchDirPublish(v, cfg) {
       phone: v.phone || "",
       status: taskResult.status,
       exitCode: taskResult.exitCode,
+      publishMode: taskResult.publishMode,
+      outcome: taskResult.outcome,
+      needsAttention: taskResult.needsAttention,
+      draftVerified: taskResult.draftVerified,
+      draftUrlUnchanged: taskResult.draftUrlUnchanged,
       publishVerified: taskResult.publishVerified,
       publishWorkId: taskResult.publishWorkId,
       publishWorkUrl: taskResult.publishWorkUrl,
@@ -627,6 +632,7 @@ export async function runCliMain(argv = process.argv) {
           nativeScheduleVerified: result.nativeScheduleVerified,
           publishAt: result.publishAt,
           // 草稿未确认场景透传诊断字段，便于 e2e/脚本消费（#42）
+          ...(typeof result.draftVerified === "boolean" ? { draftVerified: result.draftVerified } : {}),
           ...(result.draftUrlUnchanged !== undefined
             ? { draftUrlUnchanged: result.draftUrlUnchanged }
             : {}),

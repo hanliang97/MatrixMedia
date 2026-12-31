@@ -23,6 +23,7 @@ import { resolveTaskPartition } from "./accountLookup.js";
 import { resolvePublishCompletion } from "../../shared/publishResult.js";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
 import { emitActivityEvent } from "./activityEvents.js";
+import { parseVideoAddress } from "../../shared/videoLocation.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
 import { resolvedLink } from "../../shared/publishedVideoLink.js";
 
@@ -242,6 +243,7 @@ async function runSingleFilePublishInner(
       coverPath,
       horizontalCoverPath,
       noDownload: v.noDownload === true,
+      address: String(v.address || "").trim(),
       collection: String(v.collection || "").trim(),
     },
     url: cfg.upload,
@@ -289,6 +291,7 @@ async function runSingleFilePublishInner(
     coverPath,
     horizontalCoverPath,
     noDownload: v.noDownload === true,
+    address: String(v.address || "").trim(),
     collection: String(v.collection || "").trim(),
     filePath:
       v.publishAt && isRemotePublishFile(sourceFile)
@@ -334,6 +337,15 @@ async function runSingleFilePublishInner(
       // 否则重跑 --publish-at 会造出两条到期记录 → 触发时双发。
       const existing = findExistingScheduled(listPushDataRecords(), scheduledRecord);
       if (existing) {
+        // 位置不参与定时任务的身份键。换地点重提不能创建第二条任务，也不能沿用旧位置并报成功。
+        const addressOf = (record) => record.address ? parseVideoAddress(record.address).address : "";
+        if (addressOf(existing) !== addressOf(scheduledRecord)) {
+          return {
+            exitCode: 2,
+            status: "failed",
+            message: "该视频在此时间已有不同位置的定时任务，原任务未修改。请先核对发布历史。",
+          };
+        }
         console.log(
           `[publish] 定时任务已存在（id=${existing.id}），跳过重复创建: ${scheduledRecord.scheduledPublishAtText}`
         );

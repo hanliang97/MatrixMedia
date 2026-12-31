@@ -10,6 +10,42 @@ const { handleListHistory } = await import('../dist/tools/history.js');
 const { handlePublishVideo } = await import('../dist/tools/publish.js');
 const { handlePublishArticle } = await import('../dist/tools/publishArticle.js');
 
+test('视频位置只支持抖音、快手和视频号，区域和名称必须作为完整实参传给 CLI', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'mm-address-'));
+  const previous = process.env.MATRIXMEDIA_BIN;
+  try {
+    process.env.MATRIXMEDIA_BIN = await createFakeMatrixMedia(root, `
+      const args = process.argv.slice(2);
+      const i = args.indexOf('--address');
+      if (args[1] !== 'publish' || !args.includes('--draft') || i < 0 ||
+          args[i + 1] !== '广东省/广州市/天河区|天河公园' || i !== args.lastIndexOf('--address')) process.exit(2);
+      const verified = !args.includes('暂未确认');
+      console.log(JSON.stringify({ status: verified, publishMode: 'draft', draftVerified: verified,
+        resultStatus: verified ? 'draft' : 'needs_attention', message: 'mock location' }));
+      process.exitCode = verified ? 0 : 4;
+    `);
+    const base = { phone: 'group', title: '位置参数测试标题', file: 'test.mp4', draft: true,
+      address: '广东省/广州市/天河区|天河公园' };
+    for (const platform of ['dy', 'ks', 'sph']) {
+      const response = JSON.parse(await handlePublishVideo({ ...base, platform }));
+      assert.equal(response.publishMode, 'draft');
+      assert.equal(response.message, 'mock location');
+      assert.equal(response.draftVerified, true);
+    }
+    const pending = JSON.parse(await handlePublishVideo({ ...base, platform: 'ks', title: '暂未确认' }));
+    assert.equal(pending.status, 'needs_attention');
+    assert.equal(pending.draftVerified, false);
+    await assert.rejects(handlePublishVideo({ ...base, platform: 'tt' }), /address/);
+    for (const address of [' ', '--draft', 42]) {
+      await assert.rejects(handlePublishVideo({ ...base, platform: 'ks', address }), /address/);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.MATRIXMEDIA_BIN;
+    else process.env.MATRIXMEDIA_BIN = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('文章发布、按类型补查和 CSV 导出通过相同的 CLI 契约', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'mm-article-urls-'));
   const previous = process.env.MATRIXMEDIA_BIN;

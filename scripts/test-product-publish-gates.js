@@ -84,6 +84,9 @@ function makeHarness(platform, options = {}) {
     },
     // 标题回读（readTitle / afterTitle）：返回与用例标题一致的文本
     async evaluate() {
+      if (selector === "#popover-tip-container+button") {
+        return { tag: "BUTTON", text: options.draftLabel || "存草稿", disabled: false };
+      }
       return "测试";
     },
   });
@@ -206,6 +209,16 @@ async function main() {
         { name: "失败传给队列", link: product, attached: true, attachFailure: "商品无效", queueTransport: true },
         { name: "点击后未跳转不记成功", link: product, attached: true, urlUnchanged: true },
       ];
+      if (platform === "抖音") {
+        const reversed = makeHarness(platform, { draftLabel: "发布" });
+        globalThis[stateKey] = reversed;
+        await handler(reversed.page, {
+          pt: platform, filePath: "fixture.mp4", publishMode: "draft",
+          data: { title: "测试", tags: [], creativeStatement: "none" },
+        }, {}, reversed.event);
+        assert.ok(!reversed.calls.includes("submit"), "草稿入口改为发布按钮时禁止点击");
+        assert.equal(reversed.replies[0].status, false);
+      }
       for (const scenario of scenarios) {
         const state = makeHarness(platform, scenario);
         globalThis[stateKey] = state;

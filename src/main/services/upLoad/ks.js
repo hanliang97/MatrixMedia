@@ -1,3 +1,5 @@
+import { observeKsLocationDraft } from "./ksDraftReadback.js";
+import { selectVideoLocation } from "./selectVideoLocation.js";
 import path from "path";
 import fs from "fs";
 import { normalizeCoverForUpload } from "../coverCompat.js";
@@ -346,6 +348,16 @@ async function dismissKsGuideModals(page) {
       var norm = function (t) {
         return String(t || "").replace(/\s+/g, "").trim();
       };
+      // 已恢复的视频也可能挂着带“关闭”图标的功能控件。优先关闭明确的新手引导。
+      var tour = document.querySelector('[role="alertdialog"][class*="_tooltip_"]');
+      if (tour && /下一步|跳过|我知道了/.test(tour.innerText || "")) {
+        var dismiss = tour.querySelector('[role="button"][class*="_close_"]');
+        if (dismiss && dismiss.getClientRects().length) {
+          dismiss.click();
+          return "tour-close";
+        }
+        return null;
+      }
       var TEXTS = ["跳过", "我知道了", "知道了", "下一步"];
       var nodes = document.querySelectorAll(
         "button, [role='button'], [class*='close' i], [class*='Close']"
@@ -626,7 +638,6 @@ export default async function (page, data, window, event) {
     data.publishMode === "draft" || data.publishToDraft === true;
   const submitText = isDraftMode ? "取消" : "发布";
 
-  console.log(data);
   let descFillText = "";
   // 标题在描述填写与发布后核验两处都要用，提到外层作用域
   const text = buildPlatformVideoText("快手", data.data);
@@ -693,6 +704,7 @@ export default async function (page, data, window, event) {
   }
 
   let productAttachmentPending = false;
+  let checkDraft;
   try {
     // 用 pollPageUntil 替代 waitForSelector，避免 puppeteer 默认 protocolTimeout
     // (约 180s) 在大文件/弱网下把单次 Runtime.callFunctionOn 砍掉。
@@ -717,6 +729,10 @@ export default async function (page, data, window, event) {
       await ensureKsDownloadDisabled(page);
     }
 
+    if (isDraftMode && data.data?.address) {
+      checkDraft = observeKsLocationDraft(page, descFillText);
+    }
+    const verifyLocation = await selectVideoLocation(page, "快手", data.data?.address, 8000, checkDraft?.arm);
     // 必须先确认商品选中，再进入发布/草稿按钮分支；任何失败都由本 try 的失败回执结束。
     const link = resolveVideoLinkOption("快手", data.publishOptions);
     if (link && link.enabled === true) {
@@ -749,6 +765,23 @@ export default async function (page, data, window, event) {
         throw new Error("提交前校验失败：快手描述编辑器为空（可能被页面重置），已中止发布");
       }
     }
+    if (checkDraft) {
+      // 快手网页在编辑时自动暂存。实测点“取消”后重新读取可能变成空地点。
+      // 只验证已自动保存的状态，不再点击取消、继续编辑或发布。
+      const urlBefore = readPageUrl(page);
+      const ready = await checkDraft.ready();
+      await verifyLocation();
+      const draftVerdictOverride = ready ? await checkDraft.verify() :
+        { outcome: "unverified", evidence: "未见当前视频带地点自动保存成功，请核对快手投稿页" };
+      const restored = draftVerdictOverride.outcome === "verified";
+      await replyPublishOutcome({
+        page, data, window, event, urlBefore, isDraftMode: true, draftVerdictOverride,
+        successMessage: "已核对快手草稿，文案、视频和地点一致。网页继续编辑可能重置地点，请在发布前核对",
+        extraPayload: restored ? {} : { draftUnverified: true },
+      });
+      return;
+    }
+    if (verifyLocation) await verifyLocation();
     const urlBefore = readPageUrl(page);
     const publishClickedAt = Date.now();
     const clicked = await page.evaluate((text) => {
@@ -812,10 +845,13 @@ export default async function (page, data, window, event) {
       message: productAttachmentPending
         ? `快手挂车失败，已停止发布：${e && e.message ? e.message : "无法确认商品状态"}`
         : detail.length > 200 ? `${detail.slice(0, 200)}…` : detail,
+      ...(e?.noRetry ? { extraPayload: { noRetry: true } } : {}),
       ...(productAttachmentPending ? {
         extraPayload: { outcome: "product_link_failed", needsAttention: true },
       } : {}),
     });
     console.error("❌ 发布失败", e);
+  } finally {
+    checkDraft?.dispose();
   }
 }

@@ -1,3 +1,5 @@
+import { checkSphLocationDraft } from "./sphDraftReadback.js";
+import { selectVideoLocation } from "./selectVideoLocation.js";
 import path from "path";
 import fs from "fs";
 import { BrowserWindow } from "electron";
@@ -67,18 +69,25 @@ import {
 async function clickSphShadow(
   page,
   selector,
-  { timeout = 10000, interval = 400, label = "", focus = false } = {}
+  { timeout = 10000, interval = 400, label = "", focus = false, draftOnly = false, beforeDraft } = {}
 ) {
   const deadline = Date.now() + Math.max(timeout, 0);
   do {
     let clicked = false;
+    if (beforeDraft && !await beforeDraft()) {
+      await page.waitForTimeout(interval);
+      continue;
+    }
     try {
       clicked = await page.evaluate(
-        ({ sel, needFocus }) => {
+        ({ sel, needFocus, checkDraft }) => {
           const app = document.querySelector("wujie-app.wujie_iframe");
           if (!app || !app.shadowRoot) return false;
           const el = app.shadowRoot.querySelector(sel);
           if (!el) return false;
+          if (checkDraft && !/^(?:暂存|存|存为|保存|保存为|存入|保存至|保存到)草稿(?:箱)?$/.test(
+            String(el.innerText || el.textContent || "").replace(/\s+/g, "")
+          )) return false;
           // 按钮 disabled（视频处理/封面裁剪未完成）或不可见时不硬点，等下一轮
           if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
           if (
@@ -92,9 +101,10 @@ async function clickSphShadow(
           if (needFocus && typeof el.focus === "function") el.focus();
           return true;
         },
-        { sel: selector, needFocus: focus }
+        { sel: selector, needFocus: focus, checkDraft: draftOnly }
       );
     } catch (_) {
+      if (beforeDraft) return false; // 草稿点击可能已发出，禁止重复提交
       // 页面跳转/执行上下文销毁时按未命中处理，下一轮再试
       clicked = false;
     }
@@ -368,13 +378,16 @@ async function applySphCreativeStatement(page, value) {
   await page.waitForTimeout(800);
 }
 
-async function clickSphDraftButton(page) {
+async function clickSphDraftButton(page, beforeDraft) {
   // 用实时查询点击：此前的 ElementHandle.click 在影子树重渲染瞬间会拿到
   // 已分离节点，报 not clickable 直接中断发布（e2e 实测）
-  await clickSphShadow(page, ".form-btns>div:first-child button", {
+  const clicked = await clickSphShadow(page, ".form-btns>div:first-child button", {
     timeout: WAIT_SELECTOR_APPEAR_MS,
     label: "视频号保存草稿按钮",
+    draftOnly: true,
+    beforeDraft,
   });
+  if (beforeDraft) return clicked;
   await page.waitForTimeout(1000);
 }
 
@@ -645,27 +658,126 @@ async function waitSphUploadProcessing(page, notices) {
   }
 }
 
-async function fallbackLinkFailureToDraft(page, data, window, event, error, notices) {
+function sphDraftSignalInPage() {
+  if (location.origin !== "https://channels.weixin.qq.com" ||
+      location.pathname !== "/platform/post/create") return "unavailable";
+  const shadow = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot;
+  if (!shadow) return "unavailable";
+  const visible = (node) => {
+    if (!node.isConnected || node.closest('[hidden],[aria-hidden="true"],[inert]')) return false;
+    if (node.checkVisibility && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      return false;
+    }
+    for (let parent = node; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) === 0) return false;
+    }
+    const r = node.getBoundingClientRect();
+    return r.width > 5 && r.height > 5 && r.right > 0 && r.bottom > 0 &&
+      r.left < window.innerWidth && r.top < window.innerHeight;
+  };
+  const roots = [shadow, document];
+  for (const root of [shadow, document]) {
+    for (const frame of root.querySelectorAll("iframe")) {
+      try {
+        if (visible(frame) && frame.contentDocument?.body) roots.push(frame.contentDocument.body);
+      } catch (_) { /* 不探测跨源页面 */ }
+    }
+  }
+  let saved = false;
+  let blocked = false;
+  const hint = '[role="status"],[role="alert"],[aria-live],[class*="toast" i],[class*="message" i],[class*="notify" i],[class*="tips" i]';
+  const modal = '.weui-desktop-dialog,[role="dialog"],.ant-modal-content';
+  for (const root of roots) {
+    for (const node of root.querySelectorAll(hint + "," + modal)) {
+      if (!visible(node) || node.closest('.post-desc-box,.input-editor,[contenteditable="true"],.place,.location-item,[role="option"]')) continue;
+      const text = String(node.innerText || "").replace(/\s+/g, "");
+      if (!text) continue;
+      if (/(?:保存|提交|上传)(?:草稿)?失败|网络(?:异常|错误)|登录已过期|操作过于频繁/.test(text)) return "failed";
+      if (node.matches(modal) || /请(?:先)?(?:填写|输入|选择|上传|勾选|设置|完善)|不能为空|必填|安全验证/.test(text)) {
+        blocked = true;
+      }
+      if (/^(?:已保存|草稿已保存|保存成功|保存草稿成功)[。！!]?$/.test(text) &&
+        !node.querySelector("button,input,textarea,[contenteditable]")) saved = true;
+    }
+  }
+  return blocked ? "blocked" : saved ? "saved" : "pending";
+}
+
+// 观察本次点击前后的提示；最终成功仍需在草稿箱中独立回读。
+export async function saveSphLocationDraft(page, verifyLocation) {
+  const read = () => page.evaluate(sphDraftSignalInPage);
+  const unverified = (evidence) => ({ outcome: "unverified", evidence });
+  const clicked = await clickSphDraftButton(page, async () => {
+    const state = await read();
+    if (state === "saved") return false; // 上一次提示还未消失，等待下一轮
+    if (state !== "pending") throw new Error("视频号草稿页有阻断提示，已中止");
+    await verifyLocation();
+    return true;
+  });
+  if (!clicked) return unverified("未确认视频号草稿按钮的点击结果，请人工核对");
+  const end = Date.now() + 6000;
+  try {
+    do {
+      const state = await read();
+      if (state === "failed") return { outcome: "failed", evidence: "平台拒绝保存视频号草稿" };
+      if (state === "blocked") return unverified("视频号提示需补填或确认");
+      if (state === "saved") return { outcome: "verified", evidence: "提交前位置一致，点击后出现可见的保存成功提示" };
+      await page.waitForTimeout(200);
+    } while (Date.now() < end);
+  } catch (_) { /* 可能已经保存，不重试点击 */ }
+  return unverified("未见本次明确的保存提示，请核对视频号草稿");
+}
+
+// 隔离核对窗口与正在编辑的页面共用账号，避免离开编辑页触发二次确认。
+async function saveAndCheckSphDraft(page, window, data, verifyLocation) {
+  let probe, list;
+  const openList = async () => {
+    if (!probe) {
+      probe = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: {
+        session: window.webContents.session, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      } });
+      if (data.useragent) probe.webContents.setUserAgent(data.useragent);
+      list = await pie.getPage(page.browser(), probe);
+      if (data.useragent) await list.setUserAgent(data.useragent);
+    }
+    await list.goto("https://channels.weixin.qq.com/platform/post/draftListManager", {
+      waitUntil: "domcontentloaded", timeout: 20000,
+    });
+    return list;
+  };
+  try {
+    return await checkSphLocationDraft(page, openList, () => saveSphLocationDraft(page, verifyLocation));
+  } finally {
+    if (probe && !probe.isDestroyed()) probe.destroy();
+  }
+}
+
+async function fallbackLinkFailureToDraft(page, data, window, event, error, notices, verifyLocation) {
   const detail =
     (error && error.message) ||
     (typeof error === "string" ? error : String(error));
   try {
     // 链接在表单前半段填写；失败时仍需等待视频处理完成后才能可靠保存草稿。
     await waitSphUploadProcessing(page, notices);
-    await clickSphDraftButton(page);
+    const verdict = verifyLocation ? await saveAndCheckSphDraft(page, window, data, verifyLocation) : await clickSphDraftButton(page);
+    if (verdict?.outcome === "failed") throw new Error(verdict.evidence);
+    const uncertain = verdict?.outcome === "unverified";
     event.reply("puppeteerFile-done", {
       ...data,
       status: true,
-      outcome: "draft_saved",
+      outcome: uncertain ? "draft_unverified" : "draft_saved",
+      ...(verdict ? { draftVerified: !uncertain, draftUnverified: uncertain } : {}),
       publishMode: "draft",
       publishToDraft: true,
       needsAttention: true,
       failureStage: "video_link",
-      message: `视频号链接添加失败，视频已保存为草稿：${detail}`,
+      message: uncertain ? "视频号链接添加失败，草稿保存情况待核对" : `视频号链接添加失败，视频已保存为草稿：${detail}`,
     });
     maybeClosePublishWindow({ ...data, closeWindowAfterPublish: true }, window);
     return true;
   } catch (draftError) {
+    if (draftError?.noRetry) throw draftError;
     const draftDetail =
       (draftError && draftError.message) || String(draftError || "未知错误");
     throw new Error(
@@ -721,7 +833,6 @@ export default async function (page, data, window, event) {
 }
 
 async function publishSphVideo(page, data, window, event, native = null) {
-  console.log(data);
   await page.waitForTimeout(1000 * 5);
   let notices;
   try {
@@ -855,6 +966,7 @@ async function completeSphVideo(page, data, window, event, native, notices) {
   }
 
   try {
+    const verifyLocation = await selectVideoLocation(page, "视频号", data.data?.address);
     const link = resolveVideoLinkOption("视频号", data.publishOptions);
     if (link && link.enabled === true) {
       try {
@@ -866,6 +978,7 @@ async function completeSphVideo(page, data, window, event, native, notices) {
         );
       } catch (linkError) {
         console.error("[sph][link] 添加链接失败:", linkError);
+        // 挂载失败的降级分支会直接存草稿，必须先核对位置。
         if (native) throw linkError;
         const handled = await fallbackLinkFailureToDraft(
           page,
@@ -873,7 +986,8 @@ async function completeSphVideo(page, data, window, event, native, notices) {
           window,
           event,
           linkError,
-          notices
+          notices,
+          verifyLocation
         );
         if (handled) return;
       }
@@ -891,7 +1005,8 @@ async function completeSphVideo(page, data, window, event, native, notices) {
       );
     }
 
-    await tryDeclareOriginal(page);
+    // 位置测试草稿无需替账号作出原创声明。
+    if (!isDraftMode || !verifyLocation) await tryDeclareOriginal(page);
     await waitSphUploadProcessing(page, notices);
 
     // 自定义封面：仅当传入 coverPath；失败抛错中止本次发布
@@ -901,8 +1016,9 @@ async function completeSphVideo(page, data, window, event, native, notices) {
       await uploadSphCustomCover(page, coverPath);
     }
 
+    if (native) await prepareSphNativeSchedule(page, data.nativeScheduleAt);
+    if (verifyLocation && !isDraftMode) await verifyLocation();
     if (native) {
-      await prepareSphNativeSchedule(page, data.nativeScheduleAt);
       markNativeScheduleSubmitting(data);
       const submittedAt = Date.now();
       await inspectSphNativeSchedule(page, data.nativeScheduleAt, true);
@@ -917,19 +1033,20 @@ async function completeSphVideo(page, data, window, event, native, notices) {
     // 所有表单项（包括商品）完成后，草稿和发布只能二选一执行。
     const urlBefore = readPageUrl(page);
     const publishClickedAt = Date.now();
-    if (isDraftMode) await clickSphDraftButton(page);
+    let draftVerdictOverride;
+    if (isDraftMode && verifyLocation) draftVerdictOverride = await saveAndCheckSphDraft(page, window, data, verifyLocation);
+    else if (isDraftMode) await clickSphDraftButton(page);
     else await clickSphPublishButton(page);
     console.log(
-      isDraftMode ? "✅ 视频号视频已保存草稿" : "✅ 视频号视频上传成功"
+      isDraftMode ? "[sph] 已尝试保存草稿" : "✅ 视频号视频上传成功"
     );
     // 视频号存草稿不跳转，成功 toast 文案固定为「已保存」（e2e 截图实证），
     // 但渲染位置在 wujie 影子树/内部容器里且类名未知——点击后 6 秒内用
     // 全量文本轮询捕捉（模板噪音已核对不含「已保存」），同时盯可见弹窗：
     // 强拒绝（保存失败/网络异常）抛错走重试；校验提示（请先选择等）重试无用，
     // 归 needs_attention 人工处理
-    const extraPayload = {};
-    let draftVerdictOverride;
-    if (isDraftMode) {
+    const extraPayload = draftVerdictOverride?.outcome === "unverified" ? { draftUnverified: true } : {};
+    if (isDraftMode && !draftVerdictOverride) {
       let toastVerified = false;
       let rejectText = "";
       const deadline = Date.now() + 6000;
@@ -1010,6 +1127,7 @@ async function completeSphVideo(page, data, window, event, native, notices) {
         detail && detail.length > 400
           ? `${detail.slice(0, 400)}…`
           : detail || "上传失败",
+      ...(err?.noRetry ? { extraPayload: { noRetry: true } } : {}),
       closeWindow: true,
     });
   }

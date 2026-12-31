@@ -193,6 +193,16 @@
       "description": "抖音数据中心「总览看板」接口验证脚本（正式采集层的可行性探针）"
     },
     {
+      "name": "ks-location-draft",
+      "file": "scripts/test-ks-location-draft.js",
+      "description": "快手网页自动保存和重新读取草稿时核对视频、完整文案和地点（#74）"
+    },
+    {
+      "name": "video-location",
+      "file": "scripts/test-video-location.js",
+      "description": "视频位置匹配、回读、CLI 与 HTTP 参数透传（#74）"
+    },
+    {
       "name": "dy-collection",
       "file": "scripts/test-dy-collection.js",
       "description": "抖音合集匹配、回读校验与 CLI/HTTP 参数透传回归测试（#84）"

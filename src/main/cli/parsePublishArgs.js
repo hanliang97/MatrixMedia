@@ -18,6 +18,7 @@ import {
   countCodePoints,
   validatePlatformTitle,
 } from "../../shared/videoMetadata.js";
+import { parseVideoAddress } from "../../shared/videoLocation.js";
 import { resolveVideoSchedule } from "../../shared/videoSchedule.js";
 
 export { PLATFORM_ALIASES, VIDEO_PUBLISH_CANONICAL, resolvePublishPlatform };
@@ -108,6 +109,15 @@ export function parsePublishArgs(subArgv) {
       out.draft = true;
     } else if (a === "--no-download") {
       out.noDownload = true;
+    } else if (a === "--address" || a.startsWith("--address=")) {
+      if (out.address !== undefined) {
+        return { ok: false, error: "--address 只能指定一次" };
+      }
+      const address = a === "--address" ? args[++i] : a.slice("--address=".length);
+      if (typeof address !== "string" || !address.trim() || /^-/.test(address.trim())) {
+        return { ok: false, error: "--address 必须提供非空地点全名" };
+      }
+      out.address = address;
     } else if (a === "--collection") {
       if (i + 1 >= args.length || !String(args[i + 1] || "").trim()) {
         return { ok: false, error: "--collection 必须提供非空合集名称" };
@@ -162,6 +172,13 @@ export function parsePublishArgs(subArgv) {
     return { ok: false, error: `未知平台: ${out.platform}` };
   }
   out.platform = pt;
+  if (out.address !== undefined) {
+    try {
+      out.address = parseVideoAddress(out.address, pt).address;
+    } catch (error) {
+      return { ok: false, error: "--address " + error.message };
+    }
+  }
   if (out.bt2) {
     if (out.platform === "视频号" && !out.shortTitle) out.shortTitle = out.bt2;
     if (out.platform !== "视频号" && !out.description)
@@ -534,6 +551,7 @@ export function publishBodyToArgv(body) {
     argv.push("--prefer-native-schedule");
   if (body.noDownload === true || body["no-download"] === true)
     argv.push("--no-download");
+  if (body.address != null) argv.push("--address", body.address);
   const collectionName = pickBodyValue(body, [
     "collection",
     "collectionName",
@@ -629,6 +647,7 @@ const SHARED_PUBLISH_BODY_KEYS = [
   "draft",
   "noDownload",
   "no-download",
+  "address",
   "collection",
   "collectionName",
   "collection-name",
@@ -887,6 +906,7 @@ export function publishHelpText() {
                             里开启了「默认发布到草稿」，即使不加该参数也会自动走草稿。
       --no-download     快手专用：取消勾选「允许下载此作品」并校验终态（其它平台忽略；
                             取消未确认会中止发布，宁可不发不可漏禁下载红线）
+      --address <位置>      抖音/快手/视频号：地点全名或 "省/市/区|地点全名"；同名、找不到或回读不符时中止
       --collection <name>  抖音/小红书专用：将视频添加到指定已有合集（按完整名称精确匹配并回读校验，
                            其它平台忽略；无合集/未找到/同名歧义/回读不一致时中止发布）
       --sph-product-id <id>   视频号商品上架（快捷参数，等价于 product + 商品编号）

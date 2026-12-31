@@ -34,6 +34,7 @@ function harness(autoReply, checkPublishLogin = async () => null) {
     resolvedLink: require("../src/shared/publishedVideoLink.js").resolvedLink,
     fs, path, resolveVideoSchedule, resolvePublishCompletion, normalizeCreativeStatement,
     normalizeVideoMetadata, findExistingScheduled,
+    parseVideoAddress: require("../src/shared/videoLocation.js").parseVideoAddress,
     emitActivityEvent: () => {},
     checkPublishLogin,
     ptConfig: Object.fromEntries(["抖音", "视频号", "快手", "小红书"].map(pt => [pt, { upload: "about:blank", listIndex: "about:blank" }])),
@@ -73,6 +74,25 @@ function harness(autoReply, checkPublishLogin = async () => null) {
 }
 
 (async () => {
+  for (const [first, next, code] of [
+    ["", "天河公园", 2], ["天河公园", "东湖公园", 2], ["天河公园", "", 2],
+    ["", "", 0], ["天河公园", "天河公园", 0], ["广州市 | 天河公园", "广州市|天河公园", 0],
+  ]) {
+    const h = harness(null);
+    const schedule = address => h.api.runSingleFilePublish({ ...request, preferNativeSchedule: false, address });
+    assert.equal((await schedule(first)).exitCode, 0);
+    const repeated = await schedule(next);
+    assert.equal(repeated.exitCode, code);
+    assert.equal(h.records.length, 1);
+    assert.equal(h.records[0].address, first);
+    assert.equal(h.tasks.length, 0);
+    if (code) {
+      assert.equal(repeated.status, "failed");
+      assert.match(repeated.message, /原任务未修改/);
+    } else {
+      assert.equal(repeated.duplicate, true);
+    }
+  }
   {
     const checks = [];
     const h = harness({ status: true }, async account => {

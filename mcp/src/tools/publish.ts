@@ -54,7 +54,9 @@ export const publishVideoTool: Tool = {
       },
       address: {
         type: "string",
-        description: "Optional location / 地址.",
+        minLength: 1,
+        description:
+          "Douyin (dy), Kuaishou (ks) and WeChat Channels (sph) only. Exact place name or 省/市/区|地点全名. Ambiguous, missing or unconfirmed locations stop submission.",
       },
       publishAt: {
         type: "string",
@@ -239,6 +241,15 @@ export async function handlePublishVideo(
     throw new Error("platform must be one of: " + VIDEO_PLATFORMS.join(", "));
   }
 
+  if (address != null) {
+    if (typeof address !== "string" || !address.trim() || address.trim().startsWith("-")) {
+      throw new Error("address must be a non-empty place name");
+    }
+    if (!["dy", "ks", "sph"].includes(String(platform))) {
+      throw new Error("address is supported only on dy, ks and sph");
+    }
+  }
+
   const trimmedTitle = title.trim();
   const titleCharCount = Array.from(trimmedTitle).length;
   if (String(platform) === "dy" && titleCharCount > 30) {
@@ -407,6 +418,8 @@ export async function handlePublishVideo(
     }
     const out: Record<string, unknown> = {
       status: (lastJson as any)?.resultStatus ?? "success",
+      ...("draftVerified" in lastJson && typeof lastJson.draftVerified === "boolean"
+        ? { draftVerified: lastJson.draftVerified } : {}),
       publishMode: (lastJson as any)?.publishMode,
       id: (lastJson as any)?.id ?? null,
       message: (lastJson as any)?.message ?? "上传成功",
@@ -434,6 +447,7 @@ export async function handlePublishVideo(
       : {}) as Record<string, unknown>;
     const out: Record<string, unknown> = {
       status: "needs_attention",
+      ...(typeof lastJson.draftVerified === "boolean" ? { draftVerified: lastJson.draftVerified } : {}),
       publishMode:
         typeof lastJson.publishMode === "string"
           ? lastJson.publishMode

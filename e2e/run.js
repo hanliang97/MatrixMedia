@@ -49,7 +49,7 @@ function parseFlags(argv) {
     video: "",
     phone: "",
     show: false,
-    timeout: 300,
+    timeout: 0,
     yes: false,
     dryRun: false,
     force: false,
@@ -80,6 +80,14 @@ function parseFlags(argv) {
     }
     else if (a === "--confirm-public") out.confirmPublic = true;
     else if (a === "--confirm-draft") out.confirmDraft = true;
+    else if (a === "--address" || a.startsWith("--address=")) {
+      if (out.address !== undefined) throw new Error("--address 只能指定一次");
+      const value = a === "--address" ? argv[++i] : a.slice("--address=".length);
+      if (!value || !value.trim() || value.trim().startsWith("-")) {
+        throw new Error("--address 需要提供地点全名");
+      }
+      out.address = value.trim();
+    }
     else if (a === "--video") out.video = argv[++i];
     else if (a === "--phone") out.phone = argv[++i];
     else if (a === "--show") out.show = true;
@@ -95,6 +103,8 @@ function parseFlags(argv) {
     else if (a === "--help" || a === "-h") out.help = true;
     else throw new Error(`未知参数: ${a}（--help 查看用法）`);
   }
+  // 快手带位置的草稿可能需要等待平台异步同步，再重新打开核对。
+  if (!out.timeout) out.timeout = out.address ? 600 : 300;
   return out;
 }
 
@@ -116,10 +126,11 @@ function usage() {
   --app <路径>             指定应用可执行文件（等价于 --app-mode installed）
   --rebuild                dev 模式下强制重新构建 dist（默认仅在产物缺失/过期时构建）
   --skip-build             dev 模式下跳过自动构建，直接用现有 dist
+  --address <位置>         抖音/快手/视频号草稿，输入地点全名或 "省/市/区|地点全名"
   --video <路径>           使用已有 mp4（默认用 ffmpeg 生成 6 秒测试卡）
   --phone <分组>           透传给 cli publish 的账号分组（不传则用默认账号）
   --show                   显示发布窗口（默认隐藏，靠截图与日志取证）
-  --timeout <秒>           单平台超时，默认 300
+  --timeout <秒>           单平台超时，默认 300，带 --address 时默认 600
   --yes, -y                非交互：跳过「后台草稿人工核对」
   --dry-run                只打印将执行的命令，不发布
   --force                  平台未登录也强行执行
@@ -189,7 +200,7 @@ async function askBackendCheck(platformName, manageUrl, marker) {
 }
 
 /** 根据回执与退出码分类（详见 README 的结果分类表） */
-function classify({ r, receipt, hasVerifyLogic }) {
+function classify({ r, receipt, hasVerifyLogic, locationPlatform, evidence = [] }) {
   if (r.timedOut) return "TIMEOUT";
   // CLI 对用户关窗跳过统一返回退出码 6，且回执带 skipped / resultStatus: "skipped"
   if (
@@ -200,7 +211,19 @@ function classify({ r, receipt, hasVerifyLogic }) {
   }
   if (r.code === 0 && receipt) {
     if (receipt.publishMode === "publish" || receipt.resultStatus === "success") return "UNEXPECTED_PUBLISH";
-    if (receipt.draftVerified === true) return "PASS_VERIFIED";
+    if (receipt.draftVerified === true) {
+      // 旧版 CLI 可能忽略 --address。只认本次进程独立输出的完整诊断行。
+      if (locationPlatform) {
+        const before = evidence.indexOf(`[publish] ${locationPlatform} 提交前位置与指定地点一致`);
+        const reopened = evidence.indexOf(`[publish] ${locationPlatform} 草稿重开后位置与指定地点一致`);
+        if (receipt.status !== true || receipt.publishMode !== "draft" ||
+            receipt.resultStatus !== "draft" || receipt.needsAttention || receipt.draftUnverified ||
+            before < 0 || reopened <= before) {
+          return "NEEDS_ATTENTION";
+        }
+      }
+      return "PASS_VERIFIED";
+    }
     if (!hasVerifyLogic) return "LEGACY_SUCCESS";
     return "NEEDS_ATTENTION";
   }
@@ -221,6 +244,12 @@ async function main() {
   if (!gzh && flags.confirmDraft) throw new Error("--confirm-draft 仅限 -p gzh");
   const articleOnly = zhihu || gzh;
   const codes = articleOnly ? [] : resolvePlatformCodes(flags.platforms);
+  if (flags.address && (articleOnly || codes.some((code) => !["dy", "ks", "sph"].includes(code)))) {
+    throw new Error("--address 仅支持 -p dy,ks,sph 的视频草稿");
+  }
+  if (flags.address && (!codes.length || new Set(codes).size !== codes.length)) {
+    throw new Error("--address 需要非空且不重复的平台列表");
+  }
   const ttOnly = codes.length === 1 && codes[0] === "tt";
   const article = flags.article && ttOnly ? path.resolve(flags.article) : "";
   const cover = flags.cover && ttOnly ? path.resolve(flags.cover) : "";
@@ -373,6 +402,7 @@ async function main() {
       ...(spec.tags ? ["--tags", spec.tags] : []),
       ...(spec.creativeStatement ? ["--cs", spec.creativeStatement] : []),
       ...(phoneForRun ? ["--phone", String(phoneForRun)] : []),
+      ...(flags.address ? ["--address", flags.address] : []),
       ...(flags.show ? ["--show"] : []),
       "--draft",
     ];
@@ -413,8 +443,13 @@ async function main() {
         (result.receipt.draftVerified !== undefined ||
           result.receipt.draftUrlUnchanged !== undefined)
     );
-    result.result = classify({ r, receipt: result.receipt, hasVerifyLogic });
-    if (result.receipt) result.message = result.receipt.message || "";
+    result.result = classify({
+      r, receipt: result.receipt, hasVerifyLogic,
+      locationPlatform: flags.address && spec.name, evidence: result.evidence,
+    });
+    if (flags.address && result.result === "NEEDS_ATTENTION" && result.receipt?.draftVerified === true) {
+      result.message = "草稿回执或位置核验证据不完整，请核对应用版本和位置诊断行";
+    } else if (result.receipt) result.message = result.receipt.message || "";
     else if (r.spawnError) result.message = r.spawnError;
     else if (r.stderr.length) {
       // 只取最后一行会遇到 Node 崩溃时「最后一行只是 stack 帧」、
@@ -472,13 +507,14 @@ async function main() {
   console.log(`\n报告: ${reportMd}\nJSON: ${reportJson}`);
 
   const failed = results.filter(
-    (r) => ATTENTION_RESULTS.has(r.result) || r.backendCheck === "无草稿"
+    (r) => ATTENTION_RESULTS.has(r.result) || r.backendCheck === "无草稿" ||
+      (flags.address && r.result !== "PASS_VERIFIED")
   );
   if (flags.dryRun) return 0;
   return failed.length ? 1 : 0;
 }
 
-module.exports = { classify };
+module.exports = { classify, parseFlags };
 if (require.main === module) {
   main()
     .then((code) => process.exit(code))
