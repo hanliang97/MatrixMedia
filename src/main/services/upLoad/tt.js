@@ -19,6 +19,7 @@ import {
   waitStepOrPageClose,
 } from "./uploadTimeouts.js";
 import ttPublishMode from "./ttPublishMode.js";
+import { selectTtCollection } from "./ttCollection.js";
 
 // 头条「视频来源」勾选项支持的声明文案，未匹配则跳过不勾。
 const TT_SUPPORTED_STATEMENT_LABELS = new Set([
@@ -286,11 +287,31 @@ async function waitForToutiaoPublishFooterReady(page) {
   );
 }
 
-async function clickToutiaoFooterAction(page, { draft }) {
+async function clickToutiaoFooterAction(page, { draft, collection }) {
   if (draft) {
-    if (!await page.evaluate(clickToutiaoDraftButton)) {
+    if (!await page.evaluate(clickToutiaoDraftButton, collection)) {
       throw new Error("未找到可用的头条存草稿按钮，已停止，未点击发布");
     }
+    return;
+  }
+  if (collection) {
+    // 已选合集时不能退回普通点击，提交前必须在同一次页面操作里复核。
+    await page.evaluate((selected) => {
+      const button = document.querySelector(".video-batch-footer .submit");
+      if (!button?.getClientRects().length ||
+          button.innerText.replace(/\s+/g, "") !== "发布" ||
+          button.closest('.draft, .timer, .cannot-click, [disabled], [aria-disabled="true"]') ||
+          window.getComputedStyle(button).visibility !== "visible" ||
+          window.getComputedStyle(button).pointerEvents === "none") {
+        throw new Error("未找到可用的头条发布按钮");
+      }
+      const field = document.querySelector(selected.field);
+      if (!field?.getClientRects().length || field.innerText.trim() !== selected.text ||
+          (field.querySelector("[title]")?.title || "") !== selected.title) {
+        throw new Error("头条合集回读已变化，已中止提交");
+      }
+      button.click();
+    }, collection);
     return;
   }
   const primarySelector = ".video-batch-footer .submit";
@@ -776,8 +797,8 @@ export default async function (page, data, window, event) {
     data.publishMode === "draft" || data.publishToDraft === true;
   let hasTagSelector = false;
   let publishStage = "初始化";
+  let collection = null;
 
-  console.log(data);
   console.log("[tt] 开始：等待上传 input");
   try {
     // 新老兼容：.byte-upload 是老版；新版可能挂在别的容器，加 OR 兜底
@@ -879,12 +900,13 @@ export default async function (page, data, window, event) {
     await dumpToutiaoPublishFooterState(page, "after-footer-ready");
     await page.waitForTimeout(3000);
 
-    console.log("[tt] 封面设置已完成，跳过“重新上传”按钮等待，直接进入提交");
     // 横竖屏只影响封面流程，不能改变用户选择的提交方式。
     await page.waitForTimeout(1000);
+    publishStage = "选择视频合集";
+    collection = await selectTtCollection(page, data);
     const urlBefore = readPageUrl(page);
     publishStage = isDraftMode ? "点击保存草稿" : "点击发布";
-    await clickToutiaoFooterAction(page, { draft: isDraftMode });
+    await clickToutiaoFooterAction(page, { draft: isDraftMode, collection });
     const publishClickedAt = Date.now();
     await replyPublishOutcome({
       page,
@@ -918,7 +940,7 @@ export default async function (page, data, window, event) {
       window,
       event,
       message: `上传失败：${publishStage} - ${detail}`,
-      extraPayload: isDraftMode ? { noRetry: true } : {},
+      extraPayload: isDraftMode || collection || e?.noRetry ? { noRetry: true } : {},
       closeWindow: false,
     });
   }

@@ -13,6 +13,9 @@
 `pollDraftVerdict` 的成功/失败信号文案（`src/main/services/upLoad/publishOutcome.js`
 的 `DRAFT_*_PATTERNS`）。
 
+头条已有视频合集时，可用横屏测试片执行 `node e2e/run.js -p tt --video demo.mp4 --collection "已有合集全名" --yes`。
+先用 `--dry-run` 核对参数。保存成功后，还需要重新打开该草稿核对合集归属，`draftVerified` 只反映草稿保存结果。
+
 ## 前置条件
 
 1. **默认基于本地开发模式**：直接用仓库的 `dist/electron` 构建产物（`electron . cli …`），
