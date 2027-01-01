@@ -12,6 +12,7 @@ import {
 } from "../../../shared/creativeStatement.js";
 import { attachSphVideoLink } from "./sphLink.js";
 import { markNativeScheduleSubmitting } from "../nativeScheduleGuard.js";
+import { clickSphPublishButton } from "./sphSubmit.js";
 import {
   inspectSphNativeSchedule,
   prepareSphNativeSchedule,
@@ -515,7 +516,7 @@ export async function verifySphPublishLanded(
 }
 
 // 浏览器端：出镜人提醒可能在转码期间或点击发表后才出现。每次重新取影子树，
-// 只确认这条提醒，不点其他弹窗的主按钮，也不再次点击发表。
+// 上传、草稿和排期只关提醒。直接发表时由 sphSubmit 接管，避免两个定时器抢点。
 export function watchSphAppearanceNoticeInPage() {
   let lastButton = null;
   const textOf = (el) => String(el.innerText || "").replace(/\s+/g, "");
@@ -527,19 +528,23 @@ export function watchSphAppearanceNoticeInPage() {
     return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 &&
       r.left < window.innerWidth && r.top < window.innerHeight;
   };
+  const isNotice = (dialog) => {
+    const text = textOf(dialog);
+    return text.includes("以下事项需注意") &&
+      /出镜人身份验证|真人出镜.*出镜人形象完成验证/.test(text);
+  };
+  const dialogs = '.weui-desktop-dialog, [role="dialog"], .ant-modal-content';
+  const actions = 'button, [role="button"], .weui-desktop-btn';
+  const enabled = (button) => !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
+    !button.classList.contains("weui-desktop-btn_disabled");
   const check = () => {
     const shadow = document.querySelector("wujie-app.wujie_iframe")?.shadowRoot;
     for (const root of [shadow, document]) {
       if (!root) continue;
-      for (const dialog of root.querySelectorAll('.weui-desktop-dialog, [role="dialog"], .ant-modal-content')) {
-        if (!visible(dialog)) continue;
-        const text = textOf(dialog);
-        if (!text.includes("以下事项需注意") ||
-            !/出镜人身份验证|真人出镜.*出镜人形象完成验证/.test(text)) continue;
-        for (const button of dialog.querySelectorAll('button, [role="button"], .weui-desktop-btn')) {
-          if (textOf(button) !== "我知道了" || !visible(button) ||
-              button.disabled || button.getAttribute("aria-disabled") === "true" ||
-              button.classList.contains("weui-desktop-btn_disabled")) continue;
+      for (const dialog of root.querySelectorAll(dialogs)) {
+        if (!visible(dialog) || !isNotice(dialog)) continue;
+        for (const button of dialog.querySelectorAll(actions)) {
+          if (textOf(button) !== "我知道了" || !visible(button) || !enabled(button)) continue;
           if (button !== lastButton) {
             lastButton = button;
             button.click();
@@ -554,7 +559,7 @@ export function watchSphAppearanceNoticeInPage() {
   };
   check();
   const timer = setInterval(check, 300);
-  return { check, stop: () => clearInterval(timer) };
+  return { check, stop: () => clearInterval(timer), dialogs, actions, visible, enabled, isNotice, textOf };
 }
 
 /**
@@ -609,14 +614,6 @@ async function readVisibleSphDialogTexts(page, notices) {
   } catch (_) {
     return [];
   }
-}
-
-async function clickSphPublishButton(page) {
-  await clickSphShadow(page, ".form-btns>div:last-child button", {
-    timeout: WAIT_SELECTOR_APPEAR_MS,
-    label: "视频号发布按钮",
-  });
-  await page.waitForTimeout(1000);
 }
 
 async function waitSphUploadProcessing(page, notices) {
@@ -918,9 +915,9 @@ async function completeSphVideo(page, data, window, event, native, notices) {
     const urlBefore = readPageUrl(page);
     const publishClickedAt = Date.now();
     if (isDraftMode) await clickSphDraftButton(page);
-    else await clickSphPublishButton(page);
+    else await clickSphPublishButton(page, notices, WAIT_SELECTOR_APPEAR_MS);
     console.log(
-      isDraftMode ? "✅ 视频号视频已保存草稿" : "✅ 视频号视频上传成功"
+      isDraftMode ? "✅ 视频号视频已保存草稿" : "[sph] 等待视频号发表结果"
     );
     // 视频号存草稿不跳转，成功 toast 文案固定为「已保存」（e2e 截图实证），
     // 但渲染位置在 wujie 影子树/内部容器里且类名未知——点击后 6 秒内用
@@ -986,6 +983,7 @@ async function completeSphVideo(page, data, window, event, native, notices) {
       successMessage: isDraftMode ? "保存草稿成功" : "上传成功",
       extraPayload,
       draftVerdictOverride,
+      requirePublishSignal: !isDraftMode,
       // 直接发布：与抖音同策略，成功信号命中后必须经作品列表核验
       verifyPublishOutcome: isDraftMode
         ? undefined
