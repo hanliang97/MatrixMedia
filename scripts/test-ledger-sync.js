@@ -108,7 +108,7 @@ async function boundaries() {
 }
 
 async function integration(dir) {
-  const handlers = {}, calls = [], events = [];
+  const handlers = {}, calls = [], events = [], proxyCalls = [];
   let failure = false;
   let capture = true;
   let opened;
@@ -120,10 +120,22 @@ async function integration(dir) {
     { pt: "未知平台", phone: "其他", accountKey: "other" }, { ...active[1], accountKey: "stop", enabled: false }]));
   const electron = path.join(dir, "electron.cjs");
   fs.writeFileSync(electron, "module.exports = global.testElectron");
+  const mockSessions = new Map();
   global.testElectron = {
     app: { getPath: name => path.join(dir, name) },
     shell: { openPath: async file => { opened = file; return ""; } },
     ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
+    session: {
+      fromPartition(partition) {
+        if (!mockSessions.has(partition)) {
+          mockSessions.set(partition, {
+            on() {},
+            setProxy: async cfg => { proxyCalls.push({ partition, cfg }); },
+          });
+        }
+        return mockSessions.get(partition);
+      },
+    },
     BrowserWindow: class {
       constructor({ webPreferences }) {
         const partition = webPreferences.partition;
@@ -181,6 +193,8 @@ async function integration(dir) {
     assert.ok(fs.existsSync(path.join(stats, "accounts", id, "daily.json")));
   }
   assert.deepEqual(calls, platforms.map((pt, i) => "persist:k" + i + pt));
+  assert.deepEqual(proxyCalls, platforms.map((pt, i) => ({ partition: "persist:k" + i + pt, cfg: { mode: "direct" } })),
+    "未配置账号代理时采集分区应显式切为 direct，避免继承系统代理");
   assert.equal(events.filter(p => p.status === "success").length, 7);
   const updated = await ledger();
   const firstResult = events.find(p => p.status === "success");
@@ -324,6 +338,26 @@ async function integration(dir) {
   assert.equal((await collect({ accountIds: [first.accountId] })).results[0].success, true);
   assert.equal((await ledger())[0].status, "成功");
   console.log("✓ 日志不可写时 CLI 与 GUI 保留真实同步结果");
+
+  // 账号配置独立代理时必须在创建采集窗口前生效；非法代理配置须阻断采集，不得回退直连泄露宿主 IP。
+  fs.writeFileSync(file, JSON.stringify([{ ...a, proxy: { enabled: true, url: "http://127.0.0.1:18888" } }, b]));
+  const proxyStart = proxyCalls.length;
+  assert.equal((await collect({ accountIds: [first.accountId] })).results[0].success, true);
+  assert.deepEqual(proxyCalls.slice(proxyStart), [{
+    partition: "persist:A小红书",
+    cfg: {
+      proxyRules: "http=127.0.0.1:18888;https=127.0.0.1:18888",
+      proxyBypassRules: "<local>,localhost.weixin.qq.com,*.localhost.weixin.qq.com",
+    },
+  }]);
+  fs.writeFileSync(file, JSON.stringify([{ ...a, proxy: { enabled: true, url: "socks4://user:secret@127.0.0.1:1080" } }, b]));
+  const winCountBeforeBadProxy = calls.length;
+  const badProxyRes = await collect({ accountIds: [first.accountId] });
+  assert.equal(badProxyRes.results[0].success, false);
+  assert.equal(calls.length, winCountBeforeBadProxy, "代理应用失败时不得创建采集窗口回退直连");
+  assert.equal((await ledger())[0].issue.stage, "打开平台后台");
+  assert.doesNotMatch(badProxyRes.results[0].error, /secret|127\.0\.0\.1:1080/);
+  console.log("✓ 采集窗口按账号代理对齐出口，代理应用失败阻断且不泄露凭据");
 }
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-ledger-sync-"));
