@@ -45,6 +45,21 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
     : ADAPTERS[platform];
   if (!adapter) throw new Error(`暂不支持的平台：${platform}`);
 
+  // 与登录、发布及账号巡检对齐网络出口：按账号配置应用分区代理（未配置时强制 direct），
+  // 防止绕过独立代理泄露宿主机 IP，或继承系统代理引发同一会话双出口 IP 触发风控。
+  const { applyAccountProxyForTask } = await import("../proxyConfig.js");
+  try {
+    await applyAccountProxyForTask({ partition, pt: platform });
+  } catch (error) {
+    if (!accountId || signal?.aborted) throw error;
+    throw Object.assign(new Error(describeFailure("PAGE_LOAD").reason), {
+      code: "PAGE_LOAD",
+      at: Date.now(),
+      hasScreenshot: false,
+    });
+  }
+  signal?.throwIfAborted();
+
   // backgroundThrottling:false 关键：隐藏窗口默认会被节流（定时器/网络挂起），
   // 会导致页面迟迟不发出列表请求（快手就曾因此嗅探超时）
   const webPreferences = { partition, backgroundThrottling: false };
