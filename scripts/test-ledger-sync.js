@@ -112,6 +112,8 @@ async function integration(dir) {
   let failure = false;
   let capture = true;
   let opened;
+  let redirectScenario = null;
+  let execCount = 0;
   const platforms = Object.keys(samples);
   const active = platforms.map((pt, i) => ({ pt, group: "组", phone: "组-" + i, accountKey: "k" + i, accountName: "账号" + i }));
   const file = path.join(dir, "documents/MatrixMedia/data/account/2026-01-01.json");
@@ -135,14 +137,41 @@ async function integration(dir) {
             return { isEmpty: () => !!this.closed, toPNG: () => Buffer.from("fixture") };
           },
           on() {}, setUserAgent() {},
-          getURL: () => failure ? "https://example.org/login" : this.url,
-          executeJavaScript: script => execute(script, samples[this.pt]),
+          isLoadingMainFrame: () => Boolean(this.loading),
+          getURL: () => {
+            if (redirectScenario === "abort-to-login") {
+              this.pollCount = (this.pollCount || 0) + 1;
+              if (this.pollCount >= 2) { this.loading = false; return "https://channels.weixin.qq.com/login.html"; }
+              return this.url;
+            }
+            if (redirectScenario === "abort-to-blank") return "about:blank";
+            if (redirectScenario === "settle-to-login") {
+              this.urlReads = (this.urlReads || 0) + 1;
+              return this.urlReads >= 2 ? "https://channels.weixin.qq.com/login.html" : this.url;
+            }
+            if (redirectScenario === "collect-to-login") {
+              return this.collectRedirected ? "https://channels.weixin.qq.com/login.html" : this.url;
+            }
+            return failure ? "https://example.org/login" : this.url;
+          },
+          executeJavaScript: script => {
+            execCount += 1;
+            if (redirectScenario === "collect-to-login") {
+              this.collectRedirected = true;
+              throw new Error("fans_trend: request failed");
+            }
+            return execute(script, samples[this.pt]);
+          },
         };
       }
       async loadURL(url) {
         this.url = url;
         this.pt = platforms.find(pt => ADAPTERS[pt].landingPage === url);
         assert.ok(this.pt);
+        if (redirectScenario === "abort-to-login" || redirectScenario === "abort-to-blank") {
+          this.loading = redirectScenario === "abort-to-login";
+          throw Object.assign(new Error("ERR_ABORTED (-3) loading 'https://channels.weixin.qq.com/login.html'"), { code: "ERR_ABORTED" });
+        }
       }
       isDestroyed() { return !!this.closed; }
       destroy() { this.closed = true; }
@@ -324,6 +353,27 @@ async function integration(dir) {
   assert.equal((await collect({ accountIds: [first.accountId] })).results[0].success, true);
   assert.equal((await ledger())[0].status, "成功");
   console.log("✓ 日志不可写时 CLI 与 GUI 保留真实同步结果");
+
+  // 回归：ERR_ABORTED 登录跳转、settleMs 期间 SPA 延迟跳转、以及采集期间跳登录页均须归类为登录失效。
+  const sphAcc = { group: "G", pt: "视频号", phone: "G-sph", accountKey: "sphA" };
+  fs.writeFileSync(file, JSON.stringify([a, b, sphAcc]));
+  const sphRow = (await ledger()).find(r => r.platform === "视频号");
+  for (const [mode, expectedStage, expectExecDelta] of [
+    ["abort-to-login", "登录状态检测", 0],
+    ["settle-to-login", "登录状态检测", 0],
+    ["collect-to-login", "登录状态检测", 1],
+    ["abort-to-blank", "打开平台后台", 0],
+  ]) {
+    redirectScenario = mode;
+    const beforeExec = execCount;
+    const res = await collect({ accountIds: [sphRow.accountId] });
+    assert.equal(res.results[0].success, false, mode);
+    assert.equal(execCount - beforeExec, expectExecDelta, mode);
+    const updatedRow = (await ledger()).find(r => r.accountId === sphRow.accountId);
+    assert.equal(updatedRow.issue.stage, expectedStage, mode);
+  }
+  redirectScenario = null;
+  console.log("✓ ERR_ABORTED 登录重定向与 SPA 延迟跳登录页均正确归类为登录失效");
 }
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-ledger-sync-"));

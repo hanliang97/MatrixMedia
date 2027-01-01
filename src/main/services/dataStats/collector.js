@@ -94,24 +94,48 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
       );
     }
 
-    await Promise.race([
-      win.loadURL(adapter.landingPage),
-      sleep(30000).then(() => {
-        throw new Error("落地页加载超时");
-      }),
-    ]);
+    const assertNotLoginPage = () => {
+      if (win.isDestroyed()) return;
+      const currentUrl = win.webContents.getURL();
+      if (adapter.loginUrlPattern && adapter.loginUrlPattern.test(currentUrl)) {
+        const err = new Error("登录态已失效，请先在「媒体平台管理」重新登录");
+        err.code = "NOT_LOGGED_IN";
+        throw err;
+      }
+    };
+
+    try {
+      await Promise.race([
+        win.loadURL(adapter.landingPage),
+        sleep(30000).then(() => {
+          throw new Error("落地页加载超时");
+        }),
+      ]);
+    } catch (err) {
+      // 平台前端在首屏加载完成前发起重定向会以 ERR_ABORTED 中止原导航，等待新导航落稳后再判登录态。
+      if (!err || err.code !== "ERR_ABORTED" || signal?.aborted) throw err;
+      for (let i = 0; i < 20 && !win.isDestroyed() && !signal?.aborted; i++) {
+        await sleep(250);
+        if (win.isDestroyed() || signal?.aborted) break;
+        const currentUrl = win.webContents.getURL();
+        const loading = typeof win.webContents.isLoadingMainFrame === "function" &&
+          win.webContents.isLoadingMainFrame();
+        if (adapter.loginUrlPattern && adapter.loginUrlPattern.test(currentUrl) && !loading) break;
+        if (!loading && /^https?:/i.test(currentUrl) && currentUrl !== adapter.landingPage) break;
+      }
+      signal?.throwIfAborted();
+      assertNotLoginPage();
+      if (win.isDestroyed() || !/^https?:/i.test(win.webContents.getURL())) throw err;
+    }
 
     // 登录态检测：被重定向到登录页则直接判定未登录
-    const finalUrl = win.webContents.getURL();
-    if (adapter.loginUrlPattern && adapter.loginUrlPattern.test(finalUrl)) {
-      const err = new Error("登录态已失效，请先在「媒体平台管理」重新登录");
-      err.code = "NOT_LOGGED_IN";
-      throw err;
-    }
+    assertNotLoginPage();
 
     phase = "PAGE_INIT";
     await sleep(adapter.settleMs || 5000); // 等平台 SDK 初始化
     signal?.throwIfAborted();
+    // SPA 平台（如视频号）可能在首屏加载后、初始化期间才由前端跳回登录页，进入采集前复检一次。
+    assertNotLoginPage();
 
     // 注入嗅探到的签名（页面脚本里以 window.__mmSig3 使用）
     if (adapter.capturePattern) {
@@ -167,9 +191,18 @@ async function collectAccount({ partition, platform, accountId, timeoutMs = 1200
       collectedAt,
     };
   } catch (error) {
-    if (!accountId || signal?.aborted) throw error;
+    const landedLogin = !crashed && !win.isDestroyed() &&
+      Boolean(adapter.loginUrlPattern && adapter.loginUrlPattern.test(win.webContents.getURL()));
+    if (!accountId || signal?.aborted) {
+      if (!signal?.aborted && landedLogin && error?.code !== "NOT_LOGGED_IN") {
+        const err = new Error("登录态已失效，请先在「媒体平台管理」重新登录");
+        err.code = "NOT_LOGGED_IN";
+        throw err;
+      }
+      throw error;
+    }
     const at = Date.now();
-    const code = crashed ? "PAGE_GONE" : collectionErrorCode(error, phase);
+    const code = crashed ? "PAGE_GONE" : landedLogin ? "NOT_LOGGED_IN" : collectionErrorCode(error, phase);
     const hasScreenshot = !crashed && await captureFailure(win, accountId, at);
     throw Object.assign(new Error(describeFailure(code).reason), { code, at, hasScreenshot });
   } finally {
