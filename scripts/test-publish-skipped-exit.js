@@ -65,7 +65,7 @@ async function testPublishVideoSkippedAndTimeout() {
     ["./accountLoginCheck.js", "exports.checkPublishLogin = async () => null;"],
     ["./puppeteerFile", "module.exports = { runPuppeteerTask: global.__mmSkippedExitHarness.runPuppeteerTask, cancelPuppeteerTaskById: global.__mmSkippedExitHarness.cancelPuppeteerTaskById };"],
     ["../server/utils", "module.exports = { changeData: global.__mmSkippedExitHarness.changeData };"],
-    ["./resolvePublishFile", "module.exports = { isRemotePublishFile: () => false, resolvePublishFile: async (p) => ({ localPath: p, cleanup: null }), guessFileNameFromUrl: () => '' };"],
+    ["./resolvePublishFile", "module.exports = { isRemotePublishFile: () => false, resolvePublishFile: async (p) => { const h = global.__mmSkippedExitHarness; if (h && h.rejectWith) throw h.rejectWith; return { localPath: p, cleanup: null }; }, guessFileNameFromUrl: () => '' };"],
     ["./accountPublishSettingsResolver.js", "module.exports = { resolveAccountPublishMode: () => ({ publishMode: 'publish', publishToDraft: false }) };"],
     ["./accountLookup.js", "module.exports = { resolveTaskPartition: ({ partition }) => partition };"],
     ["./scheduledPublish", "module.exports = { createScheduledRecord: (x) => x };"],
@@ -165,6 +165,37 @@ async function testPublishVideoSkippedAndTimeout() {
     assert.equal(resTimeout.exitCode, 1);
     assert.equal(cancelCalls.length, 1);
     assert.equal(cancelCalls[0].taskId, harness.lastTask.payload.taskId);
+
+    // 4) 多平台入口：路径参数错误（exitCode 2）保持退出码 2，不被包成「下载视频失败」+ 退出码 1
+    harness.rejectWith = Object.assign(
+      new Error("file 必须是绝对路径，收到「rel/a.mp4」——相对路径会按应用启动目录解析，容易指错文件"),
+      { exitCode: 2 }
+    );
+    let relativeRes = null;
+    try {
+      relativeRes = await runMultiPlatformPublish([
+        {
+          platform: "抖音",
+          file: "rel/a.mp4",
+          phone: "测试号",
+          partition: "persist:测试号抖音",
+          title: "相对路径",
+        },
+        {
+          platform: "快手",
+          file: "rel/a.mp4",
+          phone: "测试号",
+          partition: "persist:测试号快手",
+          title: "相对路径",
+        },
+      ]);
+    } finally {
+      harness.rejectWith = null;
+    }
+    assert.equal(relativeRes.success, false);
+    assert.equal(relativeRes.exitCode, 2);
+    assert.match(relativeRes.message, /^file 必须是绝对路径/);
+    assert.doesNotMatch(relativeRes.message, /下载视频失败/);
   } finally {
     delete global.__mmSkippedExitHarness;
   }
