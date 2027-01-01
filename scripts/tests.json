@@ -290,6 +290,11 @@
       "description": "--days N 按自然日窗口截断（#123）："
     },
     {
+      "name": "ks-cover",
+      "file": "scripts/test-ks-cover.js",
+      "description": "快手封面确认后回读本次提示、弹窗和槽位图片"
+    },
+    {
       "name": "ks-description",
       "file": "scripts/test-ks-description.js",
       "description": "验证快手描述填写逻辑（#34：标题/简介为空静默发布）："

@@ -187,12 +187,85 @@ export async function fillKsDescription(page, fillText, { maxAttempts = 3 } = {}
   );
 }
 
+// 快手可能预填视频帧，此时「上传封面」页只有「清空上传」，清空后才渲染 file input。
+// 只在明确的上传页操作一次，避免清除刚选中的图片或点到其它弹窗。
+// 注入函数内直接返回 Promise，避免构建后 async 引用页面中不存在的辅助函数。
+export function findKsCoverInputInPage(timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  let cleared = false;
+  function find() {
+    const modal = Array.from(document.querySelectorAll(".ant-modal")).find(
+      (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden"
+    );
+    if (!modal) return null;
+    const input = modal.querySelector('input[type="file"]:not(:disabled)');
+    if (input || Date.now() >= deadline) return input;
+    const active = modal.querySelector('[class*="_header-title-item-active"]');
+    const clear = modal.querySelector('[class*="_cropper-upload-clear"]');
+    if (
+      !cleared && active?.textContent.trim() === "上传封面" &&
+      clear?.textContent.trim() === "清空上传" && clear.getClientRects().length
+    ) {
+      cleared = true;
+      clear.click();
+    }
+    return new Promise((resolve) => setTimeout(resolve, 200)).then(find);
+  }
+  return find();
+}
+
+// 在同一次 evaluate 内先记录旧提示再点击，避免漏掉短暂的成功提示。
+// 部分快手页面应用封面后仍保留原视频帧的 blob 地址。
+export function confirmKsCoverInPage(timeoutMs = 15000) {
+  const visible = (el) =>
+    el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  const norm = (el) => (el.textContent || "").replace(/\s+/g, "");
+  const modal = () => Array.from(document.querySelectorAll(".ant-modal")).find(visible);
+  const slot = () => document.querySelector('[class*="_default-cover"] img');
+  const notices = () => document.querySelectorAll(
+    '.ant-message-notice, .ant-notification-notice-message, [role="alert"]'
+  );
+  const dialog = modal();
+  const button = dialog && Array.from(dialog.querySelectorAll("button,[role='button']")).find(
+    (el) => visible(el) && !el.disabled && norm(el) === "确认"
+  );
+  if (!button) throw new Error("快手封面弹窗内未找到「确认」按钮");
+
+  const before = slot()?.src;
+  const previous = new Set(notices());
+  button.click();
+
+  const deadline = Date.now() + timeoutMs;
+  let applied = false;
+  function check() {
+    for (const notice of notices()) {
+      if (previous.has(notice) || !visible(notice)) continue;
+      const text = norm(notice);
+      if (/封面(应用|设置|上传)失败/.test(text)) throw new Error("快手提示封面应用失败");
+      if (text === "封面应用成功") applied = true;
+    }
+    if (!modal()) {
+      if (applied) return "封面应用成功提示";
+      const img = slot();
+      if (before && img?.src && img.src !== before && img.complete && img.naturalWidth > 0) {
+        return "槽位图片已更新";
+      }
+    }
+    if (Date.now() >= deadline) {
+      if (modal()) throw new Error("快手封面确认后弹窗未关闭");
+      throw new Error("快手封面设置后槽位图片未变化，且未检测到封面应用成功提示");
+    }
+    return new Promise((resolve) => setTimeout(resolve, 200)).then(check);
+  }
+  return check();
+}
+
 /**
  * 快手自定义封面（探针实证配方）：
  * 封面设置区渲染晚于预览 video（要等「封面设置/智能推荐封面」文案出现）；
  * 点 [class*="_cover-full-editor"] → ant-modal（封面截取/上传封面两 tab）→
  * 「上传封面」tab → modal 内隐藏 file input（_cropper-upload-upload）注入 →
- * 裁剪比例选 3:4（推荐）→ 确认 → 校验 _default-cover 槽位 img src 变化（blob 帧图→新封面）。
+ * 裁剪比例选 3:4（推荐）→ 确认 → 校验弹窗关闭及本次成功提示或槽位更新。
  */
 async function uploadKsCustomCover(page, coverPath) {
   if (!fs.existsSync(coverPath)) {
@@ -212,11 +285,6 @@ async function uploadKsCustomCover(page, coverPath) {
     .catch(() => {
       throw new Error("等待快手封面设置区出现超时（60s）");
     });
-
-  const slotSrcBefore = await page.evaluate(() => {
-    const img = document.querySelector('[class*="_default-cover"] img');
-    return img ? img.src : "";
-  });
 
   const opened = await page.evaluate(() => {
     const el =
@@ -247,18 +315,14 @@ async function uploadKsCustomCover(page, coverPath) {
   if (!tabbed) throw new Error("快手封面弹窗内未找到「上传封面」tab");
   await page.waitForTimeout(1200);
 
-  const inputHandle = await page.evaluateHandle(() => {
-    const m = document.querySelector(".ant-modal");
-    if (!m) return null;
-    return (
-      m.querySelector('input[type="file"]') ||
-      m.querySelector('[class*="cropper-upload"] input') ||
-      null
-    );
-  });
-  const inputEl = inputHandle.asElement();
-  if (!inputEl) throw new Error("快手封面弹窗内未找到图片 file input");
-  await inputEl.uploadFile(path.resolve(coverPath));
+  const inputHandle = await page.evaluateHandle(findKsCoverInputInPage);
+  try {
+    const inputEl = inputHandle.asElement();
+    if (!inputEl) throw new Error("快手封面弹窗内未找到图片 file input");
+    await inputEl.uploadFile(path.resolve(coverPath));
+  } finally {
+    await inputHandle.dispose();
+  }
   console.log("[ks] 封面文件已注入上传区:", coverPath);
 
   // 等裁剪器加载出图片（canvas 或 cropper/preview img）
@@ -302,37 +366,8 @@ async function uploadKsCustomCover(page, coverPath) {
   }
   await page.waitForTimeout(1000);
 
-  const confirmed = await page.evaluate(() => {
-    const norm = (t) => String(t || "").replace(/\s+/g, "").trim();
-    const m = document.querySelector(".ant-modal");
-    if (!m) return false;
-    for (const b of m.querySelectorAll("button,[role='button']")) {
-      const r = b.getBoundingClientRect();
-      if (r.width > 0 && !b.disabled && norm(b.textContent) === "确认") {
-        b.click();
-        return true;
-      }
-    }
-    return false;
-  });
-  if (!confirmed) throw new Error("快手封面弹窗内未找到「确认」按钮");
-  await page.waitForTimeout(3500);
-
-  // 校验：封面槽位 img src 相对设置前变化（原为 blob: 视频帧图）；快手 CDN 域名为强信号
-  const after = await page.evaluate(() => {
-    const img = document.querySelector('[class*="_default-cover"] img');
-    return img ? img.src : "";
-  });
-  const changed = !!after && after !== slotSrcBefore;
-  if (!changed) {
-    throw new Error(
-      `快手封面设置后槽位图片未变化（src=${(after || "").slice(0, 120)}）`
-    );
-  }
-  const cdn = /ssrcdn|kwaicdn|kwcdn|kscdn|yximgs/.test(after);
-  console.log(
-    `[ks] 自定义封面已设置并校验通过（src变化=true, CDN=${cdn}）: ${after.slice(0, 120)}`
-  );
+  const evidence = await page.evaluate(confirmKsCoverInPage);
+  console.log(`[ks] 自定义封面已设置并校验通过（弹窗已关闭，${evidence}）`);
 }
 
 /**
