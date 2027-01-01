@@ -540,7 +540,19 @@ async function selectDyCreativeStatement(page, data) {
 
   const opened = await page.evaluate(() => {
     const norm = (t) => String(t).replace(/\s+/g, "").trim();
-    const keywords = ["请选择自主声明", "添加自主声明", "自主声明"];
+    const keywords = [
+      "请选择自主声明",
+      "添加自主声明",
+      "自主声明",
+      // 回读不一致重试时，入口文案已变成当前声明本身（如误选的「内容为转载信息」），
+      // 也要能重新打开弹窗改选。
+      "无需添加自主声明",
+      "内容为转载信息",
+      "内容由AI生成",
+      "虚构演绎，仅供娱乐",
+      "内容含营销推广信息",
+      "内容为个人观点或见解",
+    ];
     const isSelectText = (el) => {
       const cls = el.className;
       if (typeof cls !== "string") return false;
@@ -597,10 +609,13 @@ async function selectDyCreativeStatement(page, data) {
     for (const addon of modal.querySelectorAll(".semi-radio-addon")) {
       if (addon.textContent.trim() !== text) continue;
       const labelEl = addon.closest("label.semi-radio");
-      if (labelEl) {
-        labelEl.click();
-        return true;
-      }
+      if (!labelEl) return false;
+      labelEl.click();
+      // 点击 label 未必真正选中（弹窗可能预选了其它项，如「内容为转载信息」）：
+      // 必须回读 radio 的 checked 状态，没选中就直接点 input 本身。
+      const input = labelEl.querySelector('input[type="radio"]');
+      if (input && !input.checked) input.click();
+      return !input || input.checked;
     }
     return false;
   }, label);
@@ -629,7 +644,26 @@ async function selectDyCreativeStatement(page, data) {
     throw new Error("未找到抖音自主声明确认按钮");
   }
   console.log("[dy] 已点击声明确认按钮");
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(600);
+
+  // 确认后回读入口文案：与目标声明不一致就抛瞬时错误走重试，
+  // 绝不带着错误声明（例如误选「转载」）继续发布。
+  const applied = await page.evaluate((text) => {
+    const norm = (t) => String(t).replace(/\s+/g, "").trim();
+    for (const el of document.querySelectorAll("[class]")) {
+      const cls = el.className;
+      if (typeof cls !== "string") continue;
+      if (!cls.split(/\s+/).some((c) => c.startsWith("selectText-"))) continue;
+      if (norm(el.textContent).includes(norm(text))) return true;
+    }
+    return false;
+  }, label);
+  if (!applied) {
+    throw new Error(
+      `抖音自主声明回读不一致（期望「${label}」），重试选择`
+    );
+  }
+  console.log("[dy] 自主声明已生效:", label);
 }
 
 async function selectDyCreativeStatementWithRetry(page, data, maxMs = 60000) {
