@@ -107,6 +107,7 @@ function usage() {
   -p zhihu                单独验证知乎登录，--yes 不会公开发文
   -p tt --article <路径>    用测试文档验证头条文章自动保存，仅存草稿
   -p tt --cover <路径>      用自定义封面验证头条视频或文章草稿
+  -p ks --cover <路径>      用自定义封面验证快手视频草稿
   --confirm-public        仅知乎，显式公开一次，需 --phone、--article，--cover 可选
   --zhihu-statement <文案>  知乎创作声明，仅在公开验证时生效，默认无声明
   -p gzh                  检查公众号登录状态，--yes 不会上传文档
@@ -223,9 +224,10 @@ async function main() {
   const codes = articleOnly ? [] : resolvePlatformCodes(flags.platforms);
   const ttOnly = codes.length === 1 && codes[0] === "tt";
   const article = flags.article && ttOnly ? path.resolve(flags.article) : "";
-  const cover = flags.cover && ttOnly ? path.resolve(flags.cover) : "";
+  const ksOnly = codes.length === 1 && codes[0] === "ks";
+  const cover = flags.cover && (ttOnly || ksOnly) ? path.resolve(flags.cover) : "";
   if (!zhihu && (flags.confirmPublic || flags.zhihuStatement || (flags.cover && !cover) || (flags.article && !article))) {
-    throw new Error("--article 和 --cover 需单独指定头条或知乎，公开验证仅限知乎");
+    throw new Error("--article 仅限头条或知乎，--cover 需单独指定头条、知乎或快手，公开验证仅限知乎");
   }
   if (cover && !fs.statSync(cover).isFile()) throw new Error("--cover 需要测试图片路径");
   if (article && flags.video) throw new Error("头条文章测试不能同时传入 --video");

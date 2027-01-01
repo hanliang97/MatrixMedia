@@ -35,6 +35,9 @@ node e2e/run.js
 # 指定平台 + 显示发布窗口（人工旁观点击过程）
 node e2e/run.js -p dy,xhs --show
 
+# 快手自定义封面，单独核对日志中的封面校验结果和草稿回执
+node e2e/run.js -p ks --cover ./cover.jpg --yes
+
 # 非交互（AI/CI）：跳过后台人工核对
 node e2e/run.js --yes
 
