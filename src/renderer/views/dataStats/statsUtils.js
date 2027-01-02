@@ -2,8 +2,6 @@
  * 数据统计页的纯函数工具：daily 对象 → 视图行（日/周/月聚合）。
  */
 
-const DAY_MS = 86400000;
-
 /** daily 对象 { "YYYY-MM-DD": {...} } → 按日期升序数组 [{ date, label, ... }] */
 export function dailyToRows(daily) {
   return Object.keys(daily || {})
@@ -32,7 +30,7 @@ export function pickDaily(rows, count = 30) {
   if (!list.length) return [];
   const byDate = new Map(list.map((r) => [r.date, r]));
   const end = new Date(list[list.length - 1].date + "T00:00:00");
-  // 日历运算起终点：夏令时切换日可能是 23/25 小时，不能用固定 DAY_MS 毫秒倒推（#126）
+  // 日历运算起终点：夏令时切换日可能是 23/25 小时，不能用固定毫秒数倒推（#126）
   const start = new Date(end);
   start.setDate(start.getDate() - (count - 1));
   const startKey = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(
@@ -69,7 +67,8 @@ export function enumerateWeekKeys(endMondayKey, count) {
   const end = new Date(y, m - 1, d, 12); // 12 点防夏令时跨天
   const keys = [];
   for (let k = count - 1; k >= 0; k--) {
-    const t = new Date(end.getTime() - k * 7 * DAY_MS);
+    const t = new Date(end);
+    t.setDate(t.getDate() - k * 7);
     keys.push(
       `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(
         t.getDate()
@@ -102,9 +101,10 @@ export function pickWeekly(rows, weeks = 13) {
   // 只有 fans 的残缺行单独记一份：整周都没有采集时才兜底用它（#124）
   const fansOnlyByWeek = new Map();
   list.forEach((r) => {
-    const d = new Date(r.date + "T00:00:00");
-    const offset = (d.getDay() + 6) % 7; // 周一=0
-    const monday = new Date(d.getTime() - offset * DAY_MS);
+    // 按本地日历退到周一。周中进入夏令时时，按 24 小时回退会落到上周日。
+    const monday = new Date(r.date + "T00:00:00");
+    const offset = (monday.getDay() + 6) % 7; // 周一=0
+    monday.setDate(monday.getDate() - offset);
     const y = monday.getFullYear();
     const m = String(monday.getMonth() + 1).padStart(2, "0");
     const day = String(monday.getDate()).padStart(2, "0");
