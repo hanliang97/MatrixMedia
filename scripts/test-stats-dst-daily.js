@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * #126 回归测试：夏令时切换时「最近 30 天」日视图漏掉一天。
+ * 日 / 周趋势回归测试：时区偏移改变时，日视图（#126）和周视图都按自然日回推。
  *
  * 修复前 pickDaily 用固定 DAY_MS=86400000 毫秒倒推日期：夏令时切换那天的
  * 实际长度是 23/25 小时，毫秒数不等于「一个自然日」，算出的日期会跳过或
@@ -13,8 +13,10 @@
  *   1. TZ=America/New_York 下 3-07/08/09 三天都在结果里，3-08 不丢
  *   2. 窗口长度正好 30，起点正确
  *   3. TZ=Asia/Shanghai（无夏令时）结果与修复前一致（无回归）
+ *   4. 周中拨快时钟后，周末仍归到本地周一，不能覆盖或漏掉其他周
+ *   5. 跨过跳日的 2011 年末，周轴仍按连续的自然周回推
  *
- * 反证：MM_TEST_ROOT 指向退回修复前的源码副本时，America/New_York 用例必失败。
+ * 反证：MM_TEST_ROOT 指向仅修复日视图的源码时，耶路撒冷和阿皮亚的周用例应失败。
  */
 
 const { spawnSync } = require("child_process");
@@ -27,9 +29,9 @@ const root = process.env.MM_TEST_ROOT ? path.resolve(process.env.MM_TEST_ROOT) :
 if (process.argv.includes("--child")) {
   runChecks(root);
 } else {
-  // 父进程：分别在两个时区跑子进程，任一失败即失败
+  // 子进程之间隔离时区，任一失败即失败
   let failed = false;
-  for (const tz of ["America/New_York", "Asia/Shanghai"]) {
+  for (const tz of ["America/New_York", "Asia/Shanghai", "Asia/Jerusalem", "Pacific/Apia"]) {
     console.log(`---- TZ=${tz} ----`);
     const r = spawnSync(process.execPath, [__filename, "--child"], {
       stdio: "inherit",
@@ -37,7 +39,7 @@ if (process.argv.includes("--child")) {
     });
     if (r.status !== 0) failed = true;
   }
-  console.log(`\ntest-stats-dst-daily: ${failed ? "存在失败" : "两个时区全部通过"}`);
+  console.log(`\ntest-stats-dst-daily: ${failed ? "存在失败" : "所有时区全部通过"}`);
   process.exit(failed ? 1 : 0);
 }
 
@@ -57,7 +59,7 @@ function runChecks(root) {
     outfile,
     logLevel: "silent",
   });
-  const { dailyToRows, pickDaily } = require(outfile);
+  const { dailyToRows, pickDaily, pickWeekly } = require(outfile);
 
   let pass = 0;
   let fail = 0;
@@ -120,6 +122,33 @@ function runChecks(root) {
     assert.strictEqual(out[2].__filled, true, "缺日应打 __filled");
     assert.strictEqual(out[2].plays, 10, "缺日沿用前一日数值");
     assert.strictEqual(out[4].plays, 20);
+  });
+
+  // 耶路撒冷在 2026-03-27（周五）进入夏令时。周六零点减 120 小时会落到上周日。
+  check("周末为本周首个采集日时，周标签和前一周数据都保留", () => {
+    const out = pickWeekly(dailyToRows({
+      "2026-03-16": { plays: 100 },
+      "2026-03-28": { plays: 120 },
+    }), 2);
+    assert.deepStrictEqual(out.map(r => [r.label, r.plays]), [["03-16 周", 100], ["03-23 周", 120]]);
+  });
+
+  check("同周已有周一快照时，周六的新值仍覆盖它", () => {
+    const out = pickWeekly(dailyToRows({
+      "2026-03-23": { plays: 110 },
+      "2026-03-28": { plays: 120 },
+    }), 1);
+    assert.strictEqual(out[0].date, "2026-03-28");
+    assert.strictEqual(out[0].plays, 120);
+  });
+
+  // 萨摩亚跳过了 2011-12-30，这两个本地周一只隔了六个 24 小时。
+  check("跨年枚举自然周时不偏移到周日", () => {
+    const out = pickWeekly(dailyToRows({
+      "2011-12-26": { plays: 200 },
+      "2012-01-02": { plays: 210 },
+    }), 2);
+    assert.deepStrictEqual(out.map(r => [r.label, r.plays]), [["12-26 周", 200], ["01-02 周", 210]]);
   });
 
   try {
